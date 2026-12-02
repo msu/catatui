@@ -13,7 +13,7 @@ export type Block =
   | { type: "code"; text: string };
 
 // **bold**, *italic*, `code`, and [text](url) in one line.
-export function parseRuns(text: string): Run[] {
+function parseRuns(text: string): Run[] {
   const out: Run[] = [];
   for (const part of text.split(/(\*\*[^*]+\*\*|\*[^*\s][^*]*\*|`[^`]+`|\[[^\]]+\]\([^)\s]+\))/)) {
     if (!part) continue;
@@ -27,7 +27,7 @@ export function parseRuns(text: string): Run[] {
   return out;
 }
 
-export const plainText = (runs: Run[]) => runs.map((r) => r.text).join("");
+const plainText = (runs: Run[]) => runs.map((r) => r.text).join("");
 
 const IMAGE = /^!\[([^\]]*)\]\(([^)]+)\)\s*$/;
 
