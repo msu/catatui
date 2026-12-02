@@ -1,3 +1,7 @@
 node_modules/
 .idea/
 tmp/
+# Agent tooling state, not project files
+.talk/
+.mr-klanky/agents.json
+.mr-klanky/recent-asks.json

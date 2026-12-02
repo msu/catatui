@@ -20,6 +20,7 @@ CatChat CLI is a terminal coding agent for MSU students. I (`@earendil-works/pi-
 - `bin/update.js`: `catchat --version` update check and `catchat --update`
 - `src/catchat/`: the pi extension. `index.ts` is the entry point.
 - `src/md/`: the intent of this project
+- `mobile/`: the Flutter phone app for iOS and Android (see [features/mobile.md](features/mobile.md))
 - `skills/`: the `simplified-technical-english` skill
 - `themes/`: the `msu` and `msu-light` themes
 - `assets/`: the logo (`logo.svg` is the source; `logo.png` is 256x256)
@@ -61,6 +62,9 @@ CatChat CLI is a terminal coding agent for MSU students. I (`@earendil-works/pi-
 - [features/help.md](features/help.md): the `/help` command and the header tip
 - [features/feedback.md](features/feedback.md): the `/feedback` command and the feedback client
 - [features/desktop.md](features/desktop.md): the Electron desktop app
+- [features/mobile.md](features/mobile.md): the Flutter phone app for iOS and Android (a CatChat chat client)
+- [features/mobile-demo.md](features/mobile-demo.md): the plan for the phone app demo with mock data, and the demo video
+- [features/mobile-demo-video.md](features/mobile-demo-video.md): the shot list, the voice script, the setup, and how to record the iPhone screen for the demo video
 - [features/msu.md](features/msu.md): MSU context in the system prompt, and the class schedule question
 - [features/new-project.md](features/new-project.md): the `new_project` tool
 - [features/widgets.md](features/widgets.md): the `show_widget` tool and the inline widgets
