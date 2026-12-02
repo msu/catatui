@@ -111,6 +111,15 @@ test("itemsFromMessages joins tool calls and their results", () => {
   assert.equal(items[3].error, "Stopped.");
 });
 
+test("itemsFromMessages skips empty answers and results without a call", () => {
+  const items = itemsFromMessages([
+    { role: "assistant", timestamp: 1, content: [] },
+    { role: "toolResult", toolCallId: "none", content: [], isError: true },
+    { role: "assistant", timestamp: 2, content: [], stopReason: "error" },
+  ]);
+  assert.deepEqual(items, [{ kind: "assistant", blocks: [], error: "The model returned an error.", ts: 2 }]);
+});
+
 test("widgetAnswer, toolSummary, plain", () => {
   assert.deepEqual(widgetAnswer({ content: [{ type: "text", text: 'The student answered: {"a":1}' }] }), { a: 1 });
   assert.equal(widgetAnswer({ content: [{ type: "text", text: "The student answered: B" }] }), "B");

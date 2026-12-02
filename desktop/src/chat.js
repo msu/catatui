@@ -275,24 +275,38 @@ export function resultText(result) {
 // Tool calls are in the assistant messages. Their results are in later "toolResult" messages.
 export function itemsFromMessages(messages) {
   const items = [];
-  const tools = new Map();
-  for (const m of messages ?? []) {
-    if (m.role === "user") {
-      items.push({ kind: "user", text: userText(m.content), ts: m.timestamp });
-    } else if (m.role === "assistant") {
-      const blocks = blocksOf(m);
-      const error = m.stopReason === "error" ? m.errorMessage ?? "The model returned an error." : m.stopReason === "aborted" ? "Stopped." : undefined;
-      if (blocks.length || error) items.push({ kind: "assistant", blocks, error, ts: m.timestamp });
-      for (const c of m.content ?? []) {
-        if (c.type !== "toolCall") continue;
-        const item = { kind: "tool", id: c.id, name: c.name, args: c.arguments ?? {}, running: false };
-        tools.set(c.id, item);
-        items.push(item);
-      }
-    } else if (m.role === "toolResult") {
-      const item = tools.get(m.toolCallId);
-      if (item) Object.assign(item, { result: { content: m.content, details: m.details }, isError: m.isError });
+  const toolsById = new Map();
+  for (const message of messages ?? []) {
+    if (message.role === "user") {
+      items.push({ kind: "user", text: userText(message.content), ts: message.timestamp });
+    } else if (message.role === "assistant") {
+      addSavedAssistant(items, toolsById, message);
+    } else if (message.role === "toolResult") {
+      addSavedToolResult(toolsById, message);
     }
   }
   return items;
+}
+
+// An assistant item, if it has text or an error, then one tool item for each tool call.
+function addSavedAssistant(items, toolsById, message) {
+  const blocks = blocksOf(message);
+  const error = assistantError(message);
+  if (blocks.length || error) {
+    items.push({ kind: "assistant", blocks, error, ts: message.timestamp });
+  }
+  const toolCalls = (message.content ?? []).filter((c) => c.type === "toolCall");
+  for (const call of toolCalls) {
+    const item = { kind: "tool", id: call.id, name: call.name, args: call.arguments ?? {}, running: false };
+    toolsById.set(call.id, item);
+    items.push(item);
+  }
+}
+
+// The result goes on the tool item of the same call. A result without a call is ignored.
+function addSavedToolResult(toolsById, message) {
+  const item = toolsById.get(message.toolCallId);
+  if (item) {
+    Object.assign(item, { result: { content: message.content, details: message.details }, isError: message.isError });
+  }
 }
