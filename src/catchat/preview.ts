@@ -10,7 +10,7 @@ import { isAbsolute, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Type } from "typebox";
 
-export const PREVIEW_PREFIX = "[preview] ";
+const PREVIEW_PREFIX = "[preview] ";
 const text = (t: string) => ({ content: [{ type: "text" as const, text: t }], details: {} });
 
 export function registerPreview(pi: ExtensionAPI) {

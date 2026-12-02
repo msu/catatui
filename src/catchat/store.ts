@@ -12,7 +12,7 @@ export interface StoredCredential { type: "oauth"; access: string; refresh: stri
 export const agentDir = () => process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".catchat");
 
 // A CatChat key expires after 180 days and has no refresh token. Warn the student 14 days before.
-export const EXPIRY_WARN_MS = 14 * 86_400_000;
+const EXPIRY_WARN_MS = 14 * 86_400_000;
 
 function readJson(path: string): Record<string, unknown> {
   return existsSync(path) ? (JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>) : {};

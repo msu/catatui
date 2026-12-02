@@ -24,7 +24,7 @@ const NO_HOOKS = join(tmpdir(), "catchat-no-hooks");
 const HELPER = `!f() { test "$1" = get || exit 0; echo "username=$CATCHAT_GITHUB_USER"; echo "password=$CATCHAT_GITHUB_TOKEN"; }; f`;
 
 // Settings for each command. "-c key=value" wins over the repository and the student's settings.
-export function safeConfig(token?: string): string[] {
+function safeConfig(token?: string): string[] {
   const config = [
     `core.hooksPath=${NO_HOOKS}`,
     "core.fsmonitor=false",
@@ -59,7 +59,7 @@ function env(token?: string, user?: string): NodeJS.ProcessEnv {
   }).env as NodeJS.ProcessEnv;
 }
 
-export const gitBinary = () => dugite.resolveGitBinary();
+const gitBinary = () => dugite.resolveGitBinary();
 
 // The risky local settings of the repository in cwd. Empty: no risk, or no repository.
 // "git config --local" reads only .git/config, without include files, and starts no other program.
@@ -74,7 +74,7 @@ export function repoRisk(cwd: string): string[] {
 
 export class GitRefused extends Error {}
 
-export const riskMessage = (keys: string[]) =>
+const riskMessage = (keys: string[]) =>
   `CatChat Desktop does not run git in this repository, because its settings (.git/config) can start other programs: ${keys.join(", ")}. ` +
   "Remove these settings, or use git outside CatChat Desktop.";
 

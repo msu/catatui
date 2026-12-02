@@ -8,7 +8,7 @@ import { readCredential, type StoredCredential } from "./store.ts";
 
 // The feedback Worker (feedback/, src/md/infrastructure/feedback.md). CATCHAT_FEEDBACK_URL changes it, for example for a test.
 const WORKER_URL = "https://catai-feedback.tight-wave-3e23.workers.dev";
-export const FEEDBACK_URL = process.env.CATCHAT_FEEDBACK_URL || WORKER_URL;
+const FEEDBACK_URL = process.env.CATCHAT_FEEDBACK_URL || WORKER_URL;
 
 const MB = 1024 * 1024;
 // The same limits as the Worker (feedback/src/index.ts).

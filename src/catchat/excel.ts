@@ -74,7 +74,7 @@ function sheetText(ws: ExcelJS.Worksheet): string {
 
 // The desktop app shows a workbook as a grid in the side panel (FilePane). One cell: the text to show,
 // the formula (if any), and if it is a number (right aligned) or bold.
-export interface GridCell { v: string; f?: string; n?: boolean; b?: boolean }
+interface GridCell { v: string; f?: string; n?: boolean; b?: boolean }
 export interface GridSheet { name: string; rows: number; cols: number; cells: (GridCell | null)[][]; cut: boolean }
 const GRID_ROWS = 500;
 const GRID_COLS = 52;

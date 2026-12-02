@@ -14,7 +14,7 @@ The computer runs Windows. The shell tool is powershell (Windows PowerShell 5.1 
   Use ; between commands, $env:NAME for environment variables, and Get-ChildItem, Get-Content, Select-String.
 - Paths use \\ or /. The python command can be "py" or "python".`;
 
-export const usePowerShell = () => process.platform === "win32" && process.env.CATCHAT_SHELL !== "bash";
+const usePowerShell = () => process.platform === "win32" && process.env.CATCHAT_SHELL !== "bash";
 
 export function registerWindows(pi: ExtensionAPI) {
   if (!usePowerShell()) return;

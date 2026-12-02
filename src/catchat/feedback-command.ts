@@ -27,7 +27,7 @@ const size = (s: string) => {
 };
 
 // The text of an error for a report: what failed, and when.
-export function errorText(source: string, message: string, at = new Date()): string {
+function errorText(source: string, message: string, at = new Date()): string {
   return `${source} (${at.toISOString()}):\n${message}`;
 }
 

@@ -17,7 +17,7 @@ export function addedNote(paths: string[]): string {
     "Do not read them now. Use them when the student asks.";
 }
 
-export function editedNote(paths: string[]): string {
+function editedNote(paths: string[]): string {
   return `The student edited ${paths.join(", ")} in the CatChat Desktop editor. Read ${paths.length === 1 ? "it" : "them"} again before you change ${paths.length === 1 ? "it" : "them"}.`;
 }
 

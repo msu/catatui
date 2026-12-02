@@ -63,7 +63,7 @@ export function gitHubExpiryDays(s = readGitHub()): number | undefined {
 
 // ---- "Get a project from GitHub" in the desktop app (the project picker). ----
 
-export interface Repo { name: string; fullName: string; private: boolean; description: string; updated: string; url: string }
+interface Repo { name: string; fullName: string; private: boolean; description: string; updated: string; url: string }
 
 // The repositories of the signed-in student (own, collaborator, and organization), the newest first. At most 100.
 export async function listRepos(): Promise<Repo[] | { error: string }> {

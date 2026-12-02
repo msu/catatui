@@ -19,7 +19,7 @@ const PARAMS = Type.Object({
 });
 
 // The parent folder for new projects. Documents is a folder that students know and that backups include.
-export const projectsRoot = () => join(homedir(), "Documents", "CatChat");
+const projectsRoot = () => join(homedir(), "Documents", "CatChat");
 
 // Letters, digits, spaces, dots, - and _ only, so the name is a safe folder name on all systems.
 function safeName(name: string): string {

@@ -34,7 +34,7 @@ function sideText(theme: Theme, version: string): string[] {
 
 // Half-block logo with the text at its right, at its vertical middle.
 // In a narrow terminal, the text goes under the logo.
-export function halfBlockLines(theme: Theme, version: string, shown: number, width = Infinity): string[] {
+function halfBlockLines(theme: Theme, version: string, shown: number, width = Infinity): string[] {
   const side = sideText(theme, version);
   const narrow = width < WIDTH + 30;
   const top = Math.floor((HEIGHT - side.length) / 2);

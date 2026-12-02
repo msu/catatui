@@ -37,4 +37,3 @@ export const PROFILE = {
 
 export const fullName = () => `${PROFILE.first_name} ${PROFILE.last_name}`;
 export const advisor = () => PROFILE.contacts[0];
-export const balanceTotal = () => PROFILE.balance.reduce((n, c) => n + c.amount, 0);

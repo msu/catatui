@@ -10,7 +10,7 @@ import { Type } from "typebox";
 
 const text = (t: string) => ({ content: [{ type: "text" as const, text: t }], details: {} });
 
-export function fullPath(cwd: string, path: string): string {
+function fullPath(cwd: string, path: string): string {
   const p = path.replace(/^@/, "");
   return resolve(cwd, p === "~" || p.startsWith("~/") ? homedir() + p.slice(1) : p);
 }
