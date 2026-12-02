@@ -3,7 +3,7 @@ import { createContext, useContext, useEffect, useReducer, useRef, useState } fr
 import logo from "./logo.png";
 import { FileIcon, FolderIcon } from "./icons.jsx";
 import { PlanCard, Widget } from "./widgets.jsx";
-import { isLocalUrl } from "../webapp.js";
+import { isLocalUrl } from "../webapp.ts";
 import { closeDialog, EDITOR_PREFIX, initialState, itemsFromMessages, notice, plain, reduce, resultText, toolSummary, WIDGET_PREFIX, widgetAnswer } from "./chat.js";
 import { editors, isEditable, TextEditor } from "./editor.jsx";
 

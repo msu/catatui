@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 // @ts-ignore: plain JavaScript module of the desktop app
-import { REMOVED, redactSession } from "../desktop/redact.js";
+import { REMOVED, redactSession } from "../desktop/redact.ts";
 
 const PIN = "4417";
 const entries = [

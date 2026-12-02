@@ -11,8 +11,8 @@ import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, r
 import { homedir, userInfo } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { REMOVED, redactSession } from "./redact.js";
-import { detectWebApp, isLocalUrl } from "./webapp.js";
+import { REMOVED, redactSession } from "./redact.ts";
+import { detectWebApp, isLocalUrl } from "./webapp.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 // The CatChat CLI package: bin/catchat.js, src/catchat, and node_modules (pi, jiti, dugite).
