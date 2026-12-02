@@ -1,5 +1,6 @@
 // The sign-in screen: MSU SSO in the system sign-in sheet, or a pasted key. See src/md/features/mobile.md.
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 // flutter_markdown_plus uses the old material library, so the app uses it too. See src/md/features/mobile.md.
@@ -11,6 +12,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'app_state.dart';
 import 'auth.dart';
 import 'config.dart';
+import 'sign_in_keep_alive.dart';
 
 const networkNote = 'The sign-in pages work only on the MSU network. If a page does not load, connect to the MSU VPN.';
 
@@ -46,8 +48,10 @@ class _SignInScreenState extends State<SignInScreen> {
   }
 
   // The system sheet is Safari (or Chrome), so Paste, password AutoFill and the MSU MFA prompts work as in the
-  // browser. preferEphemeral: no cookies are kept, so a different student can sign in on the same phone, and iOS
-  // does not ask "catai wants to use ... to sign in".
+  // browser. iOS: preferEphemeral keeps no cookies, so a different student can sign in on the same phone, and iOS
+  // does not ask "catai wants to use ... to sign in". Android: the private Chrome tab lost the catchat-access
+  // cookie during the Microsoft and Duo steps ("Invalid state parameter", or the Key Manager page instead of
+  // "Create key"), so Android uses a normal tab.
   Future<Credential?> _sso() async {
     final problem = await signInPageProblem(widget.app.client);
     if (problem != null) throw SignInError('$problem $networkNote');
@@ -57,10 +61,11 @@ class _SignInScreenState extends State<SignInScreen> {
     final lifecycle = AppLifecycleListener(onResume: () => forwarder.ensureListening());
     final String result;
     try {
+      await signInKeepAlive(true);
       result = await FlutterWebAuth2.authenticate(
         url: request.url.toString(),
         callbackUrlScheme: appCallbackScheme,
-        options: const FlutterWebAuth2Options(preferEphemeral: true),
+        options: FlutterWebAuth2Options(preferEphemeral: defaultTargetPlatform != TargetPlatform.android),
       );
     } on PlatformException catch (e) {
       if (e.code == 'CANCELED') return null;
@@ -68,6 +73,7 @@ class _SignInScreenState extends State<SignInScreen> {
     } finally {
       lifecycle.dispose();
       await forwarder.close();
+      await signInKeepAlive(false);
     }
     return request.exchange(widget.app.client, request.codeFrom(Uri.parse(result)));
   }

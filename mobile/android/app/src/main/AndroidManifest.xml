@@ -1,10 +1,21 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <!-- The app talks to CatChat. The template gives this permission only to debug builds. -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- SignInKeepAliveService: keeps the app from being frozen while the MSU sign-in tab is open. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
     <application
         android:label="catai"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
+        <service
+            android:name=".SignInKeepAliveService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Keeps the app running while the student signs in to CatChat in the browser, so the app can receive the sign-in result on 127.0.0.1." />
+        </service>
         <activity
             android:name=".MainActivity"
             android:exported="true"
