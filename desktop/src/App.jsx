@@ -2805,74 +2805,137 @@ function A11yCard({ it, onFix }) {
   );
 }
 
-function Item({ it, onShowChanges, changed, fileTick, widgets, onWidgetAnswer, onPin, onRemove, onOpenWeb, onOpenView, onFixA11y, onReport, model, live }) {
-  if (it.kind === "tool" && it.name === "a11y_check" && !it.isError && (it.running || it.result?.details?.files)) return <A11yCard it={it} onFix={onFixA11y} />;
-  // advising_submit_plan: the plan card. It is live while its request waits. After that, the result has the plan and the status.
-  if (it.kind === "tool" && it.name === "advising_submit_plan") {
-    const req = it.running ? widgets.find((w) => w.title.startsWith(`${WIDGET_PREFIX}{"type":"plan"`)) : undefined;
-    let spec;
-    let result;
-    try { spec = req ? JSON.parse(req.title.slice(WIDGET_PREFIX.length)) : undefined; } catch { /* Not JSON. */ }
-    const text = resultText(it.result) ?? "";
-    try { result = text.includes("{") ? JSON.parse(text.slice(text.indexOf("{"))) : undefined; } catch { /* Not JSON. */ }
-    spec ??= result?.plan;
-    // A call that stopped early (for example the app closed) has no plan in the result. Use the arguments.
-    if (!spec && Array.isArray(it.args?.terms)) {
-      spec = { advisor: "your advisor", message: it.args.message, warnings: [],
-        terms: it.args.terms.map((t) => ({ term: t.term, credits: (t.courses ?? []).length * 3, courses: (t.courses ?? []).map((c) => ({ course: c, title: "", credits: 3 })) })) };
-      if (!it.running) result ??= { submitted: false };
-    }
-    if (spec) return <PlanCard spec={spec} result={result} running={it.running} onSubmit={req ? (data) => onWidgetAnswer(req, data) : undefined} />;
-  }
-  // open_view (views.ts): a card with a button that opens Advising, Classes, or one class chat.
-  if (it.kind === "tool" && it.name === "open_view" && it.args?.view && !it.isError) {
-    const { view, course, reason } = it.args;
-    const title = view === "advising" ? "Advising" : course ? `${course} class chat` : "Classes";
-    return (
-      <div className={`view-card view-${view}`}>
-        {view === "advising" ? <AdvisingIcon /> : <ClassIcon />}
-        <span className="view-card-text">
-          <strong>{title}</strong>
-          {reason && <span>{reason}</span>}
-        </span>
-        <button className="btn primary" disabled={!onOpenView} onClick={() => onOpenView?.(view, course)}>Open {title}</button>
-      </div>
-    );
-  }
-  // show_preview: a card with the page and a button that opens it in the side panel (again).
-  if (it.kind === "tool" && it.name === "show_preview" && !it.running && !it.isError) {
-    const url = /The preview of (\S+) is open/.exec(resultText(it.result) ?? "")?.[1];
-    if (url) {
-      return (
-        <div className="preview-card">
-          <GlobeIcon />
-          <span className="preview-card-url" title={url}><bdi>{url.replace(/^file:\/\/.*\//, "")}</bdi></span>
-          <button className="btn small" onClick={() => onOpenWeb?.(url)}>Show preview</button>
-        </div>
-      );
+// advising_submit_plan: the plan card. It is live while its request waits. After that, the result has the plan and the status.
+function planCard(it, widgets, onWidgetAnswer) {
+  const req = it.running ? widgets.find((w) => w.title.startsWith(`${WIDGET_PREFIX}{"type":"plan"`)) : undefined;
+  let spec;
+  let result;
+  try { spec = req ? JSON.parse(req.title.slice(WIDGET_PREFIX.length)) : undefined; } catch { /* Not JSON. */ }
+  const text = resultText(it.result) ?? "";
+  try { result = text.includes("{") ? JSON.parse(text.slice(text.indexOf("{"))) : undefined; } catch { /* Not JSON. */ }
+  spec ??= result?.plan;
+  // A call that stopped early (for example the app closed) has no plan in the result. Use the arguments.
+  if (!spec && Array.isArray(it.args?.terms)) {
+    spec = planFromArgs(it.args);
+    if (!it.running) {
+      result ??= { submitted: false };
     }
   }
-  // show_widget: draw the widget. It is live while its request waits (the same JSON, or the only waiting widget).
-  if (it.kind === "tool" && it.name === "show_widget" && it.args?.type) {
-    const req = it.running ? (widgets.find((w) => w.title === `${WIDGET_PREFIX}${JSON.stringify(it.args)}`) ?? (widgets.length === 1 ? widgets[0] : undefined)) : undefined;
-    return <Widget spec={it.args} answer={widgetAnswer(it.result)} onSubmit={req ? (data) => onWidgetAnswer(req, data) : undefined} />;
+  if (!spec) {
+    return undefined;
   }
-  if (it.kind === "user" && it.text.startsWith(FILE_PREFIX)) {
-    const paths = it.text.split("\n").filter((l) => l.startsWith(FILE_PREFIX)).map((l) => l.slice(FILE_PREFIX.length));
-    // A diff only for a file that git shows as modified (not new or deleted). FileCard also checks that it is text.
-    const isModified = (p) => changed?.git && ["M", "R"].includes(changed.status?.[p]);
-    return (
-      <div className="file-cards">
-        {paths.map((p) => <FileCard key={p} path={p} tick={fileTick} onShowChanges={isModified(p) ? () => onShowChanges(p) : undefined}
-          onPin={() => onPin(p)} onRemove={it.ts !== undefined && onRemove ? () => onRemove({ ts: it.ts }) : undefined} />)}
-      </div>
-    );
+  const onSubmit = req ? (data) => onWidgetAnswer(req, data) : undefined;
+  return <PlanCard spec={spec} result={result} running={it.running} onSubmit={onSubmit} />;
+}
+
+// The plan spec from the tool arguments. Each course counts as 3 credits.
+function planFromArgs(args) {
+  const terms = args.terms.map((t) => {
+    const courses = t.courses ?? [];
+    return { term: t.term, credits: courses.length * 3, courses: courses.map((c) => ({ course: c, title: "", credits: 3 })) };
+  });
+  return { advisor: "your advisor", message: args.message, warnings: [], terms };
+}
+
+// open_view (views.ts): a card with a button that opens Advising, Classes, or one class chat.
+function viewCard(it, onOpenView) {
+  const { view, course, reason } = it.args;
+  const isAdvising = view === "advising";
+  let title = "Classes";
+  if (isAdvising) {
+    title = "Advising";
+  } else if (course) {
+    title = `${course} class chat`;
   }
-  if ((it.kind === "user" && it.text === "[removed]") || (it.kind === "assistant" && it.blocks.length && it.blocks.every((b) => b.text === "[removed]"))) {
-    return <div className={`msg removed ${it.kind}`}>Removed</div>;
+  return (
+    <div className={`view-card view-${view}`}>
+      {isAdvising ? <AdvisingIcon /> : <ClassIcon />}
+      <span className="view-card-text">
+        <strong>{title}</strong>
+        {reason && <span>{reason}</span>}
+      </span>
+      <button className="btn primary" disabled={!onOpenView} onClick={() => onOpenView?.(view, course)}>Open {title}</button>
+    </div>
+  );
+}
+
+// show_preview: a card with the page and a button that opens it in the side panel (again).
+function previewCard(it, onOpenWeb) {
+  const url = /The preview of (\S+) is open/.exec(resultText(it.result) ?? "")?.[1];
+  if (!url) {
+    return undefined;
   }
-  if (it.kind === "user") return <div className="msg user">{it.text}</div>;
-  if (it.kind === "notice" && it.level === "error" && onReport) {
+  return (
+    <div className="preview-card">
+      <GlobeIcon />
+      <span className="preview-card-url" title={url}><bdi>{url.replace(/^file:\/\/.*\//, "")}</bdi></span>
+      <button className="btn small" onClick={() => onOpenWeb?.(url)}>Show preview</button>
+    </div>
+  );
+}
+
+// show_widget: draw the widget. It is live while its request waits (the same JSON, or the only waiting widget).
+function widgetCard(it, widgets, onWidgetAnswer) {
+  let req;
+  if (it.running) {
+    const sameJson = widgets.find((w) => w.title === `${WIDGET_PREFIX}${JSON.stringify(it.args)}`);
+    const onlyWidget = widgets.length === 1 ? widgets[0] : undefined;
+    req = sameJson ?? onlyWidget;
+  }
+  const onSubmit = req ? (data) => onWidgetAnswer(req, data) : undefined;
+  return <Widget spec={it.args} answer={widgetAnswer(it.result)} onSubmit={onSubmit} />;
+}
+
+// The card for a tool call that has its own look, or undefined for the plain tool row.
+function toolCard(it, { widgets, onWidgetAnswer, onOpenWeb, onOpenView, onFixA11y }) {
+  const ok = !it.isError;
+  const hasAudit = it.running || it.result?.details?.files;
+  if (it.name === "a11y_check" && ok && hasAudit) {
+    return <A11yCard it={it} onFix={onFixA11y} />;
+  }
+  if (it.name === "advising_submit_plan") {
+    const card = planCard(it, widgets, onWidgetAnswer);
+    if (card) {
+      return card;
+    }
+  }
+  if (it.name === "open_view" && it.args?.view && ok) {
+    return viewCard(it, onOpenView);
+  }
+  if (it.name === "show_preview" && !it.running && ok) {
+    const card = previewCard(it, onOpenWeb);
+    if (card) {
+      return card;
+    }
+  }
+  if (it.name === "show_widget" && it.args?.type) {
+    return widgetCard(it, widgets, onWidgetAnswer);
+  }
+  return undefined;
+}
+
+// A user message that attaches project files: one file card for each file.
+function fileCards(it, { changed, fileTick, onShowChanges, onPin, onRemove }) {
+  const paths = it.text.split("\n").filter((l) => l.startsWith(FILE_PREFIX)).map((l) => l.slice(FILE_PREFIX.length));
+  // A diff only for a file that git shows as modified (not new or deleted). FileCard also checks that it is text.
+  const isModified = (p) => changed?.git && ["M", "R"].includes(changed.status?.[p]);
+  const canRemove = it.ts !== undefined && onRemove;
+  return (
+    <div className="file-cards">
+      {paths.map((p) => <FileCard key={p} path={p} tick={fileTick} onShowChanges={isModified(p) ? () => onShowChanges(p) : undefined}
+        onPin={() => onPin(p)} onRemove={canRemove ? () => onRemove({ ts: it.ts }) : undefined} />)}
+    </div>
+  );
+}
+
+function isRemoved(it) {
+  const removedUser = it.kind === "user" && it.text === "[removed]";
+  const removedAssistant = it.kind === "assistant" && it.blocks.length && it.blocks.every((b) => b.text === "[removed]");
+  return removedUser || removedAssistant;
+}
+
+function noticeRow(it, onReport) {
+  if (it.level === "error" && onReport) {
     return (
       <div className="notice-row">
         <pre className="notice error">{plain(it.text)}</pre>
@@ -2880,25 +2943,57 @@ function Item({ it, onShowChanges, changed, fileTick, widgets, onWidgetAnswer, o
       </div>
     );
   }
-  if (it.kind === "notice") return <pre className={`notice ${it.level}`}>{plain(it.text)}</pre>;
-  if (it.kind === "tool") return <Tool it={it} />;
+  return <pre className={`notice ${it.level}`}>{plain(it.text)}</pre>;
+}
+
+// The error of an assistant turn. "Stopped." has no report button.
+function assistantError(it, onReport, model) {
+  if (it.error === "Stopped." || !onReport) {
+    return <div className="notice error">{it.error}</div>;
+  }
+  const modelText = model ? ` (model ${model})` : "";
+  return (
+    <div className="notice-row">
+      <div className="notice error">{it.error}</div>
+      <ReportButton onClick={() => onReport({ text: `Model or server error${modelText}:\n${it.error}` }, it.ts)} />
+    </div>
+  );
+}
+
+function assistantMessage(it, { onReport, model, live }) {
+  const lastIndex = it.blocks.length - 1;
   return (
     <div className="msg assistant">
       {it.blocks.map((b, i) =>
         b.type === "thinking" ? (
-          <details key={i} className="thinking"><summary>Thinking{live && i === it.blocks.length - 1 && <Dots />}</summary><div>{b.text}</div></details>
+          <details key={i} className="thinking"><summary>Thinking{live && i === lastIndex && <Dots />}</summary><div>{b.text}</div></details>
         ) : (
           <div key={i} className="md" dangerouslySetInnerHTML={{ __html: marked.parse(b.text) }} />
         ),
       )}
-      {it.error && (it.error === "Stopped." || !onReport ? <div className="notice error">{it.error}</div> : (
-        <div className="notice-row">
-          <div className="notice error">{it.error}</div>
-          <ReportButton onClick={() => onReport({ text: `Model or server error${model ? ` (model ${model})` : ""}:\n${it.error}` }, it.ts)} />
-        </div>
-      ))}
+      {it.error && assistantError(it, onReport, model)}
     </div>
   );
+}
+
+function Item(props) {
+  const { it } = props;
+  if (it.kind === "tool") {
+    return toolCard(it, props) ?? <Tool it={it} />;
+  }
+  if (it.kind === "user" && it.text.startsWith(FILE_PREFIX)) {
+    return fileCards(it, props);
+  }
+  if (isRemoved(it)) {
+    return <div className={`msg removed ${it.kind}`}>Removed</div>;
+  }
+  if (it.kind === "user") {
+    return <div className="msg user">{it.text}</div>;
+  }
+  if (it.kind === "notice") {
+    return noticeRow(it, props.onReport);
+  }
+  return assistantMessage(it, props);
 }
 
 // The feedback form. Nothing goes out before Send. Each attachment is off until the student ticks it.
