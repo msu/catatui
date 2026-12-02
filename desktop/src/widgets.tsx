@@ -10,13 +10,36 @@ Chart.register(BarController, BarElement, LineController, LineElement, PointElem
 
 const api = window.catchat;
 // MSU colors first, then other colors that are easy to tell apart.
-// The show_widget arguments come from the model, so the spec stays `any`.
-interface WidgetProps { spec: any; answer?: any; live?: boolean; onSubmit?: (value: any) => void }
+// The show_widget arguments (PARAMS in src/catchat/widget.ts). The model writes them, so a field can be missing.
+interface FormField { name: string; label: string; kind?: "text" | "number" | "choice" | "date" | "checkbox"; options?: string[] }
+interface QuizQuestion { question: string; options: string[]; answer: number; explain?: string }
+export interface WidgetSpec {
+  type: string; title?: string; options?: string[]; placeholder?: string; multiline?: boolean;
+  min?: number; max?: number; step?: number; value?: number; unit?: string;
+  fields?: FormField[]; questions?: QuizQuestion[];
+  chart_type?: "bar" | "line" | "pie"; labels?: string[]; series?: { name: string; values: number[] }[];
+  columns?: string[]; rows?: (string | number)[][]; html?: string; wait?: boolean;
+}
+// A form answer: field name -> value.
+type FormValues = Record<string, string | number | boolean>;
+// The answer of a widget (JSON). Its fields depend on the type. An html page can send any data, also null.
+type WidgetAnswer = { choice?: string; choices?: string[]; text?: string; value?: number; picks?: (number | undefined)[]; done?: boolean; [field: string]: unknown } | null;
+interface WidgetProps { spec: WidgetSpec; answer?: WidgetAnswer; live?: boolean; onSubmit?: (value: unknown) => void }
+// The plan card data (the plan in src/catchat/advising.ts).
+export interface PlanSpec {
+  advisor: string; message?: string; warnings?: string[];
+  terms: { term: string; credits: number; courses: { course: string; title: string; credits: number }[] }[];
+}
+// The result of advising_submit_plan.
+interface PlanResult { submitted?: boolean; confirmation?: string; reply_expected?: string }
 
 const COLORS = ["#002f87", "#d4a017", "#1a7f37", "#c62828", "#6f42c1", "#0b7a8f", "#e36209", "#5a5a5a"];
 
+// The components below call onSubmit only while live, and live means onSubmit is set (Widget).
 // spec: the show_widget arguments. answer: the saved answer, or undefined. onSubmit: only while it is live.
-export function Widget({ spec, answer, onSubmit }: WidgetProps) {
+// answer is the parsed tool result (App.tsx), so its type is unknown here.
+export function Widget({ spec, answer: saved, onSubmit }: { spec: WidgetSpec; answer?: unknown; onSubmit?: (value: unknown) => void }) {
+  const answer = saved as WidgetAnswer | undefined;
   const live = !!onSubmit && answer === undefined;
   const body = (() => {
     switch (spec.type) {
@@ -47,21 +70,21 @@ function Choice({ spec, answer, live, onSubmit }: WidgetProps) {
   return (
     <div className="widget-options">
       {(spec.options ?? []).map((o) => (
-        <button key={o} className={`btn ${picked === o ? "primary" : ""}`} disabled={!live} onClick={() => onSubmit({ choice: o })}>{o}</button>
+        <button key={o} className={`btn ${picked === o ? "primary" : ""}`} disabled={!live} onClick={() => onSubmit!({ choice: o })}>{o}</button>
       ))}
     </div>
   );
 }
 
 function Multi({ spec, answer, live, onSubmit }: WidgetProps) {
-  const [sel, setSel] = useState(answer?.choices ?? []);
-  const toggle = (o) => setSel((s) => (s.includes(o) ? s.filter((x) => x !== o) : [...s, o]));
+  const [sel, setSel] = useState<string[]>(answer?.choices ?? []);
+  const toggle = (o: string) => setSel((s) => (s.includes(o) ? s.filter((x) => x !== o) : [...s, o]));
   return (
     <>
       {(spec.options ?? []).map((o) => (
         <label key={o} className="widget-check"><input type="checkbox" disabled={!live} checked={sel.includes(o)} onChange={() => toggle(o)} /> {o}</label>
       ))}
-      {live && <div className="widget-actions"><button className="btn primary" onClick={() => onSubmit({ choices: sel })}>Submit</button></div>}
+      {live && <div className="widget-actions"><button className="btn primary" onClick={() => onSubmit!({ choices: sel })}>Submit</button></div>}
     </>
   );
 }
@@ -73,8 +96,8 @@ function TextAnswer({ spec, answer, live, onSubmit }: WidgetProps) {
     <>
       <Field className="input-field" rows={spec.multiline ? 4 : undefined} value={t} disabled={!live} placeholder={spec.placeholder}
         onChange={(e) => setT(e.target.value)}
-        onKeyDown={(e) => { if (live && e.key === "Enter" && !e.shiftKey && !spec.multiline) onSubmit({ text: t }); }} />
-      {live && <div className="widget-actions"><button className="btn primary" onClick={() => onSubmit({ text: t })} disabled={!t.trim()}>Submit</button></div>}
+        onKeyDown={(e) => { if (live && e.key === "Enter" && !e.shiftKey && !spec.multiline) onSubmit!({ text: t }); }} />
+      {live && <div className="widget-actions"><button className="btn primary" onClick={() => onSubmit!({ text: t })} disabled={!t.trim()}>Submit</button></div>}
     </>
   );
 }
@@ -91,14 +114,14 @@ function Slider({ spec, answer, live, onSubmit }: WidgetProps) {
         <span className="muted">{max}</span>
         <strong>{v}{spec.unit ? ` ${spec.unit}` : ""}</strong>
       </div>
-      {live && <div className="widget-actions"><button className="btn primary" onClick={() => onSubmit({ value: v })}>Submit</button></div>}
+      {live && <div className="widget-actions"><button className="btn primary" onClick={() => onSubmit!({ value: v })}>Submit</button></div>}
     </>
   );
 }
 
 function Form({ spec, answer, live, onSubmit }: WidgetProps) {
-  const [vals, setVals] = useState(answer ?? {});
-  const set = (k, v) => setVals((s) => ({ ...s, [k]: v }));
+  const [vals, setVals] = useState<FormValues>((answer as FormValues | undefined) ?? {});
+  const set = (k: string, v: string | number | boolean) => setVals((s) => ({ ...s, [k]: v }));
   return (
     <>
       <div className="widget-form">
@@ -106,7 +129,7 @@ function Form({ spec, answer, live, onSubmit }: WidgetProps) {
           <label key={f.name} className="widget-field">
             <span>{f.label}</span>
             {f.kind === "choice" ? (
-              <select disabled={!live} value={vals[f.name] ?? ""} onChange={(e) => set(f.name, e.target.value)}>
+              <select disabled={!live} value={(vals[f.name] as string | undefined) ?? ""} onChange={(e) => set(f.name, e.target.value)}>
                 <option value="" disabled>Select...</option>
                 {(f.options ?? []).map((o) => <option key={o}>{o}</option>)}
               </select>
@@ -114,12 +137,12 @@ function Form({ spec, answer, live, onSubmit }: WidgetProps) {
               <input type="checkbox" disabled={!live} checked={!!vals[f.name]} onChange={(e) => set(f.name, e.target.checked)} />
             ) : (
               <input className="input-field" type={f.kind === "number" ? "number" : f.kind === "date" ? "date" : "text"} disabled={!live}
-                value={vals[f.name] ?? ""} onChange={(e) => set(f.name, f.kind === "number" ? Number(e.target.value) : e.target.value)} />
+                value={(vals[f.name] as string | number | undefined) ?? ""} onChange={(e) => set(f.name, f.kind === "number" ? Number(e.target.value) : e.target.value)} />
             )}
           </label>
         ))}
       </div>
-      {live && <div className="widget-actions"><button className="btn primary" onClick={() => onSubmit(vals)}>Submit</button></div>}
+      {live && <div className="widget-actions"><button className="btn primary" onClick={() => onSubmit!(vals)}>Submit</button></div>}
     </>
   );
 }
@@ -128,7 +151,7 @@ function Form({ spec, answer, live, onSubmit }: WidgetProps) {
 // and the explanation. The answer to the model has the choices and the score.
 function Quiz({ spec, answer, live, onSubmit }: WidgetProps) {
   const qs = spec.questions ?? [];
-  const [picks, setPicks] = useState(answer?.picks ?? qs.map(() => undefined));
+  const [picks, setPicks] = useState<(number | undefined)[]>(answer?.picks ?? qs.map(() => undefined));
   const done = answer !== undefined;
   const score = picks.filter((p, i) => p === qs[i]?.answer).length;
   return (
@@ -154,7 +177,7 @@ function Quiz({ spec, answer, live, onSubmit }: WidgetProps) {
       {live && (
         <div className="widget-actions">
           <button className="btn primary" disabled={picks.some((p) => p === undefined)}
-            onClick={() => onSubmit({ picks, score, of: qs.length, answers: qs.map((q, i) => ({ question: q.question, picked: q.options[picks[i]], correct: picks[i] === q.answer })) })}>
+            onClick={() => onSubmit!({ picks, score, of: qs.length, answers: qs.map((q, i) => ({ question: q.question, picked: q.options[picks[i]!], correct: picks[i] === q.answer })) })}>
             Check my answers
           </button>
         </div>
@@ -163,7 +186,7 @@ function Quiz({ spec, answer, live, onSubmit }: WidgetProps) {
   );
 }
 
-function ChartView({ spec }: { spec: any }) {
+function ChartView({ spec }: { spec: WidgetSpec }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const pie = spec.chart_type === "pie";
@@ -191,7 +214,7 @@ function ChartView({ spec }: { spec: any }) {
   return <div className="widget-chart"><canvas ref={canvas} /></div>;
 }
 
-function Table({ spec }: { spec: any }) {
+function Table({ spec }: { spec: WidgetSpec }) {
   return (
     <div className="widget-table">
       <table>
@@ -212,7 +235,7 @@ function HtmlFrame({ spec, answer, live, onSubmit }: WidgetProps) {
     const onMsg = (e: MessageEvent) => {
       if (e.source !== frame.current?.contentWindow || !e.data?.catchatWidget) return;
       if (e.data.height) setHeight(Math.min(600, Math.max(80, e.data.height + 4)));
-      if ("data" in e.data && live) onSubmit(e.data.data ?? null);
+      if ("data" in e.data && live) onSubmit!(e.data.data ?? null);
     };
     window.addEventListener("message", onMsg);
     return () => window.removeEventListener("message", onMsg);
@@ -221,7 +244,7 @@ function HtmlFrame({ spec, answer, live, onSubmit }: WidgetProps) {
     <>
       {url && <iframe ref={frame} className="widget-frame" src={url} sandbox="allow-scripts" title={spec.title} style={{ height }} />}
       {/* A page that never calls catchat.submit (for example a game) must not keep the agent waiting. */}
-      {live && <div className="widget-actions"><button className="btn" onClick={() => onSubmit({ done: true })} title="Tell the agent that you are done with this page">Done</button></div>}
+      {live && <div className="widget-actions"><button className="btn" onClick={() => onSubmit!({ done: true })} title="Tell the agent that you are done with this page">Done</button></div>}
       {answer !== undefined && !answer?.done && <div className="widget-note">Answer: {JSON.stringify(answer)}</div>}
     </>
   );
@@ -229,7 +252,7 @@ function HtmlFrame({ spec, answer, live, onSubmit }: WidgetProps) {
 
 // The plan card for advising_submit_plan (src/catchat/advising.ts): the plan for each term, the warnings, and the
 // note to the advisor. While it waits, it has "Send to advisor" and "Not now". After that, it shows the status.
-export function PlanCard({ spec, result, running, onSubmit }: { spec: any; result?: any; running?: boolean; onSubmit?: (value: any) => void }) {
+export function PlanCard({ spec, result, running, onSubmit }: { spec: PlanSpec; result?: PlanResult; running?: boolean; onSubmit?: (value: unknown) => void }) {
   const live = !!onSubmit;
   const total = spec.terms.reduce((a, t) => a + t.credits, 0);
   return (
@@ -256,17 +279,17 @@ export function PlanCard({ spec, result, running, onSubmit }: { spec: any; resul
           </section>
         ))}
       </div>
-      {spec.warnings?.length > 0 && (
+      {(spec.warnings?.length ?? 0) > 0 && (
         <div className="plan-warnings">
           <strong>Check before you send</strong>
-          <ul>{spec.warnings.map((w) => <li key={w}>{w}</li>)}</ul>
+          <ul>{spec.warnings!.map((w) => <li key={w}>{w}</li>)}</ul>
         </div>
       )}
       {spec.message && <blockquote className="plan-note">{spec.message}</blockquote>}
       {live && (
         <div className="plan-actions">
-          <button className="btn" onClick={() => onSubmit({ send: false })}>Not now</button>
-          <button className="btn primary" onClick={() => onSubmit({ send: true })}>Send to advisor</button>
+          <button className="btn" onClick={() => onSubmit!({ send: false })}>Not now</button>
+          <button className="btn primary" onClick={() => onSubmit!({ send: true })}>Send to advisor</button>
         </div>
       )}
       {!live && running && <div className="plan-status">Waiting...</div>}
