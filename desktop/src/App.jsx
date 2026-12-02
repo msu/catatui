@@ -2691,7 +2691,7 @@ function ModelMenu({ model, busy, onPick }) {
 
 // The NetID from the key alias. CatChat names keys <NetID>_<name> (App Connect: <NetID>_catchat, -2, -3 ...).
 // CatChat has no real name for the student, only the NetID.
-export const netId = (user) => (user ? user.split("_")[0] : undefined);
+const netId = (user) => (user ? user.split("_")[0] : undefined);
 
 const money = (n) => n.toLocaleString("en-US", { style: "currency", currency: "USD" });
 
