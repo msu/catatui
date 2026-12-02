@@ -4,7 +4,7 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 // Example prompts. Short, so one fits on the header line.
-export const TIPS = [
+const TIPS = [
   "Explain what this project does",
   "Find the bug in main.py and give me a hint",
   "Read syllabus.pdf and list the due dates",
