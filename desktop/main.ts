@@ -47,6 +47,8 @@ interface AppState {
   agentMode?: { mode?: string; ta?: boolean; thinking?: string };
   windows?: SavedWindow[];
   window?: SavedWindow;
+  // false: the teacher turned off the macOS OS sandbox. Here, not in ~/.catchat, because the agent can write ~/.catchat.
+  osSandbox?: boolean;
 }
 // A session from pi SessionManager.list and listAll: the fields that main.ts reads.
 interface SessionInfo { path: string; cwd: string; name?: string; firstMessage?: string; allMessagesText?: string; modified: Date | string; messageCount: number }
@@ -79,6 +81,8 @@ if (!process.env.PI_CODING_AGENT_DIR) {
 }
 // The same folder as bin/catchat.js. Set it before store.ts reads it.
 process.env.PI_CODING_AGENT_DIR ??= join(homedir(), ".catchat");
+// The macOS OS sandbox for the agent (bin/os-sandbox.js, bin/catchat.sb).
+const osSandbox = await import(pathToFileURL(join(ROOT, "bin", "os-sandbox.js")).href);
 
 // Load the TypeScript sign-in code from the CLI.
 // jiti comes with pi, so npm can put it in different folders: in CatChat CLI, in pi, or next to CatChat CLI.
@@ -674,11 +678,25 @@ const pool = new Map<string, PoolEntry>();
 // Start CatChat CLI in a folder. Read stdout as JSONL: split only on LF (see pi docs/rpc.md, Framing).
 // Events go to the renderer only from the active process. The setStatus events are kept for each process,
 // so the renderer gets them again when the process becomes active.
+// The command for CatChat CLI in `folder`. On macOS it runs in the OS sandbox: it can write only in the folder,
+// ~/.catchat, and the temp folder. Each folder has its own process, so the folder is fixed for the life of the process.
+function agentCommand(folder: string): [string, string[], Record<string, string>] {
+  const args = [CATCHAT_BIN, "--mode", "rpc"];
+  if (!osSandbox.osSandboxSupported()) return [process.execPath, args, {}];
+  if (readState().osSandbox === false) return [process.execPath, args, { CATCHAT_OS_SANDBOX: "off" }];
+  // Read only: the CatChat CLI package with its node_modules, and the .app bundle of Electron (packaged: CatChat Desktop.app).
+  const node = resolve(process.execPath, "..", "..", "..");
+  const result = osSandbox.agentCommand(process.execPath, args, { project: folder, catchat: process.env.PI_CODING_AGENT_DIR, app: osSandbox.appFolder(), node });
+  if (result[2].CATCHAT_OS_SANDBOX === "failed") console.error(`CatChat Desktop: the OS sandbox is off: ${result[2].CATCHAT_OS_SANDBOX_ERROR}`);
+  return result;
+}
+
 function spawnEntry(folder: string): PoolEntry {
-  const proc = spawn(process.execPath, [CATCHAT_BIN, "--mode", "rpc"], {
+  const [program, args, sandboxEnv] = agentCommand(folder);
+  const proc = spawn(program, args, {
     cwd: folder,
     env: {
-      ...process.env, ELECTRON_RUN_AS_NODE: "1", CATCHAT_DESKTOP: "1", ...(DEMO ? { CATCHAT_DEMO: "1" } : {}),
+      ...process.env, ...sandboxEnv, ELECTRON_RUN_AS_NODE: "1", CATCHAT_DESKTOP: "1", ...(DEMO ? { CATCHAT_DEMO: "1" } : {}),
       ...(isAdvising(folder) ? { CATCHAT_ADVISING: "1" } : {}),
       ...(folder === CLASSES_ROOT ? { CATCHAT_CLASSES: "1" } : isClasses(folder) ? { CATCHAT_CLASS: basename(folder) } : {}),
     },
