@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:catai/api.dart';
@@ -204,5 +205,58 @@ void main() {
     // With no tools, the request has no "tools" field.
     await api.chat(key: 'k', model: 'm', messages: []).toList();
     expect(sent.containsKey('tools'), isFalse);
+  });
+
+  test('chat stops with an error when CatChat does not start to answer in time', () async {
+    final never = Completer<http.StreamedResponse>();
+    final api = CatChat(MockClient.streaming((_, _) => never.future), chatTimeout: const Duration(milliseconds: 40));
+    await expectLater(
+      api.chat(key: 'k', model: 'm', messages: []).toList(),
+      throwsA(isA<ApiError>().having((e) => e.message, 'message', CatChat.timeoutMessage)),
+    );
+  });
+
+  test('chat stops with an error when the answer stops in the middle, and the part that came stays', () async {
+    final body = StreamController<List<int>>();
+    addTearDown(body.close);
+    final api = CatChat(MockClient.streaming((_, _) async => http.StreamedResponse(body.stream, 200)), chatTimeout: const Duration(milliseconds: 60));
+    final parts = <String>[];
+    Object? error;
+    final done = Completer<void>();
+    api.chat(key: 'k', model: 'm', messages: []).listen((e) => parts.add((e as TextEvent).text), onError: (Object e) => error = e, onDone: done.complete);
+    body.add(utf8.encode('${delta({'content': 'Par'})}\n'));
+    await done.future;
+    expect(parts, ['Par']);
+    expect(error, isA<ApiError>().having((e) => e.message, 'message', CatChat.timeoutMessage));
+    // The connection is closed.
+    expect(body.hasListener, isFalse);
+  });
+
+  test('chat: lines that come in time keep a slow answer alive, also lines with no text', () async {
+    final body = StreamController<List<int>>();
+    final api = CatChat(MockClient.streaming((_, _) async => http.StreamedResponse(body.stream, 200)), chatTimeout: const Duration(milliseconds: 80));
+    final answer = api.chat(key: 'k', model: 'm', messages: []).toList();
+    for (final line in [
+      ': keep-alive',
+      delta({'reasoning_content': 'hmm'}),
+      delta({'content': 'Hi'}),
+      ': keep-alive',
+      'data: [DONE]',
+    ]) {
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      body.add(utf8.encode('$line\n'));
+    }
+    expect((await answer).map((e) => (e as TextEvent).text), ['Hi']);
+    await body.close();
+  });
+
+  test('chat: no timeout error after Stop', () async {
+    final never = Completer<http.StreamedResponse>();
+    final api = CatChat(MockClient.streaming((_, _) => never.future), chatTimeout: const Duration(milliseconds: 30));
+    Object? error;
+    final listening = api.chat(key: 'k', model: 'm', messages: []).listen(null, onError: (Object e) => error = e);
+    await listening.cancel();
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+    expect(error, isNull);
   });
 }

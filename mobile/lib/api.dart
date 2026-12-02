@@ -21,8 +21,14 @@ class ApiError implements Exception {
 }
 
 class CatChat {
-  CatChat(this.client);
+  CatChat(this.client, {this.chatTimeout = const Duration(minutes: 3)});
   final http.Client client;
+
+  // The chat stops with an error when CatChat sends nothing for this time: no start of the answer, or no next line.
+  // The model can think for a long time, but CatChat sends lines while it thinks.
+  // 3 minutes: when a model is busy, the start of an answer was seen to take 1 minute 40 seconds.
+  final Duration chatTimeout;
+  static const timeoutMessage = 'CatChat did not answer in time. Try again.';
 
   Map<String, String> _headers(String key) => {'Authorization': 'Bearer $key', 'Content-Type': 'application/json'};
 
@@ -42,8 +48,29 @@ class CatChat {
     var cancelled = false;
     final calls = ToolCallParts();
     late final StreamController<ChatEvent> out;
+    // Ends a request that has no response yet. After the response starts, the cancel of [lines] closes the connection.
+    final abort = Completer<void>();
+    Timer? idle;
+
+    void abortRequest() {
+      if (lines == null && !abort.isCompleted) abort.complete();
+    }
+
+    // Starts the wait for the next sign of life from CatChat.
+    void wait() {
+      idle?.cancel();
+      idle = Timer(chatTimeout, () {
+        if (cancelled || out.isClosed) return;
+        cancelled = true;
+        abortRequest();
+        lines?.cancel();
+        out.addError(ApiError(timeoutMessage));
+        out.close();
+      });
+    }
 
     void finish() {
+      idle?.cancel();
       if (out.isClosed) return;
       if (calls.isNotEmpty) out.add(ToolCallsEvent(calls.take()));
       out.close();
@@ -51,7 +78,8 @@ class CatChat {
 
     Future<void> run() async {
       try {
-        final req = http.Request('POST', Uri.parse('$catchatApi/v1/chat/completions'))
+        wait();
+        final req = http.AbortableRequest('POST', Uri.parse('$catchatApi/v1/chat/completions'), abortTrigger: abort.future)
           ..headers.addAll(_headers(key))
           ..body = jsonEncode({'model': model, 'messages': messages, 'stream': true, if (tools != null && tools.isNotEmpty) 'tools': tools});
         final res = await client.send(req);
@@ -66,6 +94,7 @@ class CatChat {
             .transform(const LineSplitter())
             .listen(
               (line) {
+                wait();
                 try {
                   calls.add(line);
                   final part = deltaFrom(line);
@@ -77,12 +106,15 @@ class CatChat {
                     out.add(TextEvent(part));
                   }
                 } catch (e, s) {
+                  idle?.cancel();
                   lines?.cancel();
                   out.addError(e, s);
                   out.close();
                 }
               },
               onError: (Object e, StackTrace s) {
+                idle?.cancel();
+                if (out.isClosed) return;
                 out.addError(e, s);
                 out.close();
               },
@@ -91,6 +123,7 @@ class CatChat {
             );
       } catch (e, s) {
         if (cancelled) return;
+        idle?.cancel();
         out.addError(e, s);
         out.close();
       }
@@ -100,6 +133,8 @@ class CatChat {
       onListen: run,
       onCancel: () {
         cancelled = true;
+        idle?.cancel();
+        abortRequest();
         return lines?.cancel();
       },
     );

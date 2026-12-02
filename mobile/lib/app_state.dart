@@ -67,6 +67,24 @@ class AppState extends ChangeNotifier {
 
   Message? _answerMessage;
 
+  // The question that waits for its answer, and the question of the last answer that failed.
+  Message? _question;
+  Message? _failed;
+
+  // The error is from the last question of this chat: the Try Again button can send it again.
+  bool get canRetry => !busy && error != null && _failed != null && chat.messages.contains(_failed);
+
+  // Sends the failed question again. The part of the answer that came before the error goes.
+  Future<void> retry() async {
+    final question = _failed;
+    if (!canRetry || question == null) return;
+    // No model list: the first request of the app failed. Get the list, then ask.
+    if (model == null) await refreshModels();
+    if (model == null || !identical(question, _failed) || !chat.messages.contains(question)) return;
+    chat.messages.removeRange(chat.messages.indexOf(question), chat.messages.length);
+    send(question.text);
+  }
+
   Future<void> load() async {
     credential = Credential.decode(await secrets.read('catchat'));
     model = await secrets.read('model');
@@ -185,7 +203,10 @@ class AppState extends ChangeNotifier {
       for (final old in chat.messages) old.toJson(),
       {'role': 'user', 'content': text},
     ];
-    chat.messages.add(Message('user', text));
+    final question = Message('user', text);
+    chat.messages.add(question);
+    _question = question;
+    _failed = null;
     final answer = Message('assistant', '');
     chat.messages.add(answer);
     if (!chats.contains(chat)) chats.insert(0, chat);
@@ -274,15 +295,23 @@ class AppState extends ChangeNotifier {
     // A plan card that waits: Stop, a new chat, or an error is "Not sent".
     if (answer?.plan?['status'] == 'pending') answer!.plan!['status'] = 'declined';
     answerPlan(false);
+    final question = _question;
+    _question = null;
+    var failed = false;
     if (answer != null && answer.text.isEmpty && answer.plan == null) {
       finished.messages.remove(answer);
-      if (e == null && !stopped) error = 'CatChat gave an empty answer. Try again.';
+      if (e == null && !stopped) {
+        error = 'CatChat gave an empty answer. Try again.';
+        failed = true;
+      }
     }
     if (e is Unauthorized) {
       await _forgetKey();
     } else if (e != null) {
       error = e is ApiError ? e.message : noConnection(e).message;
+      failed = true;
     }
+    _failed = failed ? question : null;
     notifyListeners();
     // Not a chat that was deleted, and not after Sign Out.
     if (chats.contains(finished)) await _save(finished);

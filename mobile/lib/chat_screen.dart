@@ -232,7 +232,14 @@ class _ChatScreenState extends State<ChatScreen> {
             if (app.error != null)
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-                child: Text(app.error!, style: TextStyle(color: theme.colorScheme.error)),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(app.error!, style: TextStyle(color: theme.colorScheme.error)),
+                    ),
+                    if (app.canRetry) TextButton.icon(onPressed: app.retry, icon: const Icon(Icons.refresh), label: const Text('Try Again')),
+                  ],
+                ),
               ),
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 4, 8, 8),

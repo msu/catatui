@@ -37,8 +37,11 @@ Future<void> loadFonts() async {
 void main() {
   late Directory dir;
   late AppState app;
+  // The next chat request gets an error from CatChat.
+  var failNext = false;
 
   setUp(() async {
+    failNext = false;
     dir = Directory.systemTemp.createTempSync('catai-screens');
     app = AppState(
       secrets: MemorySecrets(),
@@ -58,6 +61,10 @@ void main() {
             ),
             200,
           );
+        }
+        if (failNext) {
+          failNext = false;
+          return http.StreamedResponse(Stream.value(utf8.encode('{"error":{"message":"Model is down"}}')), 500);
         }
         return http.StreamedResponse(
           Stream.value(
@@ -140,6 +147,28 @@ void main() {
     expect(find.byTooltip('Copy answer'), findsOneWidget);
     expect(find.byTooltip('Send'), findsOneWidget);
     await shot(tester, 'chat');
+  });
+
+  testWidgets('an error has a Try Again button that sends the question again', (tester) async {
+    await start(tester);
+    expect(find.text('Try Again'), findsNothing);
+    failNext = true;
+    await ask(tester, 'Who is the MSU mascot?');
+    expect(find.text('CatChat error (HTTP 500): Model is down'), findsOneWidget);
+    expect(find.text('Try Again'), findsOneWidget);
+    await shot(tester, 'chat-error');
+
+    await tester.tap(find.text('Try Again'));
+    await tester.runAsync(() async {
+      while (app.busy) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+    });
+    await tester.pumpAndSettle();
+    expect(find.text('Try Again'), findsNothing);
+    expect(find.text('Who is the MSU mascot?'), findsOneWidget);
+    expect(find.text('Bobcats', findRichText: true), findsOneWidget);
   });
 
   testWidgets('dark theme', (tester) async {

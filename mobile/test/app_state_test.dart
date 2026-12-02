@@ -219,6 +219,64 @@ void main() {
     expect(app.credential, isNotNull);
   });
 
+  test('Try Again sends the failed question again, one time in the chat', () async {
+    final app = await signedIn();
+    expect(app.canRetry, isFalse);
+    chatStatus = 500;
+    chatBody = Stream.value(utf8.encode('{"error":{"message":"Model is down"}}'));
+    app.send('Hi');
+    await idle(app);
+    expect(app.canRetry, isTrue);
+
+    chatStatus = 200;
+    chatBody = Stream.value(utf8.encode('${delta('Hello')}data: [DONE]\n'));
+    await app.retry();
+    await idle(app);
+    expect(app.error, isNull);
+    expect(app.canRetry, isFalse);
+    expect(app.chat.messages.map((m) => '${m.role}:${m.text}'), ['user:Hi', 'assistant:Hello']);
+    expect((chatRequests.last['messages'] as List).map((m) => m['content']).skip(1), ['Hi']);
+    expect(app.chats.length, 1);
+  });
+
+  test('Try Again after an answer that stopped in the middle replaces the part that came', () async {
+    final app = await signedIn();
+    chatBody = Stream.fromIterable([utf8.encode('${delta('Par')}\n')]).asyncExpand((b) async* {
+      yield b;
+      throw const SocketException('Connection reset');
+    });
+    app.send('Hi');
+    await idle(app);
+    expect(app.chat.messages.map((m) => m.text), ['Hi', 'Par']);
+    expect(app.canRetry, isTrue);
+
+    chatBody = Stream.value(utf8.encode('${delta('Hello')}data: [DONE]\n'));
+    await app.retry();
+    await idle(app);
+    expect(app.chat.messages.map((m) => m.text), ['Hi', 'Hello']);
+  });
+
+  test('no Try Again after Stop, after an answer, or in another chat', () async {
+    final app = await signedIn();
+    final body = StreamController<List<int>>();
+    chatBody = body.stream;
+    app.send('Hi');
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    await app.stop();
+    expect(app.canRetry, isFalse);
+
+    chatStatus = 500;
+    chatBody = Stream.value(utf8.encode('{"error":{"message":"Model is down"}}'));
+    app.send('Again');
+    await idle(app);
+    expect(app.canRetry, isTrue);
+    app.newChat();
+    expect(app.canRetry, isFalse);
+    await app.retry();
+    expect(app.chat.messages, isEmpty);
+    expect(app.busy, isFalse);
+  });
+
   test('new chat, open chat, and delete chat', () async {
     final app = await signedIn();
     app.send('First');
