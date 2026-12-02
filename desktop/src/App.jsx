@@ -1311,6 +1311,46 @@ function SidePanel({ side, width, setWidth, onActivate, onClose, onOpenWeb, file
   );
 }
 
+// The words after "Changes" for a file diff: what the diff compares with.
+function changesSince(diff) {
+  if (diff?.base === "last commit") {
+    return "since the last commit";
+  }
+  if (diff?.base === "before the agent") {
+    return "since the agent changed it";
+  }
+  if (diff?.status === "added") {
+    return "(a new file)";
+  }
+  return "";
+}
+
+// The note for a file that the pane cannot show as text, with the name of the button that opens it.
+function notTextNote(f, ext) {
+  const reason = f.big ? "This file is too large to show." : "This file is not text.";
+  const button = OPEN_IN[ext] ? `"Open in ${OPEN_IN[ext]}"` : "\"Open\"";
+  return <p className="muted pad">{reason} Click {button}.</p>;
+}
+
+// The note above the changes. A diff that the editor cannot show inline gets a Roll back button.
+function diffNote({ diff, since, original, rollBack }) {
+  const inline = original !== undefined;
+  let text;
+  if (inline) {
+    text = <>Changes {since}.</>;
+  } else if (diff.status === "deleted") {
+    text = <>The file was deleted.</>;
+  } else {
+    text = <>This file changed {since}. CatChat Desktop cannot show the changes of this file type.</>;
+  }
+  return (
+    <div className="diff-note">
+      {text}
+      {!inline && <button className="btn small" onClick={rollBack}>Roll back...</button>}
+    </div>
+  );
+}
+
 // A pinned file: the whole text with line numbers, or the image. It reads the file again after each change.
 function FilePane({ path, changesAt, tick, onReveal, onPreview, busy, onEdited, onEditorFocus }) {
   const [f, setF] = useState(undefined);
@@ -1323,11 +1363,12 @@ function FilePane({ path, changesAt, tick, onReveal, onPreview, busy, onEdited, 
   useEffect(() => { if (changesAt) setShowDiff(true); }, [changesAt]);
   // No changes are left (for example the student reverted all blocks): leave the Changes mode.
   useEffect(() => { if (diff && !diff.error && diff.status === "same") setShowDiff(false); }, [diff]);
-  const since = diff?.base === "last commit" ? "since the last commit" : diff?.base === "before the agent" ? "since the agent changed it" : diff?.status === "added" ? "(a new file)" : "";
+  const since = changesSince(diff);
   // A text file: edit it here. The agent learns that no file is open when the pane closes.
   const editable = isEditable(path) && f?.text !== undefined;
   // The editor shows the changes inline, with Revert and Keep for each block (editor.jsx, @codemirror/merge).
-  const original = showDiff && changed && editable && !diff.binary && !diff.big ? (diff.before ?? "") : undefined;
+  const canShowInline = showDiff && changed && editable && !diff.binary && !diff.big;
+  const original = canShowInline ? (diff.before ?? "") : undefined;
   const rollBack = async () => { if (await api.rollBack(path)) setShowDiff(false); };
   useEffect(() => () => onEditorFocus?.(null), []);
   // A read-only view: the agent learns which file the student looks at (no editor_edit).
@@ -1351,14 +1392,8 @@ function FilePane({ path, changesAt, tick, onReveal, onPreview, busy, onEdited, 
       {f?.error && <p className="error pad">{f.error}</p>}
       {f?.image && <div className="pane-image"><img src={f.image} alt={path} /></div>}
       {f?.sheets && <ExcelGrid sheets={f.sheets} />}
-      {(f?.binary || f?.big) && <p className="muted pad">{f.big ? "This file is too large to show." : "This file is not text."} Click {OPEN_IN[ext] ? `"Open in ${OPEN_IN[ext]}"` : "\"Open\""}.</p>}
-      {showDiff && changed && (
-        <div className="diff-note">
-          {original !== undefined ? <>Changes {since}.</>
-            : diff.status === "deleted" ? <>The file was deleted.</> : <>This file changed {since}. CatChat Desktop cannot show the changes of this file type.</>}
-          {original === undefined && <button className="btn small" onClick={rollBack}>Roll back...</button>}
-        </div>
-      )}
+      {(f?.binary || f?.big) && notTextNote(f, ext)}
+      {showDiff && changed && diffNote({ diff, since, original, rollBack })}
       {editable && <TextEditor path={path} text={f.text} busy={busy} onSaved={onEdited} onFocusInfo={onEditorFocus} original={original} />}
       {!editable && f?.text !== undefined && (
         <div className="diff-view pane-text" tabIndex={0}>
