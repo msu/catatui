@@ -159,76 +159,185 @@ export function contrastOnWhite(hex: string): number {
   return 1.05 / (lum + 0.05);
 }
 
-export async function checkDocx(data: Buffer): Promise<Report> {
+// The XML parts of a .docx file that the Word checks read. A part that is not in the file is "".
+interface WordParts { doc: string; core: string; styles: string; settings: string }
+
+// What the paragraph scan of a Word document finds.
+interface WordParagraphs {
+  headings: { level: number; text: string }[];
+  fakeHeadings: string[];
+  typedListItems: string[];
+  emptyRuns: number;
+}
+
+async function readWordParts(data: Buffer): Promise<WordParts> {
   const JSZip = (await import("jszip")).default;
   const zip = await JSZip.loadAsync(data);
   const read = async (name: string) => (await zip.file(name)?.async("string")) ?? "";
-  const [doc, core, styles, settings] = await Promise.all(["word/document.xml", "docProps/core.xml", "word/styles.xml", "word/settings.xml"].map(read));
-  if (!doc) throw new Error("The file has no word/document.xml. It is not a Word .docx file.");
-  const findings: Finding[] = [];
-  const passed: string[] = [];
+  const names = ["word/document.xml", "docProps/core.xml", "word/styles.xml", "word/settings.xml"];
+  const [doc, core, styles, settings] = await Promise.all(names.map(read));
+  if (!doc) {
+    throw new Error("The file has no word/document.xml. It is not a Word .docx file.");
+  }
+  return { doc, core, styles, settings };
+}
 
+function checkWordTitle(core: string, findings: Finding[], passed: string[]) {
   const title = /<dc:title>([^<]*)<\/dc:title>/.exec(core)?.[1]?.trim();
-  if (!title) findings.push({ level: "error", text: "The document has no title. Set it in File > Info > Properties > Title." });
-  else passed.push(`title "${title}"`);
-  const lang = /<w:docDefaults>[\s\S]*?<w:lang [^>]*w:val="([^"]+)"/.exec(styles)?.[1] ?? attr(/<w:themeFontLang [^>]*>/.exec(settings)?.[0] ?? "", "w:val");
-  if (!lang) findings.push({ level: "warning", text: "The document has no default language. Set it in Review > Language." });
-  else passed.push(`language ${lang}`);
+  if (!title) {
+    findings.push({ level: "error", text: "The document has no title. Set it in File > Info > Properties > Title." });
+  } else {
+    passed.push(`title "${title}"`);
+  }
+}
 
-  // Heading styles: the style id can be in another language, so use the style name ("heading 1").
+// The default language is in styles.xml. If it is not there, use the theme font language in settings.xml.
+function checkWordLanguage(word: WordParts, findings: Finding[], passed: string[]) {
+  const defaultLanguage = /<w:docDefaults>[\s\S]*?<w:lang [^>]*w:val="([^"]+)"/.exec(word.styles)?.[1];
+  const themeFontLanguage = /<w:themeFontLang [^>]*>/.exec(word.settings)?.[0] ?? "";
+  const lang = defaultLanguage ?? attr(themeFontLanguage, "w:val");
+  if (!lang) {
+    findings.push({ level: "warning", text: "The document has no default language. Set it in Review > Language." });
+  } else {
+    passed.push(`language ${lang}`);
+  }
+}
+
+// Heading styles: the style id can be in another language, so use the style name ("heading 1").
+function wordHeadingStyles(styles: string): Map<string, number> {
   const headingStyle = new Map<string, number>();
   for (const m of styles.matchAll(/<w:style [^>]*w:styleId="([^"]+)"[^>]*>([\s\S]*?)<\/w:style>/g)) {
     const name = /<w:name w:val="([^"]+)"/.exec(m[2])?.[1] ?? "";
-    const h = /^heading ([1-9])$/i.exec(name);
-    if (h) headingStyle.set(m[1], Number(h[1]));
-    else if (/^title$/i.test(name)) headingStyle.set(m[1], 1);
+    const heading = /^heading ([1-9])$/i.exec(name);
+    if (heading) {
+      headingStyle.set(m[1], Number(heading[1]));
+    } else if (/^title$/i.test(name)) {
+      headingStyle.set(m[1], 1);
+    }
   }
+  return headingStyle;
+}
+
+// The heading level of a paragraph from its style or its outline level, or 0 if it is not a heading.
+function wordHeadingLevel(paragraph: string, headingStyle: Map<string, number>): number {
+  const style = /<w:pStyle w:val="([^"]+)"/.exec(paragraph)?.[1];
+  const styleLevel = style ? headingStyle.get(style) : undefined;
+  if (styleLevel) {
+    return styleLevel;
+  }
+  // Word outline levels start at 0. No outline level gives 0.
+  const outlineLevel = Number(/<w:outlineLvl w:val="(\d)"/.exec(paragraph)?.[1] ?? -1);
+  return outlineLevel + 1;
+}
+
+// A body paragraph (not a heading, not in a table) can look like a heading or a list item but not be one.
+function findWordLookalikes(paragraph: string, text: string, found: WordParagraphs) {
+  const runs = [...paragraph.matchAll(/<w:r(?:\s[^>]*)?>([\s\S]*?)<\/w:r>/g)].filter((r) => wText(r[1]).trim());
+  const allBold = runs.length > 0 && runs.every((r) => /<w:b\/>|<w:b w:val="(1|true|on)"\/>/.test(r[1]));
+  const isShort = text.length <= 80;
+  const endsWithPunctuation = /[.:;,]$/.test(text);
+  if (allBold && isShort && !endsWithPunctuation) {
+    found.fakeHeadings.push(text.slice(0, 60));
+  }
+  const isWordList = /<w:numPr>/.test(paragraph);
+  const startsWithTypedMark = /^([••●\-*]|\d+[.)])\s/.test(text);
+  if (!isWordList && startsWithTypedMark) {
+    found.typedListItems.push(text.slice(0, 40));
+  }
+}
+
+function scanWordParagraphs(doc: string, headingStyle: Map<string, number>): WordParagraphs {
+  // Mark the paragraphs in tables, so that the scan knows which paragraphs are in a cell.
   const body = doc.replace(/<w:tbl>[\s\S]*?<\/w:tbl>/g, (t) => t.replace(/<w:p[ >]/g, "<w:p data-cell "));
-  const headings: { level: number; text: string }[] = [];
-  const fake: string[] = [];
-  const typed: string[] = [];
-  let empty = 0;
-  let emptyRuns = 0;
+  const found: WordParagraphs = { headings: [], fakeHeadings: [], typedListItems: [], emptyRuns: 0 };
+  let emptyInRow = 0;
   for (const m of body.matchAll(/<w:p(?:\s[^>]*)?>([\s\S]*?)<\/w:p>|<w:p(?:\s[^>]*)?\/>/g)) {
-    const p = m[1] ?? "";
-    const text = wText(p).trim();
+    const paragraph = m[1] ?? "";
+    const text = wText(paragraph).trim();
     const inCell = m[0].startsWith("<w:p data-cell");
-    const style = /<w:pStyle w:val="([^"]+)"/.exec(p)?.[1];
-    const level = (style && headingStyle.get(style)) || Number(/<w:outlineLvl w:val="(\d)"/.exec(p)?.[1] ?? -1) + 1 || 0;
-    if (!text && !/<w:drawing|<w:pict/.test(p)) {
-      if (!inCell && ++empty === 3) emptyRuns++;
+    const hasPicture = /<w:drawing|<w:pict/.test(paragraph);
+    if (!text && !hasPicture) {
+      // Empty paragraphs in a table cell do not count.
+      if (!inCell) {
+        emptyInRow++;
+        if (emptyInRow === 3) {
+          found.emptyRuns++;
+        }
+      }
       continue;
     }
-    empty = 0;
-    if (level > 0) { headings.push({ level, text }); continue; }
-    if (inCell) continue;
-    const runs = [...p.matchAll(/<w:r(?:\s[^>]*)?>([\s\S]*?)<\/w:r>/g)].filter((r) => wText(r[1]).trim());
-    const allBold = runs.length > 0 && runs.every((r) => /<w:b\/>|<w:b w:val="(1|true|on)"\/>/.test(r[1]));
-    if (allBold && text.length <= 80 && !/[.:;,]$/.test(text)) fake.push(text.slice(0, 60));
-    if (!/<w:numPr>/.test(p) && /^([••●\-*]|\d+[.)])\s/.test(text)) typed.push(text.slice(0, 40));
+    emptyInRow = 0;
+    const level = wordHeadingLevel(paragraph, headingStyle);
+    if (level > 0) {
+      found.headings.push({ level, text });
+    } else if (!inCell) {
+      findWordLookalikes(paragraph, text, found);
+    }
   }
-  headingOrder(headings, findings, passed);
-  group(findings, "warning", "short bold paragraphs look like headings but are not", fake, "Use a Heading style for them, so that screen readers find them.");
-  group(findings, "warning", "paragraphs look like typed list items", typed, "Use Word bullets or numbering (Home > Bullets), not typed characters.");
-  if (emptyRuns) findings.push({ level: "warning", text: `${emptyRuns} places use 3 or more empty paragraphs for space. Screen readers say "blank" for each. Use paragraph spacing or a page break.` });
+  return found;
+}
 
+function checkWordParagraphs(word: WordParts, findings: Finding[], passed: string[]): WordParagraphs {
+  const found = scanWordParagraphs(word.doc, wordHeadingStyles(word.styles));
+  headingOrder(found.headings, findings, passed);
+  group(findings, "warning", "short bold paragraphs look like headings but are not", found.fakeHeadings, "Use a Heading style for them, so that screen readers find them.");
+  group(findings, "warning", "paragraphs look like typed list items", found.typedListItems, "Use Word bullets or numbering (Home > Bullets), not typed characters.");
+  if (found.emptyRuns) {
+    findings.push({ level: "warning", text: `${found.emptyRuns} places use 3 or more empty paragraphs for space. Screen readers say "blank" for each. Use paragraph spacing or a page break.` });
+  }
+  return found;
+}
+
+// Returns the number of images.
+function checkWordImages(doc: string, findings: Finding[], passed: string[]): number {
   const images = [...doc.matchAll(/<wp:docPr ([^>]*?)\/?>([\s\S]*?<\/wp:docPr>)?/g)];
   const noAlt = images.filter((m) => !attr(m[1], "descr")?.trim() && !/decorative[^>]*val="1"/.test(m[0])).map((m) => attr(m[1], "name") ?? "image");
   group(findings, "error", "images have no alt text", noAlt, "Right-click each image > View Alt Text, and say what it shows. If an image is only decoration, select \"Mark as decorative\".");
-  if (images.length && !noAlt.length) passed.push(`${images.length} images with alt text or marked as decorative`);
+  if (images.length && !noAlt.length) {
+    passed.push(`${images.length} images with alt text or marked as decorative`);
+  }
+  return images.length;
+}
 
+// A table has a header row if its first row repeats as a header. Returns the number of tables.
+function checkWordTables(doc: string, findings: Finding[], passed: string[]): number {
   const tables = [...doc.matchAll(/<w:tbl>([\s\S]*?)<\/w:tbl>/g)];
-  const noHeader = tables.filter((t) => !/<w:tblHeader(\/>| w:val="(1|true|on)")/.test(/<w:tr[ >][\s\S]*?<\/w:tr>/.exec(t[1])?.[0] ?? "")).length;
-  if (noHeader) findings.push({ level: "warning", text: `${noHeader} of ${tables.length} tables have no header row. Select the first row, then Table Properties > Row > "Repeat as header row at the top of each page".` });
-  else if (tables.length) passed.push(`${tables.length} tables with a header row`);
+  const hasHeaderRow = (table: string) => {
+    const firstRow = /<w:tr[ >][\s\S]*?<\/w:tr>/.exec(table)?.[0] ?? "";
+    return /<w:tblHeader(\/>| w:val="(1|true|on)")/.test(firstRow);
+  };
+  const noHeader = tables.filter((t) => !hasHeaderRow(t[1])).length;
+  if (noHeader) {
+    findings.push({ level: "warning", text: `${noHeader} of ${tables.length} tables have no header row. Select the first row, then Table Properties > Row > "Repeat as header row at the top of each page".` });
+  } else if (tables.length) {
+    passed.push(`${tables.length} tables with a header row`);
+  }
+  return tables.length;
+}
 
+function checkWordLinks(doc: string, findings: Finding[]) {
   const links = [...doc.matchAll(/<w:hyperlink[^>]*>([\s\S]*?)<\/w:hyperlink>/g)].map((m) => wText(m[1]).trim()).filter(badLinkText);
   group(findings, "warning", "links do not say where they go", links, "Use link text that names the target, not \"click here\" or the address.");
+}
 
-  const low = [...new Set([...doc.matchAll(/<w:color w:val="([0-9A-Fa-f]{6})"/g)].map((m) => m[1].toUpperCase()))].filter((c) => contrastOnWhite(c) < 4.5);
+function checkWordContrast(doc: string, findings: Finding[]) {
+  const colors = new Set([...doc.matchAll(/<w:color w:val="([0-9A-Fa-f]{6})"/g)].map((m) => m[1].toUpperCase()));
+  const low = [...colors].filter((c) => contrastOnWhite(c) < 4.5);
   group(findings, "warning", "text colors have low contrast on white", low.map((c) => `#${c} (${contrastOnWhite(c).toFixed(1)}:1)`), "Use colors with a contrast of 4.5:1 or more for normal text.");
+}
 
-  return { kind: "Word", summary: `${headings.length} headings, ${images.length} images, ${tables.length} tables`, findings, passed };
+export async function checkDocx(data: Buffer): Promise<Report> {
+  const word = await readWordParts(data);
+  const findings: Finding[] = [];
+  const passed: string[] = [];
+  checkWordTitle(word.core, findings, passed);
+  checkWordLanguage(word, findings, passed);
+  const paragraphs = checkWordParagraphs(word, findings, passed);
+  const imageCount = checkWordImages(word.doc, findings, passed);
+  const tableCount = checkWordTables(word.doc, findings, passed);
+  checkWordLinks(word.doc, findings);
+  checkWordContrast(word.doc, findings);
+  return { kind: "Word", summary: `${paragraphs.headings.length} headings, ${imageCount} images, ${tableCount} tables`, findings, passed };
 }
 
 // ---- HTML ----
