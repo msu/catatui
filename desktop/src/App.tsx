@@ -1,4 +1,5 @@
 import { marked } from "marked";
+import type * as React from "react";
 import { createContext, useContext, useEffect, useReducer, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import logo from "./logo.png";
 import { FileIcon, FolderIcon } from "./icons.tsx";
@@ -257,7 +258,7 @@ function moveArea(step: number) {
 // Ctrl+D (or Cmd+D): show the changes of the selected file. selectedRef has the selected file.
 function useDiffShortcut(selectedRef: { current: string | undefined }, showChanges: (p: string) => void) {
   useEffect(() => {
-    const onKey = (e) => {
+    const onKey = (e: KeyboardEvent) => {
       if (e.key.toLowerCase() !== "d" || !(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey) return;
       // In a text field, Ctrl+D keeps its normal meaning (on macOS, delete the next letter).
       if (document.activeElement?.matches("textarea, input:not([type=checkbox]):not([type=radio])")) return;
@@ -277,8 +278,8 @@ function useWindowDrop(phase: string, onDrop: (e: DragEvent) => void) {
   const onDropRef = useRef(onDrop);
   onDropRef.current = onDrop;
   useEffect(() => {
-    const over = (e) => { if (e.dataTransfer?.types.includes("Files")) e.preventDefault(); };
-    const drop = (e) => { if (!e.defaultPrevented && e.dataTransfer?.files.length && phase === "chat") onDropRef.current(e); else e.preventDefault(); };
+    const over = (e: DragEvent) => { if (e.dataTransfer?.types.includes("Files")) e.preventDefault(); };
+    const drop = (e: DragEvent) => { if (!e.defaultPrevented && e.dataTransfer?.files.length && phase === "chat") onDropRef.current(e); else e.preventDefault(); };
     window.addEventListener("dragover", over);
     window.addEventListener("drop", drop);
     return () => { window.removeEventListener("dragover", over); window.removeEventListener("drop", drop); };
@@ -309,8 +310,8 @@ export function App() {
       // App errors: a notice with "Report this error". Nothing opens and nothing is sent automatically.
       api.onAppError((msg) => appError(`CatChat Desktop had an error: ${msg}`, { main: true })),
     ];
-    const onError = (e) => appError(`CatChat Desktop had an error: ${e.message}`, { text: `Error in the window: ${e.error?.stack ?? e.message} (${e.filename}:${e.lineno})` });
-    const onRejection = (e) => appError(`CatChat Desktop had an error: ${e.reason?.message ?? String(e.reason)}`, { text: `Unhandled rejection in the window: ${e.reason?.stack ?? String(e.reason)}` });
+    const onError = (e: ErrorEvent) => appError(`CatChat Desktop had an error: ${e.message}`, { text: `Error in the window: ${e.error?.stack ?? e.message} (${e.filename}:${e.lineno})` });
+    const onRejection = (e: PromiseRejectionEvent) => appError(`CatChat Desktop had an error: ${e.reason?.message ?? String(e.reason)}`, { text: `Unhandled rejection in the window: ${e.reason?.stack ?? String(e.reason)}` });
     window.addEventListener("error", onError);
     window.addEventListener("unhandledrejection", onRejection);
     offs.push(() => window.removeEventListener("error", onError), () => window.removeEventListener("unhandledrejection", onRejection));
@@ -701,15 +702,15 @@ export function App() {
   // Drag and drop on the chat: files from the tree, or from Finder or Explorer. A file from outside the project
   // gets a copy in the project folder first. Then the files go into the chat as file cards.
   const [dropping, setDropping] = useState(false);
-  async function onDrop(e) {
+  async function onDrop(e: DragEvent | React.DragEvent) {
     e.preventDefault();
     setDropping(false);
-    const fromTree = e.dataTransfer.getData("text/x-catchat-path");
+    const fromTree = e.dataTransfer!.getData("text/x-catchat-path");
     if (fromTree) return addFiles([fromTree]);
     const paths: string[] = [];
     const copied: string[] = [];
     const folders: string[] = [];
-    for (const f of e.dataTransfer.files) {
+    for (const f of e.dataTransfer!.files) {
       const r = await api.importFile(api.pathForFile(f), "");
       if (r.error) local((st) => notice(st, "warning", r.error));
       else if (r.folder) { copied.push(r.path); folders.push(r.path); local((st) => notice(st, "info", `Copied the folder ${r.path} and all its files into the project. CatChat Desktop tells the agent with your next message.`)); }
@@ -888,12 +889,12 @@ function useTreeWidth() {
   const treeRef = useRef<HTMLElement>(null);
   const clampW = (w: number) => Math.round(Math.max(TREE_MIN_WIDTH_PX, Math.min(window.innerWidth * 0.5, w)));
   const keepW = (w: number) => { try { localStorage.setItem(TREE_WIDTH_KEY, String(w)); } catch { /* No storage. */ } };
-  const dragWidth = (e) => {
+  const dragWidth = (e: React.MouseEvent) => {
     e.preventDefault();
     const startX = e.clientX;
     const startW = treeRef.current?.offsetWidth ?? TREE_DEFAULT_WIDTH_PX;
     let w = startW;
-    const move = (ev) => { w = clampW(startW + ev.clientX - startX); setWidth(w); };
+    const move = (ev: MouseEvent) => { w = clampW(startW + ev.clientX - startX); setWidth(w); };
     const up = () => {
       window.removeEventListener("mousemove", move);
       window.removeEventListener("mouseup", up);
@@ -904,7 +905,7 @@ function useTreeWidth() {
     window.addEventListener("mousemove", move);
     window.addEventListener("mouseup", up);
   };
-  const keyWidth = (e) => {
+  const keyWidth = (e: React.KeyboardEvent) => {
     let step = 0;
     if (e.key === "ArrowRight") {
       step = TREE_KEY_STEP_PX;
@@ -931,9 +932,9 @@ const TREE_MOVE_TYPE = "text/x-catchat-move";
 // dropDir: the folder under the mouse ("" is the project folder).
 function useTreeDrop(onMove: (from: string, toDir: string) => unknown, onImport: (paths: string[], toDir: string) => unknown) {
   const [dropDir, setDropDir] = useState<string | undefined>(undefined);
-  const dragProps = (path: string) => ({ draggable: true, onDragStart: (e) => { e.dataTransfer.setData(TREE_MOVE_TYPE, path); e.dataTransfer.effectAllowed = "copyMove"; } });
+  const dragProps = (path: string) => ({ draggable: true, onDragStart: (e: React.DragEvent) => { e.dataTransfer.setData(TREE_MOVE_TYPE, path); e.dataTransfer.effectAllowed = "copyMove"; } });
   const dropProps = (dir: string) => ({
-    onDragOver: (e) => {
+    onDragOver: (e: React.DragEvent) => {
       const isMove = e.dataTransfer.types.includes(TREE_MOVE_TYPE);
       const outside = !isMove && e.dataTransfer.types.includes("Files");
       if (!isMove && !outside) return;
@@ -942,8 +943,8 @@ function useTreeDrop(onMove: (from: string, toDir: string) => unknown, onImport:
       e.dataTransfer.dropEffect = outside ? "copy" : "move";
       if (dropDir !== dir) setDropDir(dir);
     },
-    onDragLeave: (e) => { if (!e.currentTarget.contains(e.relatedTarget)) setDropDir(undefined); },
-    onDrop: (e) => {
+    onDragLeave: (e: React.DragEvent) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropDir(undefined); },
+    onDrop: (e: React.DragEvent) => {
       const from = e.dataTransfer.getData(TREE_MOVE_TYPE);
       setDropDir(undefined);
       e.preventDefault();
@@ -985,7 +986,7 @@ function FileTree({ tree, selected, onSelect, onOpen, onAdd, onTrash, onDiff, on
   const expandAll = changedOnly || words.length > 0;
   // The right-click menu (native, from main.ts).
   const actions = useContext(FileActions);
-  const menu = async (e, p, folder) => {
+  const menu = async (e: React.MouseEvent, p: string, folder: boolean) => {
     e.preventDefault();
     if (!folder) onSelect(p);
     const m = mark(p);
@@ -1049,9 +1050,9 @@ function FileTree({ tree, selected, onSelect, onOpen, onAdd, onTrash, onDiff, on
   const toggle = (dir: string) => setOpen((o) => { const n = new Set(o); n.has(dir) ? n.delete(dir) : n.add(dir); return n; });
   // The keyboard in the tree: Up and Down move, Right opens a folder, Left closes it or goes to the parent folder,
   // Enter opens a file in CatChat Desktop (the side panel), Escape goes to the message box. Ctrl+D (in App) shows the diff.
-  const onTreeKeys = (e) => {
-    const rows = [...e.currentTarget.querySelectorAll(".tree-row")];
-    const i = rows.indexOf(document.activeElement);
+  const onTreeKeys = (e: React.KeyboardEvent<HTMLElement>) => {
+    const rows = [...e.currentTarget.querySelectorAll<HTMLElement>(".tree-row")];
+    const i = rows.indexOf(document.activeElement as HTMLElement);
     if (i < 0) return;
     const { dir, path } = rows[i].dataset;
     const go = (j: number) => {
@@ -1060,7 +1061,7 @@ function FileTree({ tree, selected, onSelect, onOpen, onAdd, onTrash, onDiff, on
       if (r?.dataset.path) onSelect(r.dataset.path);
     };
     const parentRow = () => {
-      const p = (dir ?? path).replace(/\/$/, "");
+      const p = (dir ?? path)!.replace(/\/$/, "");
       const parent = p.slice(0, p.lastIndexOf("/") + 1);
       return rows.findIndex((r) => r.dataset.dir === parent);
     };
@@ -1073,7 +1074,7 @@ function FileTree({ tree, selected, onSelect, onOpen, onAdd, onTrash, onDiff, on
     else if (e.key === "ArrowLeft") { if (isOpen && !expandAll) toggle(dir); else if (parentRow() >= 0) go(parentRow()); }
     else if (e.key === "Enter" && path) onOpen(path);
     else if (e.key === "Escape") onEscape();
-    else if (e.key === "Delete" || e.key === "Backspace") onTrash((dir ?? path).replace(/\/$/, ""));
+    else if (e.key === "Delete" || e.key === "Backspace") onTrash((dir ?? path)!.replace(/\/$/, ""));
     else return;
     e.preventDefault();
   };
@@ -1137,7 +1138,7 @@ function FileTree({ tree, selected, onSelect, onOpen, onAdd, onTrash, onDiff, on
           onKeyDown={(e) => {
             if (e.key === "Escape") { if (query) setQuery(""); else onEscape(); }
             if (e.key === "Enter" && paths.length === 1) onOpen(paths[0]);
-            if (e.key === "ArrowDown") { e.preventDefault(); e.currentTarget.closest(".tree").querySelector<HTMLElement>(".tree-row")?.focus(); }
+            if (e.key === "ArrowDown") { e.preventDefault(); e.currentTarget.closest(".tree")!.querySelector<HTMLElement>(".tree-row")?.focus(); }
           }} />
       </div>
       {/* A right click on the empty part of the tree: the menu of the project folder. */}
@@ -1263,12 +1264,12 @@ function Projects({ onOpen, onCancel }) {
   // Escape goes back to the open project, the same as Cancel. The folder picker has its own Escape.
   useEffect(() => {
     if (!onCancel || picking) return;
-    const onKey = (e) => e.key === "Escape" && onCancel();
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onCancel();
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [onCancel, picking]);
   // Arrow keys and Enter work in the search field and in the list.
-  const onKeys = (e) => {
+  const onKeys = (e: React.KeyboardEvent) => {
     if (!shown?.length) return;
     const i = shown.findIndex((p) => p.path === selected);
     if (e.key === "ArrowDown") { e.preventDefault(); setSelected(shown[Math.min(shown.length - 1, i + 1)].path); }
@@ -1370,7 +1371,7 @@ function useMenuKeys(open: boolean, setOpen: (open: boolean) => void) {
     const list = items();
     (list.find((el) => el.matches("input:checked")) ?? list[0])?.focus({ preventScroll: false });
   }, [open]);
-  const onKeyDown = (e) => {
+  const onKeyDown = (e: React.KeyboardEvent) => {
     if (!open) return;
     const list = items();
     const i = list.indexOf(document.activeElement as HTMLElement);
@@ -1389,7 +1390,7 @@ function useMenuKeys(open: boolean, setOpen: (open: boolean) => void) {
       (document.activeElement as HTMLElement).click();
     }
   };
-  const onBlur = (e) => { if (open && !wrap.current?.contains(e.relatedTarget)) setOpen(false); };
+  const onBlur = (e: React.FocusEvent) => { if (open && !wrap.current?.contains(e.relatedTarget)) setOpen(false); };
   return { ref: wrap, onKeyDown, onBlur };
 }
 
@@ -1485,12 +1486,12 @@ function MaximizeIcon() {
 
 function SidePanel({ side, width, setWidth, onActivate, onClose, onOpenWeb, fileTick, reloadTick, files, webApp, onReveal, onStartServer, busy, onEdited, onEditorFocus, markOf }) {
   // Drag the left edge to change the width (240 px to 75% of the window).
-  const drag = (e) => {
+  const drag = (e: React.MouseEvent) => {
     e.preventDefault();
     const startX = e.clientX;
     const startW = width;
     let w = startW;
-    const move = (ev) => { w = Math.max(240, Math.min(window.innerWidth * 0.75, startW + startX - ev.clientX)); setWidth(w); };
+    const move = (ev: MouseEvent) => { w = Math.max(240, Math.min(window.innerWidth * 0.75, startW + startX - ev.clientX)); setWidth(w); };
     const up = () => {
       window.removeEventListener("mousemove", move);
       window.removeEventListener("mouseup", up);
@@ -1734,12 +1735,13 @@ function WebPane({ hidden, tab, reloadTick, webApp, onOpen, onStartServer }) {
     if (!v) return;
     const onReady = () => { ready.current = true; };
     v.addEventListener("dom-ready", onReady);
-    const nav = (e) => { setAddress(e.url); setFailed(undefined); };
-    const fail = (e) => { if (e.errorCode !== -3 && e.isMainFrame !== false) setFailed(e.errorDescription || "The page did not load."); };
-    v.addEventListener("did-navigate", nav);
-    v.addEventListener("did-navigate-in-page", nav);
-    v.addEventListener("did-fail-load", fail);
-    return () => { v.removeEventListener("dom-ready", onReady); v.removeEventListener("did-navigate", nav); v.removeEventListener("did-navigate-in-page", nav); v.removeEventListener("did-fail-load", fail); };
+    const nav = (e: DidNavigate) => { setAddress(e.url); setFailed(undefined); };
+    const fail = (e: DidFailLoad) => { if (e.errorCode !== -3 && e.isMainFrame !== false) setFailed(e.errorDescription || "The page did not load."); };
+    // The webview events are not in the DOM types, so the listeners are cast to EventListener.
+    v.addEventListener("did-navigate", nav as EventListener);
+    v.addEventListener("did-navigate-in-page", nav as EventListener);
+    v.addEventListener("did-fail-load", fail as EventListener);
+    return () => { v.removeEventListener("dom-ready", onReady); v.removeEventListener("did-navigate", nav as EventListener); v.removeEventListener("did-navigate-in-page", nav as EventListener); v.removeEventListener("did-fail-load", fail as EventListener); };
   }, [url]);
   // Only this project: a local server (localhost) or a file in the project. Other sites open in the browser.
   async function go(input: string) {
@@ -2198,7 +2200,7 @@ function HistoryWindow({ info, onClose, onOpen, onDeleted }) {
   useEffect(() => setSel(0), [query, type]);
   useEffect(() => { document.querySelector<HTMLElement>(".history-list .history-row.selected")?.scrollIntoView({ block: "nearest" }); }, [sel]);
   const openNew = (s: Session) => { onClose(); api.openInWindow(s.cwd, s.path); };
-  const onKey = (e) => {
+  const onKey = (e: React.KeyboardEvent) => {
     if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && shown[sel]?.exists) { e.preventDefault(); return openNew(shown[sel]); }
     if (e.key === "Escape") { e.preventDefault(); onClose(); }
     else if (e.key === "ArrowDown") { e.preventDefault(); setSel((i) => Math.min(shown.length - 1, i + 1)); }
@@ -2278,7 +2280,7 @@ function LinkProject({ code, onPick, onCancel }) {
   useEffect(() => setSel(0), [query]);
   useEffect(() => { document.querySelector<HTMLElement>(".link-list .list-row.selected")?.scrollIntoView({ block: "nearest" }); }, [sel]);
   if (browsing) return <FolderPicker title={`Select A Folder For ${code}`} action="Link Project" createLabel="Create and Link" onCancel={() => setBrowsing(false)} onPick={onPick} />;
-  const onKey = (e) => {
+  const onKey = (e: React.KeyboardEvent) => {
     if (e.key === "Escape") { e.preventDefault(); onCancel(); }
     else if (e.key === "ArrowDown") { e.preventDefault(); setSel((i) => Math.min(shown.length - 1, i + 1)); }
     else if (e.key === "ArrowUp") { e.preventDefault(); setSel((i) => Math.max(0, i - 1)); }
@@ -2327,7 +2329,7 @@ function FolderPicker({ onPick, onCancel, title = "Start Or Open A Project", act
   const go = async (path?: string) => { setSelected(undefined); setError(""); setDir(await api.listFolders(path)); };
   useEffect(() => { go(undefined); }, []);
   useEffect(() => {
-    const onKey = (e) => e.key === "Escape" && onCancel();
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onCancel();
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
@@ -2425,7 +2427,7 @@ function GitHubClone({ parent, onCancel, onDone }) {
   useEffect(() => api.onCloneProgress((p) => setProgress(p)), []);
   // Escape closes this dialog only, not the picker under it.
   useEffect(() => {
-    const onKey = (e) => { if (e.key === "Escape" && !busy) { e.stopImmediatePropagation(); onCancel(); } };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !busy) { e.stopImmediatePropagation(); onCancel(); } };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
   }, [busy]);
@@ -3278,7 +3280,7 @@ const FEEDBACK_PREVIEW_LINES = 30;
 
 // One attachment of the feedback: a checkbox and a Preview button. Ticking the box also shows the preview.
 function feedbackAttachment({ label, checked, busy, setChecked, onPreview }) {
-  const onChange = (e) => {
+  const onChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     setChecked(e.target.checked);
     if (e.target.checked) {
       onPreview();
@@ -3334,7 +3336,7 @@ export function FeedbackForm({ data, onClose }) {
     }
   };
   // Escape closes the form, but not while it sends.
-  const onKeyDown = (e) => {
+  const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === "Escape" && !busy) {
       e.preventDefault();
       e.stopPropagation();
@@ -3560,7 +3562,7 @@ function Dialog({ req, onAnswer }) {
   const [always, setAlways] = useState(false);
   const cancel = () => onAnswer({ id: req.id, cancelled: true });
   useEffect(() => {
-    const onKey = (e) => e.key === "Escape" && cancel();
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && cancel();
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [req.id]);
