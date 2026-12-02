@@ -32,6 +32,7 @@ import { clearSignIn, expiryDays, readCredential, savedDefaultProvider } from ".
 import { registerHttpTool } from "./http.ts";
 import { registerPermissions } from "./permissions.ts";
 import { registerSandbox } from "./sandbox.ts";
+import { registerOsSandbox } from "./os-sandbox.ts";
 import { registerSte } from "./ste.ts";
 import { registerUndo } from "./undo.ts";
 import { registerWebTools } from "./web.ts";
@@ -78,6 +79,7 @@ export default async function (pi: ExtensionAPI) {
   registerGitTools(pi);
   if (WRAPPED) {
     registerSandbox(pi);
+    registerOsSandbox(pi);
     registerPermissions(pi);
     registerSte(pi);
     registerWindows(pi);
