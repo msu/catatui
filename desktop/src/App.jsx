@@ -1,11 +1,11 @@
 import { marked } from "marked";
 import { createContext, useContext, useEffect, useReducer, useRef, useState } from "react";
 import logo from "./logo.png";
-import { FileIcon, FolderIcon } from "./icons.jsx";
-import { PlanCard, Widget } from "./widgets.jsx";
+import { FileIcon, FolderIcon } from "./icons.tsx";
+import { PlanCard, Widget } from "./widgets.tsx";
 import { isLocalUrl } from "../webapp.ts";
 import { closeDialog, EDITOR_PREFIX, initialState, itemsFromMessages, notice, plain, reduce, resultText, toolSummary, WIDGET_PREFIX, widgetAnswer } from "./chat.ts";
-import { editors, isEditable, TextEditor } from "./editor.jsx";
+import { editors, isEditable, TextEditor } from "./editor.tsx";
 
 const api = window.catchat;
 // The project folder, for short paths in tool cards. It does not change while the app runs.

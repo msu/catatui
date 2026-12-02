@@ -1,13 +1,13 @@
 // The text editor in the side panel (CodeMirror 6). See src/md/features/desktop.md.
 // - Autosave: 1 second after the student stops typing, when the editor loses the focus, and when it closes.
 // - A save sends the text that the editor loaded or saved last ("expected"). If the file on disk is different
-//   (another app changed it), main.js writes nothing, and a bar asks: Reload, or Keep mine.
+//   (another app changed it), main.ts writes nothing, and a bar asks: Reload, or Keep mine.
 // - While the agent works (busy), the editor saves at once and then is locked. The agent changes the open file
 //   with editor_edit (src/catchat/editor.ts): the change goes into the document, so Cmd+Z can undo it.
 // - While "Changes" is on, the editor is read only. Only the Revert and Keep buttons change it.
 import { useEffect, useRef, useState } from "react";
 import { basicSetup, EditorView } from "codemirror";
-import { Annotation, Compartment, EditorState } from "@codemirror/state";
+import { Annotation, Compartment, EditorState, type ChangeSpec, type Extension } from "@codemirror/state";
 import { keymap } from "@codemirror/view";
 import { indentWithTab } from "@codemirror/commands";
 import { html } from "@codemirror/lang-html";
@@ -20,10 +20,10 @@ import { unifiedMergeView } from "@codemirror/merge";
 
 const api = window.catchat;
 // A change from the disk, not from the student: no autosave.
-const fromDisk = Annotation.define();
+const fromDisk = Annotation.define<boolean>();
 
 // Syntax highlighting by file type. Other text files open with no highlighting.
-const LANGS = {
+const LANGS: Record<string, () => Extension> = {
   html: () => html(), htm: () => html(), css: () => css(),
   js: () => javascript(), mjs: () => javascript(), cjs: () => javascript(), jsx: () => javascript({ jsx: true }),
   ts: () => javascript({ typescript: true }), tsx: () => javascript({ typescript: true, jsx: true }),
@@ -31,16 +31,18 @@ const LANGS = {
   txt: () => [], csv: () => [],
 };
 // All text files open in the editor (FilePane checks that the file is text). Binary files have their own views.
-export const isEditable = () => true;
+export const isEditable = (_path?: string) => true;
 
 // The open editors, by project path. The app gives editor_edit requests to the editor of the file.
-export const editors = new Map();
+// An editor_edit request: new content, or edits (each oldText once in the file).
+export interface EditSpec { content?: string; edits?: { oldText: string; newText: string }[] }
+export const editors = new Map<string, { apply: (spec: EditSpec) => Promise<{ ok?: boolean; error?: string }> }>();
 
 // Apply editor_edit: each oldText must be in the document exactly one time. All edits are one undo step.
-function applyEdits(view, spec) {
+function applyEdits(view: EditorView, spec: EditSpec): { changes?: ChangeSpec; error?: string } {
   const doc = view.state.doc.toString();
   if (spec.content !== undefined && !spec.edits?.length) return { changes: [{ from: 0, to: doc.length, insert: spec.content }] };
-  const changes = [];
+  const changes: { from: number; to: number; insert: string }[] = [];
   for (const e of spec.edits ?? []) {
     const at = doc.indexOf(e.oldText);
     if (at < 0) return { error: `The text to replace is not in the file: ${JSON.stringify(e.oldText.slice(0, 80))}. Read the file again.` };
@@ -54,17 +56,27 @@ function applyEdits(view, spec) {
 
 // original: the text to compare with ("Changes" on), or undefined. The merge view shows each changed block inline,
 // with "Revert" (back to the original text, then autosave) and "Keep" (hide the block) buttons.
-export function TextEditor({ path, text, busy, onSaved, onFocusInfo, original }) {
-  const host = useRef(null);
-  const view = useRef(null);
+interface FocusInfo { path: string; line: number; selection: string }
+interface TextEditorProps {
+  path: string;
+  text: string | undefined;
+  busy: boolean;
+  onSaved?: (path: string) => void;
+  onFocusInfo?: (info: FocusInfo) => void;
+  original?: string;
+}
+
+export function TextEditor({ path, text, busy, onSaved, onFocusInfo, original }: TextEditorProps) {
+  const host = useRef<HTMLDivElement>(null);
+  const view = useRef<EditorView | undefined>(undefined);
   const base = useRef(text); // the text on disk that the editor knows
-  const timer = useRef(undefined);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const lock = useRef(new Compartment());
   const merge = useRef(new Compartment());
   const busyRef = useRef(busy);
   busyRef.current = busy;
   const [status, setStatus] = useState("saved"); // saved, dirty, saving, conflict, error
-  const [conflict, setConflict] = useState(undefined); // the text on disk, in a conflict
+  const [conflict, setConflict] = useState<string | undefined>(undefined); // the text on disk, in a conflict
   const [error, setError] = useState("");
   const statusRef = useRef(status);
   statusRef.current = status;
@@ -93,8 +105,8 @@ export function TextEditor({ path, text, busy, onSaved, onFocusInfo, original })
   saveRef.current = save;
 
   // The cursor line and the selection, for the agent's context. At most 2 times a second.
-  const focusTimer = useRef(undefined);
-  const reportFocus = (v) => {
+  const focusTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const reportFocus = (v: EditorView) => {
     clearTimeout(focusTimer.current);
     focusTimer.current = setTimeout(() => {
       const sel = v.state.selection.main;
@@ -103,9 +115,9 @@ export function TextEditor({ path, text, busy, onSaved, onFocusInfo, original })
   };
 
   useEffect(() => {
-    const lang = LANGS[path.split(".").pop().toLowerCase()]?.() ?? [];
+    const lang = LANGS[path.split(".").pop()!.toLowerCase()]?.() ?? [];
     const v = new EditorView({
-      parent: host.current,
+      parent: host.current!,
       state: EditorState.create({
         doc: text,
         extensions: [
@@ -132,7 +144,7 @@ export function TextEditor({ path, text, busy, onSaved, onFocusInfo, original })
     reportFocus(v);
     // editor_edit from the agent: change the document, then save at once.
     editors.set(path, {
-      apply: async (spec) => {
+      apply: async (spec: EditSpec) => {
         const r = applyEdits(v, spec);
         if (r.error) return { error: r.error };
         v.dispatch({ changes: r.changes, userEvent: "input.agent" });
@@ -167,7 +179,7 @@ export function TextEditor({ path, text, busy, onSaved, onFocusInfo, original })
   useEffect(() => {
     const v = view.current;
     if (!v) return;
-    const button = (type, action) => {
+    const button = (type: string, action: (e: MouseEvent) => void) => {
       const b = document.createElement("button");
       b.className = `btn small merge-${type}`;
       b.textContent = type === "reject" ? "Revert" : "Keep";
@@ -191,7 +203,7 @@ export function TextEditor({ path, text, busy, onSaved, onFocusInfo, original })
   }, [busy, diffing]);
 
   const reload = () => {
-    const v = view.current;
+    const v = view.current!;
     v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: conflict }, annotations: fromDisk.of(true) });
     base.current = conflict;
     setConflict(undefined);

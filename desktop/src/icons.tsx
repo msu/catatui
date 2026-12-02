@@ -1,7 +1,7 @@
 // Icons for the file tree, like Windows Explorer: a folder, or a page with a colored label for the file type.
 
 // File extension -> [label, color].
-const TYPES = {
+const TYPES: Record<string, [string, string]> = {
   py: ["PY", "#3776ab"], ipynb: ["NB", "#e67e22"],
   js: ["JS", "#c9a400"], mjs: ["JS", "#c9a400"], cjs: ["JS", "#c9a400"], jsx: ["JSX", "#1e9fc4"],
   ts: ["TS", "#3178c6"], tsx: ["TSX", "#3178c6"],
@@ -19,17 +19,17 @@ const TYPES = {
   lock: ["LOCK", "#9e9e9e"],
 };
 
-function typeOf(name) {
+function typeOf(name: string): [string, string] | undefined {
   const lower = name.toLowerCase();
   if (lower === "dockerfile") return ["DKR", "#2496ed"];
   if (lower === "makefile") return ["MK", "#6d4c41"];
   if (lower.startsWith(".git")) return ["GIT", "#f05032"];
   if (lower.startsWith(".env")) return ["ENV", "#9e9e9e"];
-  const ext = lower.includes(".") ? lower.split(".").pop() : "";
+  const ext = lower.includes(".") ? lower.split(".").pop() ?? "" : "";
   return TYPES[ext];
 }
 
-export function FileIcon({ name }) {
+export function FileIcon({ name }: { name: string }) {
   const type = typeOf(name);
   const [label, color] = type ?? ["", "#9aa0a6"];
   const size = label.length > 3 ? 4.6 : 5.6;
@@ -47,7 +47,7 @@ export function FileIcon({ name }) {
   );
 }
 
-export function FolderIcon({ open }) {
+export function FolderIcon({ open }: { open?: boolean }) {
   return (
     <svg className="ficon" viewBox="0 0 24 20" aria-hidden="true">
       <path d="M1.5 3.5a1.5 1.5 0 0 1 1.5-1.5h6l2 2.2h10a1.5 1.5 0 0 1 1.5 1.5V16a1.5 1.5 0 0 1-1.5 1.5H3A1.5 1.5 0 0 1 1.5 16z" fill="#d9a520" />

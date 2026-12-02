@@ -1,4 +1,4 @@
-import { Component } from "react";
+import { Component, type ErrorInfo, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { App, FeedbackForm, ReportButton } from "./App.jsx";
 // Atkinson Hyperlegible (SIL Open Font License) for the agent text. It is in the app, so it works with no network.
@@ -10,15 +10,18 @@ import "./styles.css";
 
 // An error in a component removes the whole page (a blank window). Show the error, "Report this error", and Reload
 // instead. Nothing is sent before the student clicks Send in the form.
-class ErrorScreen extends Component {
-  state = { error: undefined, form: undefined, reportError: "" };
+interface ErrorState { error?: any; form?: any; reportError: string }
+
+class ErrorScreen extends Component<{ children: ReactNode }, ErrorState> {
+  state: ErrorState = { error: undefined, form: undefined, reportError: "" };
+  componentStack = "";
   async report() {
     const text = `Render error in the window: ${this.state.error?.stack ?? this.state.error}${this.componentStack ? `\n\nComponents:${this.componentStack}` : ""}`;
     const d = await window.catchat.feedbackOpen("error", undefined, { text });
     if (d.error) this.setState({ reportError: d.error }); else this.setState({ form: d });
   }
-  static getDerivedStateFromError(error) { return { error }; }
-  componentDidCatch(error, info) {
+  static getDerivedStateFromError(error: unknown) { return { error }; }
+  componentDidCatch(error: any, info: ErrorInfo) {
     this.componentStack = info?.componentStack ?? "";
     console.error("CatChat Desktop render error:", error?.stack ?? error, this.componentStack);
   }
@@ -39,4 +42,4 @@ class ErrorScreen extends Component {
   }
 }
 
-createRoot(document.getElementById("root")).render(<ErrorScreen><App /></ErrorScreen>);
+createRoot(document.getElementById("root")!).render(<ErrorScreen><App /></ErrorScreen>);

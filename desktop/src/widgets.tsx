@@ -1,7 +1,7 @@
 // Inline widgets from the show_widget tool (src/catchat/widget.ts).
 // - While the tool waits, the widget is live: the answer goes back as the value of the input dialog (JSON).
 // - After that, and in an old chat, the widget shows the answer from the tool result, read-only.
-// Built-in types use the app's own components. "html" is the model's page in a sandboxed frame (see main.js).
+// Built-in types use the app's own components. "html" is the model's page in a sandboxed frame (see main.ts).
 
 import { ArcElement, BarController, BarElement, CategoryScale, Chart, Legend, LinearScale, LineController, LineElement, PieController, PointElement, Tooltip } from "chart.js";
 import { useEffect, useRef, useState } from "react";
@@ -10,10 +10,13 @@ Chart.register(BarController, BarElement, LineController, LineElement, PointElem
 
 const api = window.catchat;
 // MSU colors first, then other colors that are easy to tell apart.
+// The show_widget arguments come from the model, so the spec stays `any`.
+interface WidgetProps { spec: any; answer?: any; live?: boolean; onSubmit?: (value: any) => void }
+
 const COLORS = ["#002f87", "#d4a017", "#1a7f37", "#c62828", "#6f42c1", "#0b7a8f", "#e36209", "#5a5a5a"];
 
 // spec: the show_widget arguments. answer: the saved answer, or undefined. onSubmit: only while it is live.
-export function Widget({ spec, answer, onSubmit }) {
+export function Widget({ spec, answer, onSubmit }: WidgetProps) {
   const live = !!onSubmit && answer === undefined;
   const body = (() => {
     switch (spec.type) {
@@ -39,7 +42,7 @@ export function Widget({ spec, answer, onSubmit }) {
   );
 }
 
-function Choice({ spec, answer, live, onSubmit }) {
+function Choice({ spec, answer, live, onSubmit }: WidgetProps) {
   const picked = answer?.choice;
   return (
     <div className="widget-options">
@@ -50,7 +53,7 @@ function Choice({ spec, answer, live, onSubmit }) {
   );
 }
 
-function Multi({ spec, answer, live, onSubmit }) {
+function Multi({ spec, answer, live, onSubmit }: WidgetProps) {
   const [sel, setSel] = useState(answer?.choices ?? []);
   const toggle = (o) => setSel((s) => (s.includes(o) ? s.filter((x) => x !== o) : [...s, o]));
   return (
@@ -63,7 +66,7 @@ function Multi({ spec, answer, live, onSubmit }) {
   );
 }
 
-function TextAnswer({ spec, answer, live, onSubmit }) {
+function TextAnswer({ spec, answer, live, onSubmit }: WidgetProps) {
   const [t, setT] = useState(answer?.text ?? "");
   const Field = spec.multiline ? "textarea" : "input";
   return (
@@ -76,7 +79,7 @@ function TextAnswer({ spec, answer, live, onSubmit }) {
   );
 }
 
-function Slider({ spec, answer, live, onSubmit }) {
+function Slider({ spec, answer, live, onSubmit }: WidgetProps) {
   const min = spec.min ?? 0;
   const max = spec.max ?? 100;
   const [v, setV] = useState(answer?.value ?? spec.value ?? min);
@@ -93,7 +96,7 @@ function Slider({ spec, answer, live, onSubmit }) {
   );
 }
 
-function Form({ spec, answer, live, onSubmit }) {
+function Form({ spec, answer, live, onSubmit }: WidgetProps) {
   const [vals, setVals] = useState(answer ?? {});
   const set = (k, v) => setVals((s) => ({ ...s, [k]: v }));
   return (
@@ -123,7 +126,7 @@ function Form({ spec, answer, live, onSubmit }) {
 
 // A quiz: the student picks an answer for each question. After Submit, each question shows right or wrong,
 // and the explanation. The answer to the model has the choices and the score.
-function Quiz({ spec, answer, live, onSubmit }) {
+function Quiz({ spec, answer, live, onSubmit }: WidgetProps) {
   const qs = spec.questions ?? [];
   const [picks, setPicks] = useState(answer?.picks ?? qs.map(() => undefined));
   const done = answer !== undefined;
@@ -160,11 +163,11 @@ function Quiz({ spec, answer, live, onSubmit }) {
   );
 }
 
-function ChartView({ spec }) {
-  const canvas = useRef(null);
+function ChartView({ spec }: { spec: any }) {
+  const canvas = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const pie = spec.chart_type === "pie";
-    const chart = new Chart(canvas.current, {
+    const chart = new Chart(canvas.current!, {
       type: spec.chart_type ?? "bar",
       data: {
         labels: spec.labels ?? [],
@@ -188,7 +191,7 @@ function ChartView({ spec }) {
   return <div className="widget-chart"><canvas ref={canvas} /></div>;
 }
 
-function Table({ spec }) {
+function Table({ spec }: { spec: any }) {
   return (
     <div className="widget-table">
       <table>
@@ -200,13 +203,13 @@ function Table({ spec }) {
 }
 
 // The model's own page, in a sandboxed frame (no network, no app access). It answers with catchat.submit(data).
-function HtmlFrame({ spec, answer, live, onSubmit }) {
-  const [url, setUrl] = useState(undefined);
+function HtmlFrame({ spec, answer, live, onSubmit }: WidgetProps) {
+  const [url, setUrl] = useState<string | undefined>(undefined);
   const [height, setHeight] = useState(240);
-  const frame = useRef(null);
+  const frame = useRef<HTMLIFrameElement>(null);
   useEffect(() => { api.widgetFrame(spec.html ?? "").then(setUrl); }, [spec.html]);
   useEffect(() => {
-    const onMsg = (e) => {
+    const onMsg = (e: MessageEvent) => {
       if (e.source !== frame.current?.contentWindow || !e.data?.catchatWidget) return;
       if (e.data.height) setHeight(Math.min(600, Math.max(80, e.data.height + 4)));
       if ("data" in e.data && live) onSubmit(e.data.data ?? null);
@@ -226,7 +229,7 @@ function HtmlFrame({ spec, answer, live, onSubmit }) {
 
 // The plan card for advising_submit_plan (src/catchat/advising.ts): the plan for each term, the warnings, and the
 // note to the advisor. While it waits, it has "Send to advisor" and "Not now". After that, it shows the status.
-export function PlanCard({ spec, result, running, onSubmit }) {
+export function PlanCard({ spec, result, running, onSubmit }: { spec: any; result?: any; running?: boolean; onSubmit?: (value: any) => void }) {
   const live = !!onSubmit;
   const total = spec.terms.reduce((a, t) => a + t.credits, 0);
   return (
@@ -275,6 +278,6 @@ export function PlanCard({ spec, result, running, onSubmit }) {
   );
 }
 
-function initials(name) {
+function initials(name: string) {
   return String(name ?? "").replace(/\(.*?\)/g, "").replace(/^Dr\.\s*/, "").split(/\s+/).filter(Boolean).map((w) => w[0]).join("").slice(0, 2).toUpperCase();
 }
