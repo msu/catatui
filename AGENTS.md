@@ -6,7 +6,7 @@ See src/md/README.md for more information.
 
 ## Branches
 
-- `catchat` (local only, not on GitHub): the rename to CatChat CLI and CatChat Desktop. The new project does not use GitHub.
+- `catchat`: the rename to CatChat CLI and CatChat Desktop. It is on GitHub (msu/catatui) and goes to the MSU GitLab (catchat-related/catchat-harnesses).
 
 Make fixes for students on `fall-2026`, then merge `fall-2026` into `master`. `master` has the CatTalk work. See src/md/infrastructure/distribution.md.
 
