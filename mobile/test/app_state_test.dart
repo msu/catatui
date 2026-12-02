@@ -277,6 +277,112 @@ void main() {
     expect(app.busy, isFalse);
   });
 
+  test('send says if the question was sent', () async {
+    final app = newApp();
+    await app.load();
+    expect(app.send('Hi'), isFalse);
+    final signed = await signedIn();
+    expect(signed.send('  '), isFalse);
+    expect(signed.send('Hi'), isTrue);
+    expect(signed.send('Again'), isFalse);
+    await idle(signed);
+    signed.model = null;
+    expect(signed.send('No model list'), isFalse);
+    expect(signed.error, contains('no model list'));
+    expect(signed.chat.messages.length, 2);
+  });
+
+  test('a new key for the same student keeps the chats; a different student starts clean', () async {
+    Credential key(String name) => Credential(key: 'sk-$name', expires: DateTime.now().add(const Duration(days: 100)), user: name);
+    final app = newApp();
+    await app.load();
+    await app.signIn(key('n12a345_catai-mobile'));
+    app.send('Hi');
+    await idle(app);
+    expect(app.chats.length, 1);
+
+    await app.signIn(key('n12a345_catai-mobile-2'));
+    expect(app.credential!.key, 'sk-n12a345_catai-mobile-2');
+    expect(app.chats.length, 1);
+    expect((await ChatStore(dir).list()).length, 1);
+
+    // The same after a restart of the app.
+    final again = newApp();
+    await again.load();
+    await again.signIn(key('n12a345_catai-mobile-3'));
+    expect(again.chats.length, 1);
+
+    await again.signIn(key('z98y765_catai-mobile'));
+    expect(again.chats, isEmpty);
+    expect(again.chat.messages, isEmpty);
+    expect(await ChatStore(dir).list(), isEmpty);
+  });
+
+  test('a key that stops working gives the reason for the sign-in screen, and the chats stay', () async {
+    final app = await signedIn();
+    app.send('Hi');
+    await idle(app);
+    chatStatus = 401;
+    app.send('Again');
+    await idle(app);
+    expect(app.credential, isNull);
+    expect(app.notice, AppState.keyStopped);
+    expect(app.chats.length, 1);
+    await app.signIn(Credential(key: 'sk-b', expires: DateTime.now().add(const Duration(days: 100))));
+    expect(app.notice, isNull);
+    expect(app.chats.length, 1);
+  });
+
+  test('a chat that is too long for the model says so, with no Try Again', () async {
+    final app = await signedIn();
+    chatStatus = 400;
+    chatBody = Stream.value(utf8.encode('{"error":{"message":"This model\'s maximum context length is 32768 tokens. However, you requested 40000 tokens."}}'));
+    app.send('Hi');
+    await idle(app);
+    expect(app.error, AppState.chatTooLong);
+    expect(app.canRetry, isFalse);
+  });
+
+  test('Regenerate asks the last question again and replaces the answer', () async {
+    final app = await signedIn();
+    expect(app.canAskAgain, isFalse);
+    expect(app.askAgain(), isFalse);
+    app.send('Hi');
+    await idle(app);
+    app.send('And you?');
+    await idle(app);
+    expect(app.lastQuestion!.text, 'And you?');
+
+    chatBody = Stream.value(utf8.encode('${delta('Better')}data: [DONE]\n'));
+    expect(app.askAgain(), isTrue);
+    expect(app.canAskAgain, isFalse);
+    await idle(app);
+    expect(app.chat.messages.map((m) => m.text), ['Hi', 'Hello', 'And you?', 'Better']);
+    expect((chatRequests.last['messages'] as List).map((m) => m['content']).skip(1), ['Hi', 'Hello', 'And you?']);
+    expect((await ChatStore(dir).list()).single.messages.length, 4);
+  });
+
+  test('Edit asks the last question with new text', () async {
+    final app = await signedIn();
+    app.send('Hi');
+    await idle(app);
+    chatBody = Stream.value(utf8.encode('${delta('Fine')}data: [DONE]\n'));
+    expect(app.askAgain('   '), isFalse);
+    expect(app.askAgain('  How are you?  '), isTrue);
+    await idle(app);
+    expect(app.chat.messages.map((m) => m.text), ['How are you?', 'Fine']);
+    expect(app.chats.single.title, 'How are you?');
+  });
+
+  test('with no model list, ask again changes nothing in the chat', () async {
+    final app = await signedIn();
+    app.send('Hi');
+    await idle(app);
+    app.model = null;
+    expect(app.askAgain('New text'), isFalse);
+    expect(app.chat.messages.map((m) => m.text), ['Hi', 'Hello']);
+  });
+
   test('new chat, open chat, and delete chat', () async {
     final app = await signedIn();
     app.send('First');

@@ -1,4 +1,4 @@
-// Markdown help for the answers: table repair and the code block with a Copy button.
+// Markdown help for the answers: table repair, the code block with a Copy button, math, and pictures as links.
 
 import 'package:flutter/foundation.dart';
 // flutter_markdown_plus uses the old material library, so the app uses it too. See src/md/features/mobile.md.
@@ -6,7 +6,9 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
+import 'package:flutter_math_fork/flutter_math.dart';
 import 'package:markdown/markdown.dart' as md;
+import 'package:url_launcher/url_launcher.dart';
 
 // The monospace font of the phone. Flutter has no "monospace" font on iOS.
 String get monoFont => defaultTargetPlatform == TargetPlatform.iOS || defaultTargetPlatform == TargetPlatform.macOS ? 'Menlo' : 'monospace';
@@ -126,6 +128,68 @@ class CodeBlockBuilder extends MarkdownElementBuilder {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+// A picture in an answer, shown as a link. The app does not get it: a request to another server tells that server
+// about the student's phone, and the app talks only to CatChat.
+class ImageLink extends StatelessWidget {
+  const ImageLink({super.key, required this.uri, this.alt});
+  final Uri uri;
+  final String? alt;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final web = uri.scheme == 'https' || uri.scheme == 'http';
+    final name = alt == null || alt!.trim().isEmpty ? uri.toString() : alt!.trim();
+    return InkWell(
+      onTap: web ? () => launchUrl(uri, mode: LaunchMode.externalApplication) : null,
+      child: Text(
+        'Picture: $name',
+        style: theme.textTheme.bodyLarge?.copyWith(color: theme.colorScheme.primary, decoration: web ? TextDecoration.underline : null),
+      ),
+    );
+  }
+}
+
+// Math in an answer, as the models write it: $x^2$ and \(x^2\) in a line, $$...$$ and \[...\] on lines of their own.
+// A price is not math: "$5 and $10" has a space before the second $, and in "$5-$10" a digit comes after it.
+class MathSyntax extends md.InlineSyntax {
+  MathSyntax() : super(r'\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]|\\\(([\s\S]+?)\\\)|\$(?![\s$])([^$\n]*?[^\s$\\])\$(?!\d)');
+
+  @override
+  bool onMatch(md.InlineParser parser, Match match) {
+    final display = match[1] ?? match[2];
+    final tex = (display ?? match[3] ?? match[4])!.trim();
+    if (tex.isEmpty) return false;
+    parser.addNode(md.Element.text('math', tex)..attributes['display'] = '${display != null}');
+    return true;
+  }
+}
+
+// Draws a math element. TeX that the package cannot read shows as its text.
+class MathBuilder extends MarkdownElementBuilder {
+  @override
+  Widget? visitElementAfterWithContext(BuildContext context, md.Element element, TextStyle? preferredStyle, TextStyle? parentStyle) {
+    final tex = element.textContent;
+    final display = element.attributes['display'] == 'true';
+    final style = parentStyle ?? preferredStyle ?? Theme.of(context).textTheme.bodyLarge;
+    final math = Math.tex(
+      tex,
+      mathStyle: display ? MathStyle.display : MathStyle.text,
+      textStyle: style,
+      onErrorFallback: (_) => Text(display ? '\$\$$tex\$\$' : '\$$tex\$', style: style?.copyWith(fontFamily: monoFont)),
+    );
+    // A long formula scrolls to the side.
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      padding: display ? const EdgeInsets.symmetric(vertical: 6) : EdgeInsets.zero,
+      child: Semantics(
+        label: 'Formula: $tex',
+        child: ExcludeSemantics(child: math),
       ),
     );
   }

@@ -17,8 +17,12 @@ import 'sign_in_keep_alive.dart';
 const networkNote = 'The sign-in pages work only on the MSU network. If a page does not load, connect to the MSU VPN.';
 
 class SignInScreen extends StatefulWidget {
-  const SignInScreen({super.key, required this.app});
+  const SignInScreen({super.key, required this.app, this.renewing = false});
   final AppState app;
+  // The student is signed in and gets a new key before the old key expires. The old key stays until the new one
+  // is there, and the screen closes then.
+  final bool renewing;
+  static const renewNote = 'Sign in to get a new key. Your chats stay on this phone.';
 
   @override
   State<SignInScreen> createState() => _SignInScreenState();
@@ -37,7 +41,10 @@ class _SignInScreenState extends State<SignInScreen> {
     });
     try {
       final c = await signIn();
-      if (c != null) await widget.app.signIn(c);
+      if (c != null) {
+        await widget.app.signIn(c);
+        if (widget.renewing && mounted) Navigator.of(context).pop();
+      }
     } on SignInError catch (e) {
       _error = e.message;
     } catch (e) {
@@ -87,7 +94,9 @@ class _SignInScreenState extends State<SignInScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final note = widget.renewing ? SignInScreen.renewNote : widget.app.notice;
     return Scaffold(
+      appBar: widget.renewing ? AppBar(title: const Text('New key')) : null,
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
@@ -103,6 +112,7 @@ class _SignInScreenState extends State<SignInScreen> {
                   const SizedBox(height: 4),
                   Text('CatChat for Montana State University', textAlign: TextAlign.center, style: theme.textTheme.bodyMedium),
                   const SizedBox(height: 32),
+                  if (note != null) ...[Text(note, textAlign: TextAlign.center, style: theme.textTheme.bodyLarge), const SizedBox(height: 16)],
                   FilledButton(
                     onPressed: _busy ? null : () => _run(_sso),
                     child: const Padding(padding: EdgeInsets.all(12), child: Text('Sign in with your MSU account')),

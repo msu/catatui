@@ -1,5 +1,6 @@
 import 'package:catai/markdown.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:markdown/markdown.dart' as md;
 
 void main() {
   test('fixTables does not change a correct table or plain text', () {
@@ -21,5 +22,22 @@ void main() {
   test('fixTables does not change a code fence', () {
     const code = '```\n| A | B | C |\n|---|---|\n```';
     expect(fixTables(code), code);
+  });
+
+  String html(String text) => md.markdownToHtml(text, inlineSyntaxes: [MathSyntax()]);
+
+  test('MathSyntax finds math in a line and on its own lines', () {
+    expect(html(r'So $E = mc^2$ holds.'), contains('<math display="false">E = mc^2</math>'));
+    expect(html(r'So \(a_1 + a_2\) holds.'), contains('<math display="false">a_1 + a_2</math>'));
+    expect(html('\$\$\n\\frac{a}{b}\n\$\$'), contains('<math display="true">\\frac{a}{b}</math>'));
+    expect(html(r'\[ x^2 \]'), contains('<math display="true">x^2</math>'));
+    // The _ and * in math are not emphasis.
+    expect(html(r'$a_b * c_d * e$'), isNot(contains('<em>')));
+  });
+
+  test('MathSyntax leaves prices, code, and a single dollar sign', () {
+    for (final text in [r'It costs $5 and $10.', r'From $5-$10 a month.', r'Only $20.', r'Use `$x$` in code.', r'$ x $']) {
+      expect(html(text), isNot(contains('<math')), reason: text);
+    }
   });
 }

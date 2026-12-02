@@ -16,6 +16,7 @@ import 'config.dart';
 import 'demo_tools.dart';
 import 'demo_widgets.dart';
 import 'markdown.dart';
+import 'sign_in_screen.dart';
 
 class ChatScreen extends StatefulWidget {
   const ChatScreen({super.key, required this.app});
@@ -59,8 +60,16 @@ class _ChatScreenState extends State<ChatScreen> {
   void _send() {
     if (app.busy || _input.text.trim().isEmpty) return;
     HapticFeedback.lightImpact();
-    app.send(_input.text);
-    _input.clear();
+    if (app.send(_input.text)) _input.clear();
+  }
+
+  // Edit the last question: the student changes the text, and the app asks again.
+  Future<void> _edit(Message question) async {
+    final text = await showDialog<String>(
+      context: context,
+      builder: (_) => EditQuestionDialog(text: question.text),
+    );
+    if (text != null && identical(question, app.lastQuestion)) app.askAgain(text);
   }
 
   void _stop() {
@@ -176,8 +185,13 @@ class _ChatScreenState extends State<ChatScreen> {
           children: [
             if (credential != null && credential.expiresSoon)
               MaterialBanner(
-                content: Text('Your CatChat key expires in ${credential.daysLeft} days. Sign out, then sign in again to get a new key.'),
-                actions: const [SizedBox.shrink()],
+                content: Text('Your CatChat key expires ${credential.expiresIn}.'),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => SignInScreen(app: app, renewing: true))),
+                    child: const Text('Get a New Key'),
+                  ),
+                ],
               ),
             Expanded(
               child: messages.isEmpty
@@ -224,6 +238,9 @@ class _ChatScreenState extends State<ChatScreen> {
                             thinking: app.busy && i == 0 && m.text.isEmpty && !waits,
                             complete: !(app.busy && i == 0),
                             onPlan: waits ? app.answerPlan : null,
+                            // The last question and the last answer only: a change there loses no later message.
+                            onEdit: app.canAskAgain && identical(m, app.lastQuestion) ? () => _edit(m) : null,
+                            onRegenerate: app.canAskAgain && i == 0 && m.role == 'assistant' ? app.askAgain : null,
                           );
                         },
                       ),
@@ -285,26 +302,34 @@ class _ChatScreenState extends State<ChatScreen> {
 }
 
 class MessageView extends StatelessWidget {
-  const MessageView({super.key, required this.message, this.thinking = false, this.complete = true, this.onPlan});
+  const MessageView({super.key, required this.message, this.thinking = false, this.complete = true, this.onPlan, this.onEdit, this.onRegenerate});
   final Message message;
   final bool thinking;
   // False while the answer comes. A complete answer has a Copy button.
   final bool complete;
   // Not null while the plan card of this message waits for the student: true sends the plan to the advisor.
   final void Function(bool send)? onPlan;
+  // Not null on the last question: opens the edit dialog.
+  final VoidCallback? onEdit;
+  // Not null on the last answer: asks the question again.
+  final VoidCallback? onRegenerate;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     if (message.role == 'user') {
-      return Align(
-        alignment: Alignment.centerRight,
-        child: Container(
-          margin: const EdgeInsets.only(left: 48, top: 6, bottom: 6),
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-          decoration: BoxDecoration(color: theme.colorScheme.primaryContainer, borderRadius: BorderRadius.circular(16)),
-          child: SelectableText(message.text, style: TextStyle(color: theme.colorScheme.onPrimaryContainer, fontSize: 16)),
-        ),
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          Container(
+            margin: EdgeInsets.only(left: 48, top: 6, bottom: onEdit == null ? 6 : 0),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            decoration: BoxDecoration(color: theme.colorScheme.primaryContainer, borderRadius: BorderRadius.circular(16)),
+            child: SelectableText(message.text, style: TextStyle(color: theme.colorScheme.onPrimaryContainer, fontSize: 16)),
+          ),
+          if (onEdit != null)
+            IconButton(onPressed: onEdit, tooltip: 'Edit question', visualDensity: VisualDensity.compact, iconSize: 18, icon: const Icon(Icons.edit_outlined)),
+        ],
       );
     }
     // Demo mode: one row for each mock tool that the model called.
@@ -355,7 +380,11 @@ class MessageView extends StatelessWidget {
             SelectionArea(
               child: MarkdownBody(
                 data: fixTables(message.text),
-                builders: {'pre': CodeBlockBuilder()},
+                builders: {'pre': CodeBlockBuilder(), 'math': MathBuilder()},
+                inlineSyntaxes: [MathSyntax()],
+                // The app does not load a picture from a web address in an answer: it shows the address as a link.
+                // ignore: deprecated_member_use
+                imageBuilder: (uri, _, alt) => ImageLink(uri: uri, alt: alt),
                 onTapLink: (_, href, _) {
                   final uri = href == null ? null : Uri.tryParse(href);
                   if (uri != null && (uri.scheme == 'https' || uri.scheme == 'http')) launchUrl(uri, mode: LaunchMode.externalApplication);
@@ -375,13 +404,26 @@ class MessageView extends StatelessWidget {
                 ),
               ),
             ),
-          if (complete && message.text.isNotEmpty)
-            IconButton(
-              onPressed: () => copyText(context, message.text),
-              tooltip: 'Copy answer',
-              visualDensity: VisualDensity.compact,
-              iconSize: 18,
-              icon: const Icon(Icons.copy),
+          if (complete && (message.text.isNotEmpty || onRegenerate != null))
+            Row(
+              children: [
+                if (message.text.isNotEmpty)
+                  IconButton(
+                    onPressed: () => copyText(context, message.text),
+                    tooltip: 'Copy answer',
+                    visualDensity: VisualDensity.compact,
+                    iconSize: 18,
+                    icon: const Icon(Icons.copy),
+                  ),
+                if (onRegenerate != null)
+                  IconButton(
+                    onPressed: onRegenerate,
+                    tooltip: 'Regenerate answer',
+                    visualDensity: VisualDensity.compact,
+                    iconSize: 18,
+                    icon: const Icon(Icons.refresh),
+                  ),
+              ],
             ),
         ],
       ),
@@ -389,11 +431,65 @@ class MessageView extends StatelessWidget {
   }
 }
 
-class ChatDrawer extends StatelessWidget {
+// The dialog of Edit question. It gives the new text, or null for Cancel.
+class EditQuestionDialog extends StatefulWidget {
+  const EditQuestionDialog({super.key, required this.text});
+  final String text;
+
+  @override
+  State<EditQuestionDialog> createState() => _EditQuestionDialogState();
+}
+
+class _EditQuestionDialogState extends State<EditQuestionDialog> {
+  late final _input = TextEditingController(text: widget.text);
+
+  @override
+  void dispose() {
+    _input.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Edit question'),
+      content: TextField(controller: _input, autofocus: true, minLines: 1, maxLines: 6, textCapitalization: TextCapitalization.sentences),
+      actions: [
+        TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Cancel')),
+        FilledButton(
+          onPressed: () {
+            final text = _input.text.trim();
+            if (text.isNotEmpty) Navigator.of(context).pop(text);
+          },
+          child: const Text('Ask Again'),
+        ),
+      ],
+    );
+  }
+}
+
+class ChatDrawer extends StatefulWidget {
   const ChatDrawer({super.key, required this.app, this.onStart});
   final AppState app;
   // Puts text in the message box of the chat screen (demo mode: Advising).
   final void Function(String text)? onStart;
+
+  @override
+  State<ChatDrawer> createState() => _ChatDrawerState();
+}
+
+class _ChatDrawerState extends State<ChatDrawer> {
+  AppState get app => widget.app;
+  void Function(String text)? get onStart => widget.onStart;
+
+  // The words in the search box. The list shows the chats that have them.
+  final _search = TextEditingController();
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
 
   Future<void> _signOut(BuildContext context) async {
     final yes = await showDialog<bool>(
@@ -429,6 +525,10 @@ class ChatDrawer extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final found = [
+      for (final c in app.chats)
+        if (c.matches(_search.text)) c,
+    ];
     return Drawer(
       child: SafeArea(
         child: Column(
@@ -481,8 +581,31 @@ class ChatDrawer extends StatelessWidget {
                     Padding(
                       padding: const EdgeInsets.all(24),
                       child: Center(child: Text('No saved chats', style: theme.textTheme.bodySmall)),
+                    )
+                  else
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+                      child: TextField(
+                        controller: _search,
+                        onChanged: (_) => setState(() {}),
+                        textInputAction: TextInputAction.search,
+                        decoration: InputDecoration(
+                          hintText: 'Search chats',
+                          isDense: true,
+                          prefixIcon: const Icon(Icons.search),
+                          suffixIcon: _search.text.isEmpty
+                              ? null
+                              : IconButton(tooltip: 'Clear search', icon: const Icon(Icons.clear), onPressed: () => setState(_search.clear)),
+                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(24)),
+                        ),
+                      ),
                     ),
-                  for (final c in app.chats)
+                  if (app.chats.isNotEmpty && found.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Center(child: Text('No chat has these words', style: theme.textTheme.bodySmall)),
+                    ),
+                  for (final c in found)
                     Dismissible(
                       key: ValueKey(c.id),
                       direction: DismissDirection.endToStart,
@@ -500,10 +623,17 @@ class ChatDrawer extends StatelessWidget {
                         trailing: PopupMenuButton<String>(
                           tooltip: 'Chat menu',
                           icon: const Icon(Icons.more_horiz),
-                          onSelected: (_) async {
-                            if (await _confirmDelete(context, c)) await app.deleteChat(c);
+                          onSelected: (action) async {
+                            if (action == 'copy') {
+                              copyText(context, c.toMarkdown());
+                            } else if (await _confirmDelete(context, c)) {
+                              await app.deleteChat(c);
+                            }
                           },
-                          itemBuilder: (_) => const [PopupMenuItem(value: 'delete', child: Text('Delete'))],
+                          itemBuilder: (_) => const [
+                            PopupMenuItem(value: 'copy', child: Text('Copy Chat')),
+                            PopupMenuItem(value: 'delete', child: Text('Delete')),
+                          ],
                         ),
                         onTap: () {
                           app.openChat(c);

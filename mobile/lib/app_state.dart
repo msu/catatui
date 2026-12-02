@@ -52,6 +52,12 @@ class AppState extends ChangeNotifier {
   bool busy = false;
   String? error;
 
+  // A message for the sign-in screen: why the app asks the student to sign in again.
+  String? notice;
+  static const keyStopped = 'Your CatChat key does not work any more. Sign in again to get a new key. Your chats stay on this phone.';
+  static const chatTooLong = 'This chat is too long for the model. Start a new chat to go on.';
+  static final _contextError = RegExp(r'context[ _](length|window|size)|maximum context|too many tokens|reduce the length', caseSensitive: false);
+
   StreamSubscription<ChatEvent>? _answer;
   // The student's answer on the plan card (Send to advisor: true). Not null while the card waits.
   Completer<bool>? _planAnswer;
@@ -85,18 +91,56 @@ class AppState extends ChangeNotifier {
     send(question.text);
   }
 
+  // The last question of the open chat.
+  Message? get lastQuestion {
+    for (final m in chat.messages.reversed) {
+      if (m.role == 'user') return m;
+    }
+    return null;
+  }
+
+  bool get canAskAgain => !busy && credential != null && lastQuestion != null;
+
+  // Asks the last question again: Regenerate (the same text) or Edit (new text). The old answer goes.
+  // False: nothing was sent, and the chat did not change.
+  bool askAgain([String? text]) {
+    final question = lastQuestion;
+    if (!canAskAgain || question == null) return false;
+    final asked = (text ?? question.text).trim();
+    if (asked.isEmpty) return false;
+    // No model list: send gives the error, and the chat keeps the old question and answer.
+    if (model == null) return send(asked);
+    chat.messages.removeRange(chat.messages.indexOf(question), chat.messages.length);
+    return send(asked);
+  }
+
   Future<void> load() async {
     credential = Credential.decode(await secrets.read('catchat'));
     model = await secrets.read('model');
+    final owner = credential?.owner;
+    if (owner != null && await secrets.read('owner') == null) await secrets.write('owner', owner);
     chats = await store.list();
     loaded = true;
     notifyListeners();
     if (credential != null) await refreshModels();
   }
 
+  // A new key for the same student keeps the chats. The chats of a different student go first.
   Future<void> signIn(Credential c) async {
+    final owner = c.owner;
+    if (owner != null) {
+      final last = await secrets.read('owner');
+      if (last != null && last != owner) {
+        await stop();
+        await store.clear();
+        chats = [];
+        chat = Chat.create();
+      }
+      await secrets.write('owner', owner);
+    }
     credential = c;
     error = null;
+    notice = null;
     await secrets.write('catchat', c.encode());
     notifyListeners();
     await refreshModels();
@@ -108,12 +152,14 @@ class AppState extends ChangeNotifier {
     await stop();
     await _forgetKey();
     await secrets.delete('model');
+    await secrets.delete('owner');
     await store.clear();
     chats = [];
     chat = Chat.create();
     models = [];
     model = null;
     error = null;
+    notice = null;
     notifyListeners();
   }
 
@@ -131,6 +177,7 @@ class AppState extends ChangeNotifier {
       error = null;
     } on Unauthorized {
       await _forgetKey();
+      notice = keyStopped;
     } catch (e) {
       error = e is ApiError ? e.message : noConnection(e).message;
     }
@@ -186,16 +233,17 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  void send(String text) {
+  // False: the question was not sent, and the message box keeps its text.
+  bool send(String text) {
     final c = credential;
     final m = model;
     text = text.trim();
-    if (busy || c == null || text.isEmpty) return;
+    if (busy || c == null || text.isEmpty) return false;
     if (m == null) {
       error = 'CatChat has no model list yet. Check your network connection, then try again.';
       notifyListeners();
       refreshModels();
-      return;
+      return false;
     }
     error = null;
     final messages = <Map<String, dynamic>>[
@@ -216,6 +264,7 @@ class AppState extends ChangeNotifier {
     // The question is on the phone at once: if the app ends during the answer, the chat is still there.
     _save(chat);
     _ask(c.key, m, messages, answer, 1);
+    return true;
   }
 
   // One request to CatChat. In demo mode the model can answer with tool calls:
@@ -307,6 +356,10 @@ class AppState extends ChangeNotifier {
     }
     if (e is Unauthorized) {
       await _forgetKey();
+      notice = keyStopped;
+    } else if (e is ApiError && _contextError.hasMatch(e.message)) {
+      // The same question again gives the same error: no Try Again.
+      error = chatTooLong;
     } else if (e != null) {
       error = e is ApiError ? e.message : noConnection(e).message;
       failed = true;

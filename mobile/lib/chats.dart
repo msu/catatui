@@ -36,6 +36,20 @@ class Chat {
     return line.length > 50 ? '${line.substring(0, 50)}...' : line;
   }
 
+  // The chat has the words in its title or in a message. Upper and lower case are the same.
+  bool matches(String query) {
+    final q = query.trim().toLowerCase();
+    if (q.isEmpty) return true;
+    return title.toLowerCase().contains(q) || messages.any((m) => m.text.toLowerCase().contains(q));
+  }
+
+  // The chat as markdown text, for Copy chat.
+  String toMarkdown() => [
+    '# $title',
+    for (final m in messages)
+      if (m.text.trim().isNotEmpty) m.role == 'user' ? '**You:** ${m.text.trim()}' : '**CatChat:**\n\n${m.text.trim()}',
+  ].join('\n\n');
+
   // An answer with no text yet (the model has not started) is not in the file.
   String encode() => jsonEncode({
     'id': id,

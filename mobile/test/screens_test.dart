@@ -6,11 +6,13 @@ import 'package:catai/auth.dart';
 import 'package:catai/chat_screen.dart';
 import 'package:catai/chats.dart';
 import 'package:catai/main.dart';
+import 'package:catai/sign_in_screen.dart';
 import 'package:catai/theme.dart';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_math_fork/flutter_math.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -171,6 +173,65 @@ void main() {
     expect(find.text('Bobcats', findRichText: true), findsOneWidget);
   });
 
+  testWidgets('the expiry banner gets a new key and keeps the chats', (tester) async {
+    await start(tester);
+    await ask(tester, 'Who is the MSU mascot?');
+    await tester.runAsync(() => app.signIn(Credential(key: 'sk-a', expires: DateTime.now().add(const Duration(days: 1, hours: 2)), user: 'jane_catai-mobile')));
+    await tester.pumpAndSettle();
+    expect(find.text('Your CatChat key expires tomorrow.'), findsOneWidget);
+    expect(find.textContaining('Sign out'), findsNothing);
+
+    await tester.tap(find.text('Get a New Key'));
+    await tester.pumpAndSettle();
+    expect(find.text(SignInScreen.renewNote), findsOneWidget);
+    expect(find.text('Sign in with your MSU account'), findsOneWidget);
+    // The old key is still there, and Back goes to the chat.
+    expect(app.credential!.key, 'sk-a');
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('Who is the MSU mascot?'), findsOneWidget);
+    expect(app.chats.length, 1);
+  });
+
+  testWidgets('the sign-in screen says why, when the key stopped working', (tester) async {
+    await start(tester, signedIn: false);
+    expect(find.text(AppState.keyStopped), findsNothing);
+    app.notice = AppState.keyStopped;
+    await tester.pumpWidget(MaterialApp(home: SignInScreen(app: app)));
+    expect(find.text(AppState.keyStopped), findsOneWidget);
+  });
+
+  testWidgets('math in an answer shows as a formula, and a price stays text', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: MessageView(
+              message: Message('assistant', 'Energy is \$E = mc^2\$.\n\n\$\$\n\\frac{a}{b}\n\$\$\n\nIt costs \$5 and \$10. Bad: \$\\notacommand{x}\$'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(Math), findsNWidgets(3));
+    expect(find.bySemanticsLabel('Formula: E = mc^2'), findsOneWidget);
+    expect(find.textContaining('It costs \$5 and \$10.', findRichText: true), findsOneWidget);
+    // TeX that cannot be read shows as text, not as an error box.
+    expect(find.textContaining('notacommand'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a picture in an answer is a link: the app does not load it', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: MessageView(message: Message('assistant', 'Look:\n\n![a cat](https://example.com/cat.png)'))),
+      ),
+    );
+    expect(find.byType(Image), findsNothing);
+    expect(find.text('Picture: a cat'), findsOneWidget);
+  });
+
   testWidgets('dark theme', (tester) async {
     await start(tester, brightness: Brightness.dark);
     await ask(tester, 'Who is the MSU mascot?');
@@ -263,6 +324,83 @@ void main() {
     });
     await tester.pumpAndSettle();
     debugDefaultTargetPlatformOverride = null;
+  });
+
+  testWidgets('Regenerate and Edit are on the last answer and the last question', (tester) async {
+    await start(tester);
+    expect(find.byTooltip('Regenerate answer'), findsNothing);
+    await ask(tester, 'Who is the MSU mascot?');
+    await ask(tester, 'And the colors?');
+    expect(find.byTooltip('Regenerate answer'), findsOneWidget);
+    expect(find.byTooltip('Edit question'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Regenerate answer'));
+    await tester.runAsync(() async {
+      while (app.busy) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+    });
+    await tester.pumpAndSettle();
+    expect(app.chat.messages.map((m) => m.role), ['user', 'assistant', 'user', 'assistant']);
+
+    await tester.tap(find.byTooltip('Edit question'));
+    await tester.pumpAndSettle();
+    expect(find.text('Edit question'), findsOneWidget);
+    await tester.enterText(find.descendant(of: find.byType(AlertDialog), matching: find.byType(TextField)), 'And the fight song?');
+    await tester.tap(find.text('Ask Again'));
+    await tester.runAsync(() async {
+      while (app.busy) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+    });
+    await tester.pumpAndSettle();
+    expect(app.chat.messages.map((m) => m.role), ['user', 'assistant', 'user', 'assistant']);
+    expect(app.chat.messages[2].text, 'And the fight song?');
+    expect(find.text('And the colors?'), findsNothing);
+  });
+
+  testWidgets('the drawer finds chats by their words, and Copy Chat copies a chat', (tester) async {
+    String? copied;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') copied = (call.arguments as Map)['text'] as String;
+      return null;
+    });
+    await start(tester);
+    await ask(tester, 'Who is the MSU mascot?');
+    await tester.runAsync(() async => app.newChat());
+    await tester.pumpAndSettle();
+    await ask(tester, 'Explain closures');
+    await tester.tap(find.byTooltip('Open navigation menu'));
+    await tester.pumpAndSettle();
+    final drawer = find.byType(ChatDrawer);
+    Finder row(String text) => find.descendant(of: drawer, matching: find.text(text));
+    expect(row('Who is the MSU mascot?'), findsOneWidget);
+    expect(row('Explain closures'), findsOneWidget);
+
+    await tester.enterText(find.descendant(of: drawer, matching: find.byType(TextField)), 'CLOSURES');
+    await tester.pumpAndSettle();
+    expect(row('Who is the MSU mascot?'), findsNothing);
+    expect(row('Explain closures'), findsOneWidget);
+    // The words of an answer count too. Both mock answers have "Champ".
+    await tester.enterText(find.descendant(of: drawer, matching: find.byType(TextField)), 'champ');
+    await tester.pumpAndSettle();
+    expect(row('Who is the MSU mascot?'), findsOneWidget);
+    await tester.enterText(find.descendant(of: drawer, matching: find.byType(TextField)), 'zebra');
+    await tester.pumpAndSettle();
+    expect(find.text('No chat has these words'), findsOneWidget);
+    await tester.tap(find.byTooltip('Clear search'));
+    await tester.pumpAndSettle();
+    expect(row('Explain closures'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Chat menu').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Copy Chat'));
+    await tester.pump();
+    expect(copied, startsWith('# Explain closures\n\n**You:** Explain closures\n\n**CatChat:**'));
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
   });
 
   testWidgets('the chat menu in the drawer deletes a chat', (tester) async {

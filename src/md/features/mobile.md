@@ -86,10 +86,21 @@ The fake end points of the demo. Only in demo mode. See [mobile-demo.md](mobile-
 
 - The catchat access pages work only on the MSU network or the MSU VPN. The sign-in screen says this.
 - The key expires after 180 days and has no refresh token. If CatChat answers 401, the app shows the sign-in screen again.
-- 14 days or less before the expiry, the chat screen shows a warning.
+- 14 days or less before the expiry, the chat screen shows a warning with a "Get a New Key" button. The button opens the sign-in screen on top of the chat. The old key stays until the new key is there, and the chats stay.
+- The chats belong to one student. The app keeps the NetID of the key (the start of the key name). A new key for the same NetID keeps the chats; a key for a different NetID removes them first. A pasted key has no name, so it keeps the chats.
+- A key that CatChat does not accept any more (HTTP 401) opens the sign-in screen with the reason. The chats stay.
+- A question that the app cannot send (no model list yet) stays in the message box.
+- When the chat is too long for the model (an error about the context length), the app says "This chat is too long for the model. Start a new chat to go on." and shows no Try Again.
+- A picture in an answer (`![..](address)`) shows as a link, not as a picture: the app talks only to CatChat, and a request to another server would tell that server about the phone.
+- Sign Out does not delete the key at CatChat: catchat access has no call for that yet. The key stays valid until its expiry.
 - Stop closes the HTTP connection at once. The app keeps the part of the answer that came. The stream is not an `async*` function, because such a stream stops only at its next `yield`.
 - Timeout: the chat stops with "CatChat did not answer in time. Try again." when CatChat sends nothing for 3 minutes (no start of the answer, or no next line). Each line of the stream starts the 3 minutes again, also a line with no text, so a model that thinks for a long time is not stopped. 3 minutes, not less: with a busy model, the start of an answer was seen to take 1 minute 40 seconds (2026-12-02).
 - Try Again: an error from a question shows a Try Again button next to it. It sends the same question again and replaces the part of the answer that came. Stop gives no button.
+- Regenerate: the last answer has a Regenerate button next to Copy. It asks the last question again and replaces the answer.
+- Edit question: the last question has an Edit button. A dialog changes the text, and the app asks again. Only the last question and answer can change, so no later message is lost. There are no versions or branches.
+- Search: the drawer has a search box above the chats. It shows the chats that have the words in the title or in a message. The search is on the phone, in the chats that are in memory.
+- Copy Chat: the chat menu in the drawer copies the full chat as markdown. There is no share sheet: that needs one more plugin.
+- Math: `$...$` and `\(...\)` in a line, `$$...$$` and `\[...\]` as a block, drawn with flutter_math_fork. TeX that it cannot read shows as text. A price is not math: the `$` at the end must have no space before it and no digit after it.
 - The app saves a chat after each complete answer, and after Stop.
 - On iOS the sign-in sheet is ephemeral (`preferEphemeral`): it keeps no cookies, so a different student can sign in on the same phone, and iOS does not ask "catai wants to use ... to sign in". Password AutoFill still works.
 - On Android the sign-in is a normal Chrome Custom Tab, not a private one. In a private tab, catchat-access lost its cookie during the Microsoft and Duo steps: it showed "Invalid state parameter", or its Key Manager page instead of "Create key". So MSU cookies stay in Chrome on an Android phone.

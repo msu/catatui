@@ -20,6 +20,19 @@ class Credential {
   bool get expiresSoon => expires.difference(DateTime.now()) <= expiryWarning;
   int get daysLeft => max(0, expires.difference(DateTime.now()).inDays);
 
+  // "today", "tomorrow", "in 3 days".
+  String get expiresIn => switch (daysLeft) {
+    0 => 'today',
+    1 => 'tomorrow',
+    final days => 'in $days days',
+  };
+
+  // The NetID of the student: the start of the key name ("n12a345_catai-mobile-2"). Null for a pasted key.
+  String? get owner {
+    final name = user?.split('_').first;
+    return name == null || name.isEmpty ? null : name;
+  }
+
   String encode() => jsonEncode({'key': key, 'expires': expires.toIso8601String(), 'user': user});
 
   static Credential? decode(String? text) {

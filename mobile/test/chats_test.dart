@@ -65,6 +65,19 @@ void main() {
     expect(saved.first, {'role': 'user', 'content': ''});
   });
 
+  test('matches finds words in the title or in a message, in any case', () {
+    final c = Chat(id: '1', messages: [Message('user', 'Plan my Spring classes'), Message('assistant', 'Take CSCI 460.')]);
+    expect(c.matches(''), isTrue);
+    expect(c.matches('  spring '), isTrue);
+    expect(c.matches('csci 460'), isTrue);
+    expect(c.matches('biology'), isFalse);
+  });
+
+  test('toMarkdown gives the chat as text, without empty answers', () {
+    final c = Chat(id: '1', messages: [Message('user', 'Hi'), Message('assistant', 'Hello **you**'), Message('user', 'Bye'), Message('assistant', '')]);
+    expect(c.toMarkdown(), '# Hi\n\n**You:** Hi\n\n**CatChat:**\n\nHello **you**\n\n**You:** Bye');
+  });
+
   test('list is empty before the first save', () async {
     expect(await store.list(), isEmpty);
   });
