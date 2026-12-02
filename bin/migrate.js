@@ -4,7 +4,7 @@
 // - Documents/catai is renamed to Documents/CatChat. The session folders and the session files in ~/.catchat
 //   get the new path, so the chats stay with their projects.
 // It does nothing if ~/.catchat is there already, or if PI_CODING_AGENT_DIR is set (tests, a custom folder).
-// Plain JavaScript, so bin/catchat.js and the desktop app (desktop/main.js) can both import it.
+// Plain JavaScript, so bin/catchat.js and the desktop app (desktop/main.ts) can both import it.
 
 import { cpSync, existsSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";

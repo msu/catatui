@@ -25,8 +25,8 @@ The files are in `desktop/release/`:
 - macOS: `CatChat Desktop-<version>-<arch>.dmg` and a `.zip` (the zip is for updates).
 - Windows: `CatChat Desktop Setup <version>.exe` (NSIS).
 
-`build.mjs` builds the renderer, copies the CLI package to `.build/cli`, and runs electron-builder (the `build` key in
-`package.json`). `after-pack.cjs` copies the CLI package into the app as `resources/cli`.
+`build.ts` builds the renderer, copies the CLI package to `.build/cli`, and runs electron-builder (the `build` key in
+`package.json`). `after-pack.cts` copies the CLI package into the app as `resources/cli`.
 
 Signing: without a certificate, the app is not signed. On other computers, macOS blocks the app (right-click, then Open)
-and Windows SmartScreen shows a warning. For the signing variables, see the comment at the top of `build.mjs`.
+and Windows SmartScreen shows a warning. For the signing variables, see the comment at the top of `build.ts`.

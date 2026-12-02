@@ -6,7 +6,7 @@ While the student types, a fast model completes the message. The rest of the mes
 
 - `src/catchat/suggest.ts`: the request, the model, the delay, and the setting. The desktop app loads this file with jiti.
 - `src/catchat/suggest-editor.ts`: the terminal editor (`SuggestEditor`) and the `/suggest` command.
-- `desktop/main.js` (`suggest` IPC) and `Composer` in `desktop/src/App.jsx`: the desktop message box.
+- `desktop/main.ts` (`suggest` IPC) and `Composer` in `desktop/src/App.tsx`: the desktop message box.
 
 ## Behavior
 

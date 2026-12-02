@@ -1,4 +1,4 @@
-// New files from the desktop app: the tree menu "New" (desktop/main.js). Each kind has a small start file.
+// New files from the desktop app: the tree menu "New" (desktop/main.ts). Each kind has a small start file.
 // The HTML, Word, and Excel files are accessible from the start: a title and a language, and a heading.
 // See src/md/features/desktop.md.
 

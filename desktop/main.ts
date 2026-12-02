@@ -4,9 +4,9 @@
 //   (src/catchat/auth.ts and store.ts), loaded with jiti.
 // The renderer talks to this file through preload.cjs. See ../src/md/features/desktop.md.
 
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, protocol, screen, shell } from "electron";
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, protocol, screen, shell, type MenuItemConstructorOptions } from "electron";
 import { randomUUID } from "node:crypto";
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcess, type ChildProcessWithoutNullStreams, type SpawnOptions } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -17,7 +17,7 @@ import { detectWebApp, isLocalUrl } from "./webapp.ts";
 const HERE = dirname(fileURLToPath(import.meta.url));
 // The CatChat CLI package: bin/catchat.js, src/catchat, and node_modules (pi, jiti, dugite).
 // - The old installers (docs/catai/install.ps1, install.sh) write root.json with the installed package.
-// - A packaged app (build.mjs) has the package in its resources folder: <resources>/cli.
+// - A packaged app (build.ts) has the package in its resources folder: <resources>/cli.
 // - In development it is the repository.
 const ROOT = (() => {
   try { return JSON.parse(readFileSync(join(HERE, "root.json"), "utf8")).root; } catch {}
@@ -116,22 +116,19 @@ async function newChatFolder() {
 // Each window shows one chat, project, or advising session. Each window has a context:
 // { win, project, child (its CatChat CLI process), changed (the files the agent changed), modeRestored, menuState,
 //   openSession (a session to open after the start) }. A folder is open in one window only.
-/** @type {Map<number, any>} */
-const windows = new Map();
-const ctxOf = (e) => windows.get(e.sender.id);
+const windows = new Map<number, any>();
+const ctxOf = (e: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent) => windows.get(e.sender.id);
 const windowFor = (folder) => [...windows.values()].find((c) => c.project === folder);
 // snapshotWin: in a snapshot test the windows are hidden, so no window has focus. The menu goes to the snapshot window.
-let snapshotWin;
+let snapshotWin: BrowserWindow | undefined;
 const focusedCtx = () => windows.get((BrowserWindow.getFocusedWindow() ?? (snapshotWin?.isDestroyed() ? undefined : snapshotWin))?.webContents.id) ?? [...windows.values()].at(-1);
 const titleFor = (p) => (isAdvising(p) ? "CatChat - Advising" : p === CLASSES_ROOT ? "CatChat - Classes" : isClasses(p) ? `CatChat - ${basename(p)}` : isChat(p) ? "CatChat - Chat" : p ? `CatChat - ${basename(p)}` : "CatChat Desktop");
 let nextId = 1;
-/** @type {Map<string, (r: unknown) => void>} */
-const pending = new Map();
-/** @type {AbortController | undefined} */
-let signIn;
+const pending = new Map<string, (r: unknown) => void>();
+let signIn: AbortController | undefined;
 
-const toRenderer = (c, channel, data) => { if (c?.win && !c.win.isDestroyed()) c.win.webContents.send(channel, data); };
-const toAll = (channel, data) => { for (const c of windows.values()) toRenderer(c, channel, data); };
+const toRenderer = (c: any, channel: string, data?: unknown) => { if (c?.win && !c.win.isDestroyed()) c.win.webContents.send(channel, data); };
+const toAll = (channel: string, data?: unknown) => { for (const c of windows.values()) toRenderer(c, channel, data); };
 
 // ---- changed files ----
 
@@ -186,7 +183,7 @@ function listEmptyDirs(project) {
   return out;
 }
 
-function listFiles(c) {
+function listFiles(c: any): string[] {
   const project = c.project;
   const fromGit = git(c, ["ls-files", "--cached", "--others", "--exclude-standard", "-z"]);
   if (fromGit !== undefined) return fromGit.split("\0").filter(Boolean).filter((p) => existsSync(join(project, p))).slice(0, MAX_TREE_FILES);
@@ -230,7 +227,7 @@ ipcMain.handle("file-tree", (e) => {
   const files = new Set(listFiles(c));
   // Deleted files are not on disk, but the tree shows them with their status.
   for (const [p, s] of Object.entries(status ?? {})) if (s === "D") files.add(p);
-  // The web app in the project, for the Preview button (webapp.js). undefined: no Preview button.
+  // The web app in the project, for the Preview button (webapp.ts). undefined: no Preview button.
   const webApp = detectWebApp((rel) => readOrNull(join(project, rel))?.toString("utf8"), [...files]);
   return { files: [...files].sort(), emptyDirs: listEmptyDirs(project), git: status !== undefined, status: status ?? {}, agent, webApp };
 });
@@ -284,14 +281,14 @@ ipcMain.handle("file-menu", (e, path, opts) => new Promise((done) => {
   const reveal = process.platform === "darwin" ? "Show in Finder" : process.platform === "win32" ? "Show in Explorer" : "Show in folder";
   // "New" and "Open in Terminal" use the folder, or the folder of the file.
   const dir = opts?.folder ? full : dirname(full);
-  const newItems = newfile.NEW_KINDS.map((k) => (k ? { label: k.label, click: () => { picked = `new:${k.kind}`; } } : { type: "separator" }));
+  const newItems = newfile.NEW_KINDS.map((k) => (k ? { label: k.label, click: () => { picked = `new:${k.kind}`; } } : { type: "separator" as const }));
   // The "New File" button of an empty project: only the kinds.
   if (opts?.onlyNew) return Menu.buildFromTemplate(newItems).popup({ window: c.win, callback: () => done(picked) });
-  const template = [
-    { label: "New", submenu: newfile.NEW_KINDS.map((k) => (k ? { label: k.label, click: () => { picked = `new:${k.kind}`; } } : { type: "separator" })) },
-    { type: "separator" },
+  const template: MenuItemConstructorOptions[] = [
+    { label: "New", submenu: newfile.NEW_KINDS.map((k) => (k ? { label: k.label, click: () => { picked = `new:${k.kind}`; } } : { type: "separator" as const })) },
+    { type: "separator" as const },
     // A folder, or a PDF, Word, or HTML file: the agent checks the documents and offers to fix them.
-    ...(opts?.canAudit ? [{ label: "Audit accessibility", click: () => { picked = "audit"; } }, { type: "separator" }] : []),
+    ...(opts?.canAudit ? [{ label: "Audit accessibility", click: () => { picked = "audit"; } }, { type: "separator" as const }] : []),
     ...(opts?.folder ? [] : [
       // The same actions as the file buttons in the app (FileButtons). "Open" opens the file in CatChat Desktop (the editor,
       // or a read-only view). "Open in Excel" (Word, PowerPoint) or "Open in Default App" opens it outside CatChat Desktop.
@@ -302,12 +299,12 @@ ipcMain.handle("file-menu", (e, path, opts) => new Promise((done) => {
       { label: "Add to Chat", click: () => { picked = "add"; } },
       ...(opts?.canDiff ? [{ label: "Show Changes", click: () => { picked = "diff"; } }] : []),
       ...(opts?.canRollback ? [{ label: "Roll Back to Last Commit...", click: async () => { if (await rollBack(c, rel)) toRenderer(c, "files-changed"); } }] : []),
-      { type: "separator" },
+      { type: "separator" as const },
     ]),
-    ...(rel ? [{ label: `Move to ${process.platform === "win32" ? "Recycle Bin" : "Trash"}...`, click: () => { picked = "trash"; } }, { type: "separator" }] : []),
+    ...(rel ? [{ label: `Move to ${process.platform === "win32" ? "Recycle Bin" : "Trash"}...`, click: () => { picked = "trash"; } }, { type: "separator" as const }] : []),
     { label: reveal, click: () => (rel ? shell.showItemInFolder(full) : shell.openPath(full)) },
     { label: "Open in Terminal", click: () => openTerminal(dir) },
-    { type: "separator" },
+    { type: "separator" as const },
     opts?.git ? { label: "Commit All Changes...", enabled: !!opts.hasChanges, click: () => { picked = "commit"; } } : { label: "Initialize Git...", click: () => { picked = "git-init"; } },
     { label: "Copy path", click: () => clipboard.writeText(full) },
     { label: "Copy relative path", click: () => clipboard.writeText(rel) },
@@ -343,8 +340,8 @@ const openInLabel = (full) => `Open in ${OPEN_IN[full.split(".").pop().toLowerCa
 
 // A terminal window in a folder. macOS: Terminal. Windows: PowerShell. Linux: the default terminal.
 function openTerminal(dir) {
-  const opts = { cwd: dir, detached: true, stdio: "ignore" };
-  let child;
+  const opts: SpawnOptions = { cwd: dir, detached: true, stdio: "ignore" };
+  let child: ChildProcess;
   if (process.platform === "darwin") child = spawn("open", ["-a", "Terminal", dir], opts);
   else if (process.platform === "win32") child = spawn("cmd.exe", ["/c", "start", "", "powershell.exe", "-NoExit"], opts);
   else child = spawn("x-terminal-emulator", [], opts);
@@ -617,8 +614,18 @@ ipcMain.handle("changed-files", (e) => {
 // key (the CatChat key at the start), ready (resolves when CatChat CLI answers), used (time) }.
 const POOL_PARKED = 2;
 const ownerOf = (proc) => [...windows.values()].find((c) => c.child === proc);
-/** @type {Map<string, any>} */
-const pool = new Map();
+// A CatChat CLI process: in a window, or parked for the next window.
+interface PoolEntry {
+  folder: string;
+  proc: ChildProcessWithoutNullStreams;
+  changed: Map<string, Buffer | null>;
+  status: Map<string, string>;
+  key: string | undefined;
+  used: number;
+  stopping: boolean;
+  ready?: Promise<any>;
+}
+const pool = new Map<string, PoolEntry>();
 
 // Start CatChat CLI in a folder. Read stdout as JSONL: split only on LF (see pi docs/rpc.md, Framing).
 // Events go to the renderer only from the active process. The setStatus events are kept for each process,
@@ -633,7 +640,7 @@ function spawnEntry(folder) {
     },
     stdio: ["pipe", "pipe", "pipe"],
   });
-  const entry = { folder, proc, changed: new Map(), status: new Map(), key: store.readCredential()?.access, used: Date.now(), stopping: false };
+  const entry: PoolEntry = { folder, proc, changed: new Map(), status: new Map(), key: store.readCredential()?.access, used: Date.now(), stopping: false };
   pool.set(folder, entry);
 
   let buf = "";
@@ -695,7 +702,7 @@ function spawnEntry(folder) {
 function stopEntry(entry) {
   entry.stopping = true;
   pool.delete(entry.folder);
-  return new Promise((resolve) => {
+  return new Promise<void>((resolve) => {
     if (entry.proc.exitCode !== null) return resolve();
     const timer = setTimeout(() => entry.proc.kill(), 3000);
     entry.proc.once("exit", () => { clearTimeout(timer); resolve(); });
@@ -741,7 +748,7 @@ function warmOther(c) {
       folder = readState().lastProject;
     } else {
       const { SessionManager } = await pi();
-      folder = (await SessionManager.listAll()).sort((a, b) => new Date(b.modified) - new Date(a.modified)).find((s) => isChat(s.cwd) && (DEMO || !isDemoArea(s.cwd)) && isFolder(s.cwd))?.cwd;
+      folder = (await SessionManager.listAll()).sort((a, b) => new Date(b.modified).getTime() - new Date(a.modified).getTime()).find((s) => isChat(s.cwd) && (DEMO || !isDemoArea(s.cwd)) && isFolder(s.cwd))?.cwd;
     }
     if (!folder || folder === project || pool.has(folder) || !isFolder(folder)) return;
     spawnEntry(folder).used = Date.now() - 1;
@@ -755,7 +762,7 @@ function write(rec, proc) {
 }
 
 // A command to a process. The id starts with the process id, so a stop answers only its own commands.
-function commandTo(proc, cmd) {
+function commandTo(proc: ChildProcessWithoutNullStreams | undefined, cmd: object): Promise<any> {
   const id = `${proc?.pid}:${nextId++}`;
   return new Promise((resolve) => {
     if (!write({ ...cmd, id }, proc)) return resolve({ type: "response", success: false, error: "The agent is not running." });
@@ -798,7 +805,7 @@ process.on("unhandledRejection", (err) => mainError("Unhandled rejection in the 
 
 // ---- Feedback (src/md/features/feedback.md) ----
 // feedback-open: the form opens. Take the screenshot first, before the renderer draws the form.
-// The data stays in main.js. The renderer gets a preview, and feedback-send sends only the parts that the student ticked.
+// The data stays in main.ts. The renderer gets a preview, and feedback-send sends only the parts that the student ticked.
 // ts: for a model error, the timestamp of the assistant answer. The conversation stops at that answer.
 // err (kind "error" only): { text } from the renderer, { crash: true } for the last CatChat CLI crash, or { main: true }
 // for the last error in this main process. The cleaned trace (cleanTrace) always goes with an error report.
@@ -1096,7 +1103,7 @@ async function sessionOf(c, path) {
 }
 
 // ---- remove sensitive information from a conversation ----
-// redact.js changes the session file. Then CatChat CLI loads the session again (switch_session), so the model does not see the old text.
+// redact.ts changes the session file. Then CatChat CLI loads the session again (switch_session), so the model does not see the old text.
 // The text already went to CatChat when the student sent it. This does not remove it there.
 
 // target: { ts } (a message), { toolCallId } (a tool call and its result), or { text } (each copy of the text).
@@ -1135,7 +1142,7 @@ ipcMain.handle("chat-menu", (e, text) => new Promise((done) => {
   let picked;
   Menu.buildFromTemplate([
     { label: "Copy", click: () => clipboard.writeText(text) },
-    { type: "separator" },
+    { type: "separator" as const },
     { label: "Remove from This Conversation...", click: () => { picked = "remove"; } },
   ]).popup({ window: c?.win, callback: () => done(picked) });
 }));
@@ -1344,7 +1351,7 @@ ipcMain.handle("open-project", async (e, path, sessionPath) => {
 
 // Move a window to a folder. If another window has the folder, bring that window to the front (and open the
 // session there). The renderer gets { moved: true } and does nothing.
-function moveTo(c, path, sessionPath) {
+function moveTo(c: any, path: string, sessionPath?: string) {
   const other = windowFor(path);
   if (other && other !== c) {
     focusWindow(other);
@@ -1442,25 +1449,25 @@ async function buildMenu() {
   const project = c?.project;
   const recent = (await listProjects().catch(() => [])).slice(0, 10);
   const inProject = project && !isChat(project);
-  const option = (key, label) => ({ label, type: "checkbox", checked: !!st[key], click: (item) => act(`option:${key}:${item.checked ? "on" : "off"}`)() });
-  const perm = (m, label) => ({ label, type: "radio", checked: st.mode === m, click: act(`mode:${m}`) });
-  const template = [
+  const option = (key, label) => ({ label, type: "checkbox" as const, checked: !!st[key], click: (item) => act(`option:${key}:${item.checked ? "on" : "off"}`)() });
+  const perm = (m, label) => ({ label, type: "radio" as const, checked: st.mode === m, click: act(`mode:${m}`) });
+  const template: MenuItemConstructorOptions[] = [
     ...(mac ? [{
       label: "CatChat Desktop",
       submenu: [
         { label: "About CatChat Desktop", click: showAbout },
-        { type: "separator" },
+        { type: "separator" as const },
         { label: "Settings...", accelerator: "Cmd+,", click: act("settings") },
-        { type: "separator" },
+        { type: "separator" as const },
         { label: "Sign Out", click: act("sign-out") },
-        { type: "separator" },
+        { type: "separator" as const },
         { role: "services" },
-        { type: "separator" },
+        { type: "separator" as const },
         { role: "hide", label: "Hide CatChat Desktop" }, { role: "hideOthers" }, { role: "unhide" },
-        { type: "separator" },
+        { type: "separator" as const },
         { role: "quit", label: "Quit CatChat Desktop" },
       ],
-    }] : []),
+    }] as MenuItemConstructorOptions[] : []),
     {
       label: "File",
       submenu: [
@@ -1472,7 +1479,7 @@ async function buildMenu() {
           { label: "Advising", accelerator: "CmdOrCtrl+Shift+A", enabled: !st.busy, click: act("advising") },
           { label: "Classes", accelerator: "CmdOrCtrl+Shift+C", enabled: !st.busy, click: act("classes") },
         ] : []),
-        { type: "separator" },
+        { type: "separator" as const },
         { label: "Open Project...", accelerator: "CmdOrCtrl+O", enabled: !st.busy, click: act("all-projects") },
         { label: "Show All History...", accelerator: "CmdOrCtrl+Y", enabled: !st.busy, click: act("history") },
         {
@@ -1480,12 +1487,12 @@ async function buildMenu() {
           enabled: !st.busy && recent.length > 0,
           submenu: recent.length ? recent.map((p) => ({ label: p.name, sublabel: p.display, click: act(`open:${p.path}`) })) : [{ label: "None", enabled: false }],
         },
-        { type: "separator" },
+        { type: "separator" as const },
         { label: mac ? "Show Project in Finder" : "Show Project in Explorer", enabled: !!inProject, click: () => shell.openPath(project) },
         { label: "Close Project", accelerator: "CmdOrCtrl+Shift+W", enabled: !st.busy && !!inProject, click: act("close-project") },
-        { type: "separator" },
+        { type: "separator" as const },
         // On macOS, Settings is in the CatChat Desktop menu.
-        ...(mac ? [] : [{ label: "Settings...", accelerator: "Ctrl+,", click: act("settings") }, { type: "separator" }]),
+        ...(mac ? [] : [{ label: "Settings...", accelerator: "Ctrl+,", click: act("settings") }, { type: "separator" as const }]),
         mac ? { role: "close" } : { role: "quit" },
       ],
     },
@@ -1493,16 +1500,16 @@ async function buildMenu() {
     {
       label: "View",
       submenu: [
-        { label: "Show Files", type: "checkbox", checked: st.tree !== false, accelerator: "CmdOrCtrl+B", enabled: !!inProject, click: act("toggle-tree") },
+        { label: "Show Files", type: "checkbox" as const, checked: st.tree !== false, accelerator: "CmdOrCtrl+B", enabled: !!inProject, click: act("toggle-tree") },
         { label: "Web Preview", accelerator: "CmdOrCtrl+Shift+P", enabled: !!st.webApp, click: act("preview") },
-        { type: "separator" },
+        { type: "separator" as const },
         { label: "Next Area", accelerator: "F6", click: act("next-area") },
         { label: "Previous Area", accelerator: "Shift+F6", click: act("prev-area") },
-        { type: "separator" },
+        { type: "separator" as const },
         { role: "resetZoom" }, { role: "zoomIn" }, { role: "zoomOut" },
-        { type: "separator" },
+        { type: "separator" as const },
         { role: "togglefullscreen" },
-        { type: "separator" },
+        { type: "separator" as const },
         { role: "toggleDevTools" },
       ],
     },
@@ -1511,18 +1518,18 @@ async function buildMenu() {
       submenu: [
         { label: "Stop", accelerator: "CmdOrCtrl+.", enabled: !!st.busy, click: act("stop") },
         { label: "Undo Last Request", accelerator: "CmdOrCtrl+Alt+Z", enabled: !st.busy && !!st.canUndo, click: act("undo") },
-        { type: "separator" },
+        { type: "separator" as const },
         { label: "Permissions", enabled: false },
         perm("ask", "Ask"), perm("plan", "Plan"), perm("auto", "Auto"), perm("yolo", "Yolo"),
-        { type: "separator" },
+        { type: "separator" as const },
         { label: "Options", enabled: false },
         option("ta", "Teaching Assistant"), option("sandbox", "Sandbox"), option("ste", "Simple English"),
-        { type: "separator" },
+        { type: "separator" as const },
         {
           label: "Thinking",
           enabled: (st.thinkingLevels ?? []).length > 1,
           submenu: (st.thinkingLevels ?? []).length > 1
-            ? st.thinkingLevels.map((l) => ({ label: l, type: "radio", checked: st.thinking === l, click: act(`thinking:${l}`) }))
+            ? st.thinkingLevels.map((l) => ({ label: l, type: "radio" as const, checked: st.thinking === l, click: act(`thinking:${l}`) }))
             : [{ label: "This model does not think", enabled: false }],
         },
         { label: "Next Thinking Level", accelerator: "CmdOrCtrl+Shift+T", enabled: (st.thinkingLevels ?? []).length > 1, click: act("next-thinking") },
@@ -1576,7 +1583,7 @@ function saveWindows(now = false) {
 app.on("before-quit", () => { saveWindows(true); quitting = true; });
 
 // A new window for a folder. cascade: put it a little below and right of the focused window.
-function createWindow(project, { bounds, openSession, cascade } = {}) {
+function createWindow(project: string | undefined, { bounds, openSession, cascade }: { bounds?: Electron.Rectangle & { maximized?: boolean }; openSession?: string; cascade?: boolean } = {}) {
   const from = cascade ? focusedCtx()?.win : undefined;
   if (from && !bounds) {
     const b = from.getNormalBounds();

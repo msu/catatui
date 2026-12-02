@@ -103,8 +103,8 @@ class HealthReport {
 		const results = await eslint.lintFiles([
 			'src/catchat/**/*.ts',
 			'bin/*.js',
-			'desktop/*.{js,cjs,mjs}',
-			'desktop/src/**/*.{js,jsx}',
+			'desktop/*.{js,cjs,mjs,ts,cts}',
+			'desktop/src/**/*.{ts,tsx}',
 			'feedback/src/**/*.ts',
 			'scripts/*.ts',
 		]);

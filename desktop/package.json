@@ -8,13 +8,13 @@
     "name": "Montana State University"
   },
   "type": "module",
-  "main": "main.js",
+  "main": "main.ts",
   "scripts": {
     "dev": "vite build && electron .",
     "typecheck": "tsc -p .",
     "build": "vite build",
-    "dist:mac": "node build.mjs mac",
-    "dist:win": "node build.mjs win"
+    "dist:mac": "node build.ts mac",
+    "dist:win": "node build.ts win"
   },
   "build": {
     "appId": "edu.montana.catchat.desktop",
@@ -25,10 +25,10 @@
       "buildResources": "build"
     },
     "files": [
-      "main.js",
+      "main.ts",
       "preload.cjs",
-      "redact.js",
-      "webapp.js",
+      "redact.ts",
+      "webapp.ts",
       "dist/**",
       "build/icon.png",
       "package.json"
@@ -55,7 +55,7 @@
       "allowToChangeInstallationDirectory": true,
       "shortcutName": "CatChat Desktop"
     },
-    "afterPack": "./after-pack.cjs"
+    "afterPack": "./after-pack.cts"
   },
   "devDependencies": {
     "@codemirror/autocomplete": "6.20.4",

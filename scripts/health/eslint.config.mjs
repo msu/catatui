@@ -3,7 +3,7 @@ import sonarjs from 'eslint-plugin-sonarjs';
 import tseslint from 'typescript-eslint';
 
 export default [{ ignores: ['**/*.d.{ts,cts,mts}'] }, {
-	files: ['**/*.{ts,js,mjs,cjs,jsx}'],
+	files: ['**/*.{ts,cts,tsx,js,mjs,cjs,jsx}'],
 	languageOptions: { parser: tseslint.parser, parserOptions: { ecmaFeatures: { jsx: true } } },
 	plugins: { sonarjs },
 	rules: {

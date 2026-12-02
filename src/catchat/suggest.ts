@@ -1,5 +1,5 @@
 // Suggestions in the message box: while the student types, a fast model completes the message.
-// The terminal program (suggest-editor.ts) and the desktop app (desktop/main.js) use this request.
+// The terminal program (suggest-editor.ts) and the desktop app (desktop/main.ts) use this request.
 // See src/md/features/suggest.md.
 // This file does not import pi, so the desktop app can load it without loading pi.
 

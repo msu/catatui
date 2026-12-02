@@ -66,7 +66,7 @@
     # The tar.exe of Windows (bsdtar), not a GNU tar from another program on the PATH.
     & (Join-Path $env:SystemRoot "System32\tar.exe") -xzf $tgz -C $tmp
     if ($LASTEXITCODE -ne 0) { Fail "cannot unpack the catai download." }
-    $src = Get-ChildItem $tmp -Directory | Where-Object { Test-Path (Join-Path $_.FullName "desktop\main.js") } | Select-Object -First 1
+    $src = Get-ChildItem $tmp -Directory | Where-Object { (Test-Path (Join-Path $_.FullName "desktop\main.ts")) -or (Test-Path (Join-Path $_.FullName "desktop\main.js")) } | Select-Object -First 1
     if (-not $src) { Fail "the catai download has no desktop folder." }
 
     # Antivirus or Explorer can hold a file for some seconds, so try 5 times.

@@ -1,6 +1,6 @@
 # Feature: Inline Widgets
 
-The `show_widget` tool shows a small widget inline in the chat of the desktop app, and returns the student's answer to the model. The tool is in `src/catchat/widget.ts`. The app draws the widgets in `desktop/src/widgets.jsx`.
+The `show_widget` tool shows a small widget inline in the chat of the desktop app, and returns the student's answer to the model. The tool is in `src/catchat/widget.ts`. The app draws the widgets in `desktop/src/widgets.tsx`.
 
 ## Decisions
 

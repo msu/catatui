@@ -38,7 +38,7 @@ The questions:
 
 ## Desktop (CatChat Desktop)
 
-The main process (`desktop/main.js`) loads `feedback.ts` with jiti, as it loads `store.ts`.
+The main process (`desktop/main.ts`) loads `feedback.ts` with jiti, as it loads `store.ts`.
 
 - Help > Send Feedback... opens the form with the kind `feedback`.
 - CatChat Desktop has no thumbs-down button. The Worker still accepts the kind `thumbs-down`, and the database keeps the old reports.
@@ -55,7 +55,7 @@ The main process (`desktop/main.js`) loads `feedback.ts` with jiti, as it loads 
 - Each red error item in the chat has "Report this error". It opens the form with the kind `error` and the title "Report This Error".
 - The main process makes the trace with `cleanTrace` (the home folder becomes `~`). The sources:
   - A model or server error: the error text of the answer (the renderer sends it). The conversation stops at that answer.
-  - A CatChat CLI crash: the exit code, the signal, and the last 100 lines of the CatChat CLI stderr output (main.js keeps them).
+  - A CatChat CLI crash: the exit code, the signal, and the last 100 lines of the CatChat CLI stderr output (main.ts keeps them).
   - An error in the main process: the stack of the last `uncaughtException` or `unhandledRejection`.
   - An error in the window: the stack from `error`, `unhandledrejection`, or the React error boundary.
 - The form shows the trace in the preview column (a wide layout). The trace is always in an error report, because it is the reason for the report. The student reads it before Send.

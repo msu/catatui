@@ -112,7 +112,7 @@ export function registerSuggest(pi: ExtensionAPI) {
   pi.on("message_end", async (event) => {
     lastAnswer = answerText(event.message) ?? lastAnswer;
   });
-  // Only the terminal. The desktop app has its own message box (desktop/main.js uses suggest.ts).
+  // Only the terminal. The desktop app has its own message box (desktop/main.ts uses suggest.ts).
   pi.on("session_start", async (_event, ctx) => {
     if (ctx.mode !== "tui" || !ctx.hasUI) return;
     const dim = (s: string) => ctx.ui.theme.fg("dim", s);

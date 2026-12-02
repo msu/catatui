@@ -6,8 +6,8 @@
 			"project": ["src/catchat/**/*.ts", "bin/**/*.js", "test/**/*.ts", "scripts/*.ts"]
 		},
 		"desktop": {
-			"entry": ["main.js", "preload.cjs", "src/main.jsx", "build.mjs", "after-pack.cjs", "vite.config.js"],
-			"project": ["*.{js,cjs,mjs}", "src/**/*.{js,jsx}"]
+			"entry": ["main.ts", "preload.cjs", "src/main.tsx", "build.ts", "after-pack.cts", "vite.config.js"],
+			"project": ["*.{js,cjs,mjs,ts,cts}", "src/**/*.{js,jsx,ts,tsx}"]
 		},
 		"feedback": {
 			"entry": ["src/index.ts", "test/**/*.test.ts"],

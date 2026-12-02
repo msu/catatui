@@ -7,10 +7,10 @@
 // Before the build, run "npm install" in the repository root and in desktop/.
 //
 // Steps:
-//   1. Vite builds the renderer to dist/.
+//   1. tsc checks the types, then Vite builds the renderer to dist/.
 //   2. The CLI package goes to .build/cli: the files that "npm pack" puts in the package, and the root node_modules.
-//      after-pack.cjs copies it to <resources>/cli, outside the asar file, because the app starts it with Node
-//      (ELECTRON_RUN_AS_NODE) and jiti loads its TypeScript files (main.js, ROOT).
+//      after-pack.cts copies it to <resources>/cli, outside the asar file, because the app starts it with Node
+//      (ELECTRON_RUN_AS_NODE) and jiti loads its TypeScript files (main.ts, ROOT).
 //   3. electron-builder makes the app and the installer (the "build" key in package.json).
 //
 // Signing: without a certificate the app is not signed. macOS then blocks it on other computers (right-click > Open
@@ -31,16 +31,17 @@ const STAGE = join(HERE, ".build");
 const target = process.argv[2];
 const win = process.platform === "win32";
 
-const fail = (msg) => { console.error(`Build failed: ${msg}`); process.exit(1); };
-const run = (cmd, args, cwd) => execFileSync(cmd, args, { cwd, stdio: "inherit", shell: win });
+const fail = (msg: string): never => { console.error(`Build failed: ${msg}`); process.exit(1); };
+const run = (cmd: string, args: string[], cwd: string) => execFileSync(cmd, args, { cwd, stdio: "inherit", shell: win });
 
-if (!["mac", "win"].includes(target)) fail('give the target: "mac" or "win". Example: node build.mjs mac');
+if (!["mac", "win"].includes(target)) fail('give the target: "mac" or "win". Example: node build.ts mac');
 if (target === "mac" && process.platform !== "darwin") fail("build the macOS app on a Mac.");
 if (target === "win" && !win) fail("build the Windows app on Windows.");
 if (!existsSync(join(ROOT, "node_modules", "@earendil-works", "pi-coding-agent"))) fail('the root node_modules is missing. Run "npm install" in the repository root.');
 if (!existsSync(join(HERE, "node_modules", "electron-builder"))) fail('electron-builder is missing. Run "npm install" in desktop/.');
 
-// 1. The renderer.
+// 1. The type check, then the renderer.
+run("npx", ["tsc", "-p", "."], HERE);
 run("npx", ["vite", "build"], HERE);
 
 // 2. The CLI package.
@@ -49,7 +50,7 @@ rmSync(STAGE, { recursive: true, force: true });
 mkdirSync(join(STAGE, "cli"), { recursive: true });
 // "npm pack --dry-run --json" lists the package files (the "files" key in the root package.json).
 const packed = JSON.parse(execFileSync("npm", ["pack", "--dry-run", "--json", "--ignore-scripts"], { cwd: ROOT, encoding: "utf8", shell: win }));
-for (const { path } of packed[0].files) {
+for (const { path } of packed[0].files as { path: string }[]) {
   mkdirSync(dirname(join(STAGE, "cli", path)), { recursive: true });
   cpSync(join(ROOT, path), join(STAGE, "cli", path));
 }

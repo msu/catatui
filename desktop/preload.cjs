@@ -1,4 +1,4 @@
-// The bridge between the renderer and main.js. The renderer has no Node access.
+// The bridge between the renderer and main.ts. The renderer has no Node access.
 const { contextBridge, ipcRenderer, webUtils } = require("electron");
 
 const on = (channel) => (fn) => {
@@ -76,7 +76,7 @@ contextBridge.exposeInMainWorld("catchat", {
   // After a roll back from the file menu, the tree and the file cards read the files again.
   onFilesChanged: on("files-changed"),
   // Feedback: open takes the screenshot and the conversation; send sends only the ticked parts.
-  // err (kind "error"): { text }, { crash: true }, or { main: true }. See main.js.
+  // err (kind "error"): { text }, { crash: true }, or { main: true }. See main.ts.
   feedbackOpen: (kind, ts, err) => ipcRenderer.invoke("feedback-open", kind, ts, err),
   // An error in the main process: show a notice with "Report this error".
   onAppError: on("app-error"),
