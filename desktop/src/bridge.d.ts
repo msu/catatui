@@ -46,7 +46,7 @@ interface CatChatBridge {
   advising(): Promise<any>;
   classes(code?: string): Promise<any>;
   classInfo(): Promise<any>;
-  linkClassProject(path: string): Promise<any>;
+  linkClassProject(path: string | null): Promise<any>;
   onTitlesUpdated: On;
   widgetFrame(html: string): Promise<any>;
   listFolders(path?: string): Promise<any>;

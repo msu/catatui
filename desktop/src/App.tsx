@@ -1,21 +1,115 @@
 import { marked } from "marked";
-import { createContext, useContext, useEffect, useReducer, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useReducer, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import logo from "./logo.png";
 import { FileIcon, FolderIcon } from "./icons.tsx";
 import { PlanCard, Widget } from "./widgets.tsx";
 import { isLocalUrl } from "../webapp.ts";
-import { closeDialog, EDITOR_PREFIX, initialState, itemsFromMessages, notice, plain, reduce, resultText, toolSummary, WIDGET_PREFIX, widgetAnswer } from "./chat.ts";
-import { editors, isEditable, TextEditor } from "./editor.tsx";
+import { closeDialog, EDITOR_PREFIX, initialState, itemsFromMessages, notice, plain, reduce, resultText, toolSummary, WIDGET_PREFIX, widgetAnswer, type ChatState, type Item as ChatItem } from "./chat.ts";
+import { editors, isEditable, TextEditor, type EditSpec } from "./editor.tsx";
+import type { PlanSpec, WidgetSpec } from "./widgets.tsx";
+
+// The shapes that the app reads from main.ts (the IPC handlers). The pi RPC records stay `any` (bridge.d.ts).
+type Rec = any;
+type Action = { type: "local"; fn: (s: ChatState) => ChatState } | { type: "event"; rec: Rec };
+type Local = (fn: (s: ChatState) => ChatState) => void;
+type ToolItem = Extract<ChatItem, { kind: "tool" }>;
+type UserItem = Extract<ChatItem, { kind: "user" }>;
+type AssistantItem = Extract<ChatItem, { kind: "assistant" }>;
+type NoticeItem = Extract<ChatItem, { kind: "notice" }>;
+// "Remove from this conversation": one message, a tool call, or each copy of a text (redactSession).
+type RemoveTarget = { ts: number } | { toolCallId: string } | { text: string };
+// An app error for the feedback form (feedback-open in main.ts).
+interface AppErr { text?: string; crash?: boolean; main?: boolean }
+interface Thinking { level?: string; levels: string[] }
+type SideTab = { type: "web"; url?: string; at?: number } | { type: "file"; path: string; changes?: number };
+interface SideState { tabs: SideTab[]; active?: string }
+interface Server { tool: string; command: string; port: number }
+interface WebApp { server?: Server; pages?: string[] }
+// file-tree: the project files, the git status by path, and the files that the agent changed.
+interface Tree { files: string[]; emptyDirs?: string[]; status: Record<string, string>; agent: string[]; git: boolean; webApp?: WebApp }
+// list-sessions: a chat, a project, or the advising session, newest first.
+interface Session {
+  path: string; cwd: string; kind: string; name?: string; first?: string; title?: string; projectName: string;
+  modified: number; count: number; here?: boolean; exists?: boolean;
+}
+// list-projects: a recent project.
+interface Project { path: string; display?: string; name: string; modified: number; sessions: number }
+// The demo student profile (profile.ts).
+interface Profile {
+  first_name: string; last_name: string; student_id: string; standing: string; academic_standing: string; major: string; college: string;
+  contacts: { role: string; name: string; email: string; office: string; hours: string }[];
+  events: { title: string; date: string; place: string }[];
+  balance: { item: string; due: string; amount: number }[];
+  payment_url: string;
+}
+// info: the sign-in state and the folder of this window.
+interface AppInfo {
+  project: string; chat?: boolean; kind?: string; resumeProject?: string; lastProject?: string; openSession?: string;
+  signedIn?: boolean; user?: string; expiryDays?: number; demo?: boolean; profile?: Profile;
+}
+// The model of the agent (pi get_state, get_available_models).
+interface Model { id: string; provider: string; name?: string }
+// The mode and the options (the "catchat" status from CatChat CLI).
+interface AgentState { mode: string; modes: string[]; flags: string[]; help: Record<string, string>; [flag: string]: any }
+// The actions on a project file (FileActions).
+interface FileActionSet {
+  canLaunch: (p: string) => boolean;
+  canDiff: (p: string) => boolean;
+  launch: (p: string) => unknown;
+  open: (p: string) => unknown;
+  view: (p: string) => unknown;
+  diff: (p: string) => unknown;
+  audit: (p: string, folder: boolean) => unknown;
+}
+// A folder of the tree. Empty folders ("a/b") have no files.
+interface TreeNode { dirs: Map<string, TreeNode>; files: string[] }
+// The demo classes (classes.ts), for the Classes panels.
+interface ClassSummary { code: string; title: string; instructor: string; meets: string; room: string; grade: number; letter: string; next?: { name: string; in_days: number } }
+interface ClassData {
+  term: { name: string }; classes: ClassSummary[]; code?: string; link?: string;
+  upcoming: { work: { course: string; name: string; in_days: number }[]; term_dates: { what: string; in_days: number }[] };
+}
+// The editor focus (editor.ts in CatChat CLI): the file and the selection, or null for no file.
+type FocusInfo = object | null;
+// A feedback form (feedback-open).
+interface FeedbackData { kind: string; conversation?: string; screenshot?: string; netid?: string; trace?: string }
+type Preview = "error" | "conversation" | "screenshot";
+// file-view: the changes of a file. before: the text before the changes.
+interface FileDiff { error?: string; status?: string; base?: string; before?: string; binary?: boolean; big?: boolean }
+// An .xlsx sheet (excel.ts excelGrid). A cell: the value, the formula, a number, bold.
+interface Cell { v: string | number; f?: string; n?: boolean; b?: boolean }
+interface Sheet { name: string; cells: (Cell | null)[][]; cut?: boolean; rows?: number; cols?: number }
+// file-read: a file for the side panel.
+interface FileData { error?: string; size?: number; image?: string; sheets?: Sheet[]; binary?: boolean; big?: boolean; text?: string; full?: string }
+// file-preview: a file card in the chat.
+interface FileCardData { error?: string; size: number; binary?: boolean; image?: string; text?: string }
+// list-folders: a folder in the folder picker.
+interface FolderList { path: string; parent?: string; folders: string[]; places: { name: string; path: string }[]; sep: string }
+// github-repos: the repositories of the student, or an error.
+interface Repo { fullName: string; name: string; private?: boolean; description?: string; updated: string }
+interface RepoError { error: string }
+// github-state: null when not signed in.
+interface GitHubState { login: string; expiryDays?: number }
+// get-settings (settings.ts).
+interface IdleSettings { enabled: boolean; minutes: number; percent: number }
+interface Settings { suggest: boolean; idleCompaction: IdleSettings }
+// a11y_check: one file of the audit.
+interface A11yFile { path: string; error?: string; findings: { level: string; text: string }[]; summary?: string }
+// An Electron <webview>: the methods and the events that the web preview uses.
+interface Webview extends HTMLWebViewElement { reload(): void; goBack(): void; goForward(): void; openDevTools(): void }
+type WebviewMethod = "reload" | "goBack" | "goForward" | "openDevTools";
+type DidNavigate = Event & { url: string };
+type DidFailLoad = Event & { errorCode: number; errorDescription: string; isMainFrame: boolean };
 
 const api = window.catchat;
 // The project folder, for short paths in tool cards. It does not change while the app runs.
 let PROJECT = "";
 
 // Model output can contain HTML. Show it as text, so a page in an answer cannot run or load anything.
-const escape = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-marked.use({ renderer: { html: ({ text }) => escape(text) } });
+const escape = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+marked.use({ renderer: { html: ({ text }: { text: string }) => escape(text) } });
 
-function reducer(state, action) {
+function reducer(state: ChatState, action: Action): ChatState {
   if (action.type === "local") return action.fn(state);
   return reduce(state, action.rec);
 }
@@ -23,12 +117,12 @@ function reducer(state, action) {
 // The thinking level (pi): off ... high, as the model supports. Shift+Tab in the message box and
 // Agent > Next Thinking Level go to the next level, like Shift+Tab in the terminal.
 function useThinking() {
-  const [thinking, setThinking] = useState({ level: undefined, levels: [] });
+  const [thinking, setThinking] = useState<Thinking>({ level: undefined, levels: [] });
   async function refreshThinking() {
     const [st, lv] = await Promise.all([api.command({ type: "get_state" }), api.command({ type: "get_available_thinking_levels" })]);
     setThinking({ level: st.data?.thinkingLevel, levels: lv.data?.levels ?? [] });
   }
-  async function setThinkingLevel(level) {
+  async function setThinkingLevel(level: string) {
     await api.command({ type: "set_thinking_level", level });
     refreshThinking();
   }
@@ -42,23 +136,23 @@ function useThinking() {
 const SIDE_WIDTH_KEY = "sideWidth";
 const SIDE_DEFAULT_WIDTH_PX = 480;
 // The id of a side panel tab: one web preview tab, and one tab for each file.
-const sideTabId = (t) => (t.type === "web" ? "web" : `file:${t.path}`);
+const sideTabId = (t: SideTab) => (t.type === "web" ? "web" : `file:${t.path}`);
 
 // The side panel (right): tabs with pinned files and the web preview. width is in pixels, kept in localStorage.
 function useSidePanel() {
-  const [side, setSide] = useState({ tabs: [], active: undefined });
+  const [side, setSide] = useState<SideState>({ tabs: [], active: undefined });
   const [sideWidth, setSideWidth] = useState(() => { try { return Number(localStorage.getItem(SIDE_WIDTH_KEY)) || SIDE_DEFAULT_WIDTH_PX; } catch { return SIDE_DEFAULT_WIDTH_PX; } });
   // Open the tab, or update it if it is open. It becomes the active tab.
-  function openSide(tab) {
+  function openSide(tab: SideTab) {
     setSide((st) => {
       const id = sideTabId(tab);
       const isOpen = st.tabs.some((t) => sideTabId(t) === id);
-      const tabs = isOpen ? st.tabs.map((t) => (sideTabId(t) === id ? { ...t, ...tab } : t)) : [...st.tabs, tab];
+      const tabs = isOpen ? st.tabs.map((t) => (sideTabId(t) === id ? ({ ...t, ...tab } as SideTab) : t)) : [...st.tabs, tab];
       return { tabs, active: id };
     });
   }
   // Close the tab. If it was active, the last tab becomes active.
-  function closeSide(id) {
+  function closeSide(id: string) {
     setSide((st) => {
       const tabs = st.tabs.filter((t) => sideTabId(t) !== id);
       if (st.active !== id) {
@@ -69,9 +163,9 @@ function useSidePanel() {
     });
   }
   // Close the tabs of a file or a folder that is gone. If the active tab closes, the first tab becomes active.
-  function closeTabsUnder(path) {
+  function closeTabsUnder(path: string) {
     setSide((st) => {
-      const gone = (t) => t.type === "file" && (t.path === path || t.path.startsWith(`${path}/`));
+      const gone = (t: SideTab) => t.type === "file" && (t.path === path || t.path.startsWith(`${path}/`));
       const tabs = st.tabs.filter((t) => !gone(t));
       if (tabs.length === st.tabs.length) {
         return st;
@@ -87,17 +181,17 @@ function useSidePanel() {
 }
 
 // editor_edit requests: the open editor of the file applies the change. Then answer the extension.
-function useEditorRequests(editorReqs, local) {
+function useEditorRequests(editorReqs: Rec[] | undefined, local: Local) {
   useEffect(() => {
     const reqs = editorReqs ?? [];
     if (!reqs.length) return;
     local((s) => ({ ...s, editorReqs: [] }));
     for (const req of reqs) {
       (async () => {
-        let spec;
+        let spec: (EditSpec & { path: string }) | undefined;
         try { spec = JSON.parse(req.title.slice(EDITOR_PREFIX.length)); } catch { /* not JSON */ }
         const ed = spec && editors.get(spec.path);
-        const r = ed ? await ed.apply(spec) : { error: "The file is not open in the editor now. Use edit or write." };
+        const r = ed ? await ed.apply(spec!) : { error: "The file is not open in the editor now. Use edit or write." };
         api.respond({ id: req.id, value: JSON.stringify(r) });
       })();
     }
@@ -108,7 +202,7 @@ function useEditorRequests(editorReqs, local) {
 // The same focus again sends nothing.
 function useEditorFocus() {
   const lastFocus = useRef("");
-  return (info) => {
+  return (info: FocusInfo) => {
     const j = info ? JSON.stringify(info) : "null";
     if (j === lastFocus.current) return;
     lastFocus.current = j;
@@ -118,7 +212,7 @@ function useEditorFocus() {
 
 // Make the tree and the file cards read the files again: after each tool, after Undo, and after a refresh.
 // Also when the window gets the focus: the student can have changed the files in another app (for example Excel).
-function useFileRefresh(setTreeTick) {
+function useFileRefresh(setTreeTick: Dispatch<SetStateAction<number>>) {
   useEffect(() => api.onFilesChanged(() => setTreeTick((t) => t + 1)), []);
   useEffect(() => {
     const onFocus = () => setTreeTick((t) => t + 1);
@@ -129,10 +223,10 @@ function useFileRefresh(setTreeTick) {
 
 // The message that adds project files to the chat. The lines that start with FILE_PREFIX are the file cards.
 // The agent does not read the files yet: it asks what to do.
-function addFilesMessage(paths) {
+function addFilesMessage(paths: string[]) {
   const one = paths.length === 1;
   // The full path, so the model does not search for the file (a search outside the project fails in the sandbox).
-  const full = (p) => `${PROJECT.replace(/[\\/]$/, "")}/${p}`;
+  const full = (p: string) => `${PROJECT.replace(/[\\/]$/, "")}/${p}`;
   const cards = paths.map((p) => `${FILE_PREFIX}${p}`).join("\n");
   const them = one ? "it" : "them";
   const theFiles = one ? "this file" : "these files";
@@ -148,7 +242,7 @@ function addFilesMessage(paths) {
 const focusComposer = () => document.querySelector<HTMLElement>(".composer textarea")?.focus();
 const focusTree = () => (document.querySelector<HTMLElement>(".tree-row.current") ?? document.querySelector<HTMLElement>(".tree-row"))?.focus();
 // F6 and Shift+F6 (View menu): move the focus to the next or the previous area that is on the screen.
-function moveArea(step) {
+function moveArea(step: number) {
   const areas = [
     { el: ".tree", focus: focusTree },
     { el: ".side-panel", focus: () => (document.querySelector<HTMLElement>(".side-panel .cm-content") ?? document.querySelector<HTMLElement>(".side-panel .side-tab"))?.focus() },
@@ -161,7 +255,7 @@ function moveArea(step) {
 }
 
 // Ctrl+D (or Cmd+D): show the changes of the selected file. selectedRef has the selected file.
-function useDiffShortcut(selectedRef, showChanges) {
+function useDiffShortcut(selectedRef: { current: string | undefined }, showChanges: (p: string) => void) {
   useEffect(() => {
     const onKey = (e) => {
       if (e.key.toLowerCase() !== "d" || !(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey) return;
@@ -179,7 +273,7 @@ function useDiffShortcut(selectedRef, showChanges) {
 
 // A file dropped anywhere else in the window (the header, the side panel): the same as a drop on the chat.
 // Without this, Chromium opens the dropped file in the window.
-function useWindowDrop(phase, onDrop) {
+function useWindowDrop(phase: string, onDrop: (e: DragEvent) => void) {
   const onDropRef = useRef(onDrop);
   onDropRef.current = onDrop;
   useEffect(() => {
@@ -195,13 +289,13 @@ export function App() {
   const [state, dispatch] = useReducer(reducer, initialState);
   // "loading", "signin", or "chat"
   const [phase, setPhase] = useState("loading");
-  const [info, setInfo] = useState<any>({ project: "" });
-  const [model, setModel] = useState(undefined);
+  const [info, setInfo] = useState<AppInfo>({ project: "" });
+  const [model, setModel] = useState<Model | undefined>(undefined);
   const [log, setLog] = useState("");
-  const local = (fn) => dispatch({ type: "local", fn });
+  const local: Local = (fn) => dispatch({ type: "local", fn });
   // The same app error again within 10 seconds gets no new notice, so a loop does not fill the chat.
   const lastAppError = useRef({ text: "", at: 0 });
-  const appError = (text, report) => {
+  const appError = (text: string, report: AppErr) => {
     if (lastAppError.current.text === text && Date.now() - lastAppError.current.at < 10_000) return;
     lastAppError.current = { text, at: Date.now() };
     local((s) => notice(s, "error", text, { report }));
@@ -244,13 +338,13 @@ export function App() {
     if (i.kind === "project" && !i.openSession) {
       const m0 = await api.command({ type: "get_messages" });
       if (!m0.data?.messages?.length) {
-        const last = ((await api.listSessions()) ?? []).find((x) => x.cwd === i.project);
+        const last = ((await api.listSessions()) ?? []).find((x: Session) => x.cwd === i.project);
         if (last) await api.command({ type: "switch_session", sessionPath: last.path });
       }
     }
     // Advising, Classes, and each class have one session. If CatChat CLI started a new one, open the old one.
     if (["advising", "classes", "class"].includes(i.kind)) {
-      const session = ((await api.listSessions()) ?? []).find((x) => x.cwd === i.project);
+      const session = ((await api.listSessions()) ?? []).find((x: Session) => x.cwd === i.project);
       if (session && session.path !== r.data?.sessionFile) await api.command({ type: "switch_session", sessionPath: session.path });
     }
     // A parked CatChat CLI can have a chat open. Show its messages.
@@ -265,17 +359,17 @@ export function App() {
   }
 
   // The names on the Chats and Projects buttons: the open chat (or the last chat), and the open project (or the last project).
-  const [names, setNames] = useState<Record<string, any>>({});
+  const [names, setNames] = useState<{ chat?: string; project?: string }>({});
   const namesSeq = useRef(0);
   async function refreshNames(i = info) {
     // Only the newest call sets the names. An older call can end later.
     const seq = ++namesSeq.current;
     const [sessions, st] = await Promise.all([api.listSessions(), api.command({ type: "get_state" })]);
     if (seq !== namesSeq.current) return;
-    const chats = (sessions ?? []).filter((x) => x.kind === "chat" && x.exists);
-    const label = (x) => x && (x.title ?? shortText(x.name ?? x.first));
+    const chats: Session[] = (sessions ?? []).filter((x: Session) => x.kind === "chat" && x.exists);
+    const label = (x: Session | undefined) => x && (x.title ?? shortText(x.name ?? x.first));
     const open = i.chat ? chats.find((x) => x.path === st.data?.sessionFile) : undefined;
-    const base = (p) => p?.split(/[\\/]/).pop();
+    const base = (p?: string) => p?.split(/[\\/]/).pop();
     setNames({
       chat: i.kind === "advising" ? "Academic advisor" : i.chat ? label(open) ?? "New chat" : label(chats[0]),
       project: i.chat ? base(i.lastProject) : base(i.project),
@@ -294,7 +388,7 @@ export function App() {
 
   // Open an old chat of this project: load it in CatChat CLI, then show its messages.
   // A chat from History. If it is in a different folder, open that project first.
-  async function openAnySession(s) {
+  async function openAnySession(s: Session) {
     if (!s.here) {
       const err = await openProject(s.cwd, s.path);
       if (err === MOVED) return;
@@ -303,7 +397,7 @@ export function App() {
     await openSession(s.path);
   }
 
-  async function openSession(path) {
+  async function openSession(path: string) {
     const r = await api.command({ type: "switch_session", sessionPath: path });
     if (!r.success || r.data?.cancelled) return local((s) => notice(s, "error", r.error ?? "The agent did not open the chat."));
     const m = await api.command({ type: "get_messages" });
@@ -345,17 +439,17 @@ export function App() {
 
   // Remove sensitive information: one message ({ ts }), a tool call ({ toolCallId }), or each copy of a text ({ text }).
   // main.ts asks first, changes the session file, and loads it again. Then the chat shows the new messages.
-  async function removeFromChat(target) {
+  async function removeFromChat(target: RemoveTarget) {
     const r = await api.redactSession(target);
     if (r.cancelled) return;
     if (!r.ok) return local((st) => notice(st, "error", r.error ?? "CatChat Desktop could not remove it."));
     const m = await api.command({ type: "get_messages" });
     local((st) => notice({ ...st, items: itemsFromMessages(m.data?.messages) }, "info",
-      `Removed${target.text ? ` ${r.count} cop${r.count === 1 ? "y" : "ies"} of the text` : ""} from this conversation on this computer. CatChat got it when you sent it. This does not remove it there.`));
+      `Removed${(target as { text?: string }).text ? ` ${r.count} cop${r.count === 1 ? "y" : "ies"} of the text` : ""} from this conversation on this computer. CatChat got it when you sent it. This does not remove it there.`));
   }
 
   // A conversation was deleted (History window). If it was open here, start a new one.
-  async function afterDelete(path) {
+  async function afterDelete(path: string) {
     const st = await api.command({ type: "get_state" });
     if (st.data?.sessionFile !== path) return;
     if (info.kind === "project") await newChat(); else await startChat();
@@ -398,7 +492,7 @@ export function App() {
   // The chat goes to the bottom when the student sends a message or adds a file.
   const [scrollTick, setScrollTick] = useState(0);
 
-  async function send(text) {
+  async function send(text: string) {
     setScrollTick((t) => t + 1);
     // An extension command (/undo, /mode plan) runs at once, also while the agent works.
     // Other text waits until the agent is done.
@@ -415,7 +509,7 @@ export function App() {
     if (text.startsWith("/model")) refreshModel();
   }
 
-  async function pickModel(m) {
+  async function pickModel(m: Model) {
     const r = await api.command({ type: "set_model", provider: m.provider, modelId: m.id });
     if (r.success) { setModel(r.data); refreshThinking(); }
     else local((s) => notice(s, "error", r.error ?? "The agent did not change the model."));
@@ -441,21 +535,21 @@ export function App() {
 
   // The file tree (left) and the file viewer (right). Read the tree again when the agent is done and after
   // each notice (for example "Undo complete"), so the git status and the changed files stay correct.
-  const [tree, setTree] = useState<{ files: any[]; status: Record<string, string>; agent: any[]; git: boolean; webApp?: any }>({ files: [], status: {}, agent: [], git: false });
+  const [tree, setTree] = useState<Tree>({ files: [], status: {}, agent: [], git: false });
   const [showTree, setShowTree] = useState(true);
   // "Changes" (diff): the file opens in the side panel with its changes on (FilePane and the editor merge view).
-  const showChanges = (p) => openSide({ type: "file", path: p, changes: Date.now() });
-  const [selectedFile, setSelectedFile] = useState(undefined);
+  const showChanges = (p: string) => openSide({ type: "file", path: p, changes: Date.now() });
+  const [selectedFile, setSelectedFile] = useState<string | undefined>(undefined);
   // The "Select a folder for your project" window.
   const [picking, setPicking] = useState(false);
   const { side, setSide, sideWidth, setSideWidth, openSide, closeSide, closeTabsUnder } = useSidePanel();
   // A project HTML file in the web preview.
-  async function previewFile(path) {
+  async function previewFile(path: string) {
     const url = await api.fileUrl(path);
     if (url) openSide({ type: "web", url, at: Date.now() });
   }
   // The file actions (FileButtons, the tree menu): Launch, Open, View, and Diff.
-  const fileActions = {
+  const fileActions: FileActionSet = {
     canLaunch: (p) => launchable(p, tree.webApp),
     canDiff: (p) => !!tree.git && ["M", "R"].includes(tree.status?.[p]) && isTextPath(p),
     // An HTML file opens in the web preview. The entry file of a server app opens the preview with "Start".
@@ -471,9 +565,9 @@ export function App() {
   useEditorRequests(state.editorReqs, local);
   const editorFocus = useEditorFocus();
   // A student edit: the agent gets one note for each file until its next turn (moved.ts).
-  const editedSince = useRef(new Set());
+  const editedSince = useRef(new Set<string>());
   useEffect(() => { if (state.busy) editedSince.current.clear(); }, [state.busy]);
-  const onEdited = (p) => {
+  const onEdited = (p: string) => {
     // Each save: read the git status and the changes again, so the tree color and "Changes" show at once.
     setTreeTick((t) => t + 1);
     if (editedSince.current.has(p)) return;
@@ -481,10 +575,10 @@ export function App() {
     api.command({ type: "prompt", message: `/catchat-edited ${JSON.stringify([p])}` });
   };
   // "Show In Project" in the side panel: show the tree, open the folders of the file, select it, and flash it.
-  const [reveal, setReveal] = useState(undefined);
-  const revealFile = (p) => { setShowTree(true); selectFile(p); setReveal({ path: p, at: Date.now() }); };
+  const [reveal, setReveal] = useState<{ path: string; at: number } | undefined>(undefined);
+  const revealFile = (p: string) => { setShowTree(true); selectFile(p); setReveal({ path: p, at: Date.now() }); };
   // Delete or Backspace in the tree, or "Move to Trash...": main.ts asks first. Then the agent gets a note.
-  async function trashItem(p) {
+  async function trashItem(p: string) {
     if (!p) return;
     const r = await api.trashItem(p);
     if (r.cancelled) return;
@@ -495,7 +589,7 @@ export function App() {
     await api.command({ type: "prompt", message: `/catchat-deleted ${JSON.stringify([r.path])}` });
   }
   // Drag and drop in the tree: move the item, show a notice, and tell the agent with the next message (moved.ts).
-  async function moveItem(from, toDir) {
+  async function moveItem(from: string, toDir: string) {
     const r = await api.moveFile(from, toDir);
     if (r.same) return;
     if (r.error) return local((s) => notice(s, "error", r.error));
@@ -505,7 +599,7 @@ export function App() {
     await api.command({ type: "prompt", message: `/catchat-moved ${JSON.stringify([{ from: r.from, to: r.to }])}` });
   }
   // The "Fix" buttons of the audit card (A11yCard).
-  const fixA11y = (paths) => send(
+  const fixA11y = (paths: string[]) => send(
     `Fix the accessibility problems in ${paths.length === 1 ? "this document" : `these ${paths.length} documents`}: ${paths.join(", ")}. ` +
     "Follow the fix steps in the accessible-documents skill.");
   // The web preview reloads when the agent is done (it can have changed the files) and after a file change.
@@ -528,11 +622,11 @@ export function App() {
   // "Add to Chat" (the tree menu) or a drag into the chat: show the file in the chat, and the agent asks what to do with it.
   // Add files to the chat (double click in the tree, or drag and drop). The agent does not read them yet:
   // it asks what to do. The file cards are the lines that start with FILE_PREFIX.
-  const addFiles = (paths) => {
+  const addFiles = (paths: string[]) => {
     if (!paths.length) return;
     send(addFilesMessage(paths));
   };
-  const askAboutFile = (path) => addFiles([path]);
+  const askAboutFile = (path: string) => addFiles([path]);
 
   // show_preview (preview.ts) opens the web preview.
   useEffect(() => { if (state.preview) openSide({ type: "web", url: state.preview.url, at: state.preview.at }); }, [state.preview?.at]);
@@ -548,13 +642,13 @@ export function App() {
   // F6 and Shift+F6 (View menu) move between them. Ctrl+D (or Cmd+D) shows the diff of the selected file.
   // Escape goes back: from the diff to the tree, from the tree and the chat to the message box.
   // The selected file in a ref, so a fast Ctrl+D after a click gets the new selection.
-  const selectedRef = useRef(undefined);
-  const selectFile = (p) => { selectedRef.current = p; setSelectedFile(p); };
+  const selectedRef = useRef<string | undefined>(undefined);
+  const selectFile = (p: string) => { selectedRef.current = p; setSelectedFile(p); };
   useDiffShortcut(selectedRef, showChanges);
 
   // The feedback form (Help > Send Feedback, and Report this error). main.ts takes the screenshot before the form
   // is drawn, and keeps the data. ts: for a model error, the answer where the conversation stops.
-  const [feedbackForm, setFeedbackForm] = useState(undefined);
+  const [feedbackForm, setFeedbackForm] = useState<FeedbackData | undefined>(undefined);
   async function openFeedback(kind: string, ts?: number, err?: object) {
     if (feedbackForm) return;
     const d = await api.feedbackOpen(kind, ts, err);
@@ -612,9 +706,9 @@ export function App() {
     setDropping(false);
     const fromTree = e.dataTransfer.getData("text/x-catchat-path");
     if (fromTree) return addFiles([fromTree]);
-    const paths = [];
-    const copied = [];
-    const folders = [];
+    const paths: string[] = [];
+    const copied: string[] = [];
+    const folders: string[] = [];
     for (const f of e.dataTransfer.files) {
       const r = await api.importFile(api.pathForFile(f), "");
       if (r.error) local((st) => notice(st, "warning", r.error));
@@ -630,8 +724,8 @@ export function App() {
   useWindowDrop(phase, onDrop);
   // Drag and drop from Finder or Explorer on the tree: a copy in the folder under the mouse. A file that is in the
   // project already moves there. The agent learns about the copies with the next message (moved.ts).
-  async function importItems(fullPaths, toDir) {
-    const copied = [];
+  async function importItems(fullPaths: string[], toDir: string) {
+    const copied: string[] = [];
     for (const full of fullPaths) {
       const r = await api.importFile(full, toDir);
       if (r.error) local((st) => notice(st, "warning", r.error));
@@ -729,7 +823,7 @@ export function App() {
         <Dialog req={state.dialogs[0]} onAnswer={(resp) => { api.respond(resp); local((s) => closeDialog(s, state.dialogs[0].id)); }} />
       )}
 
-      {log && state.items.at(-1)?.text?.startsWith("The agent stopped") && <pre className="log">{log}</pre>}
+      {log && (state.items.at(-1) as { text?: string } | undefined)?.text?.startsWith("The agent stopped") && <pre className="log">{log}</pre>}
     </div>
   );
 }
@@ -740,13 +834,13 @@ const FILE_PREFIX = "[file] ";
 const MOVED = Symbol("moved");
 
 // Paths -> a tree of folders. Each folder: { dirs: Map, files: [] }. Empty folders ("a/b") have no files.
-function buildTree(paths, emptyDirs = []) {
-  const root = { dirs: new Map(), files: [] };
+function buildTree(paths: string[], emptyDirs: string[] = []): TreeNode {
+  const root: TreeNode = { dirs: new Map(), files: [] };
   for (const d of emptyDirs) {
     let node = root;
     for (const dir of d.split("/")) {
       if (!node.dirs.has(dir)) node.dirs.set(dir, { dirs: new Map(), files: [] });
-      node = node.dirs.get(dir);
+      node = node.dirs.get(dir)!;
     }
   }
   for (const p of paths) {
@@ -754,7 +848,7 @@ function buildTree(paths, emptyDirs = []) {
     let node = root;
     for (const dir of parts.slice(0, -1)) {
       if (!node.dirs.has(dir)) node.dirs.set(dir, { dirs: new Map(), files: [] });
-      node = node.dirs.get(dir);
+      node = node.dirs.get(dir)!;
     }
     node.files.push(p);
   }
@@ -762,7 +856,7 @@ function buildTree(paths, emptyDirs = []) {
 }
 
 // The set of open folders, with the parent folders of path added.
-function withParents(open, path) {
+function withParents(open: Set<string>, path: string) {
   const next = new Set(open);
   const parts = path.split("/");
   for (let i = 1; i < parts.length; i++) {
@@ -772,7 +866,7 @@ function withParents(open, path) {
 }
 
 // The CSS class for a git status mark: green new, red deleted, blue modified.
-function gitClass(mark) {
+function gitClass(mark: string) {
   if (mark === "?" || mark === "A") {
     return "git-new";
   }
@@ -791,9 +885,9 @@ const TREE_KEY_STEP_PX = 16;
 // width undefined: the width from the CSS.
 function useTreeWidth() {
   const [width, setWidth] = useState(() => { try { return Number(localStorage.getItem(TREE_WIDTH_KEY)) || undefined; } catch { return undefined; } });
-  const treeRef = useRef(null);
-  const clampW = (w) => Math.round(Math.max(TREE_MIN_WIDTH_PX, Math.min(window.innerWidth * 0.5, w)));
-  const keepW = (w) => { try { localStorage.setItem(TREE_WIDTH_KEY, String(w)); } catch { /* No storage. */ } };
+  const treeRef = useRef<HTMLElement>(null);
+  const clampW = (w: number) => Math.round(Math.max(TREE_MIN_WIDTH_PX, Math.min(window.innerWidth * 0.5, w)));
+  const keepW = (w: number) => { try { localStorage.setItem(TREE_WIDTH_KEY, String(w)); } catch { /* No storage. */ } };
   const dragWidth = (e) => {
     e.preventDefault();
     const startX = e.clientX;
@@ -835,10 +929,10 @@ const TREE_MOVE_TYPE = "text/x-catchat-move";
 
 // Drag and drop in the tree moves a file or a folder. Files from outside the app are imported.
 // dropDir: the folder under the mouse ("" is the project folder).
-function useTreeDrop(onMove, onImport) {
-  const [dropDir, setDropDir] = useState(undefined);
-  const dragProps = (path) => ({ draggable: true, onDragStart: (e) => { e.dataTransfer.setData(TREE_MOVE_TYPE, path); e.dataTransfer.effectAllowed = "copyMove"; } });
-  const dropProps = (dir) => ({
+function useTreeDrop(onMove: (from: string, toDir: string) => unknown, onImport: (paths: string[], toDir: string) => unknown) {
+  const [dropDir, setDropDir] = useState<string | undefined>(undefined);
+  const dragProps = (path: string) => ({ draggable: true, onDragStart: (e) => { e.dataTransfer.setData(TREE_MOVE_TYPE, path); e.dataTransfer.effectAllowed = "copyMove"; } });
+  const dropProps = (dir: string) => ({
     onDragOver: (e) => {
       const isMove = e.dataTransfer.types.includes(TREE_MOVE_TYPE);
       const outside = !isMove && e.dataTransfer.types.includes("Files");
@@ -863,7 +957,7 @@ function useTreeDrop(onMove, onImport) {
 }
 
 // The text in a tree with no rows, or undefined for a new, empty project.
-function emptyTreeText(words, changedOnly, emptyDirs) {
+function emptyTreeText(words: string[], changedOnly: boolean, emptyDirs?: string[]) {
   if (words.length) {
     return "No files match the search.";
   }
@@ -880,9 +974,9 @@ function emptyTreeText(words, changedOnly, emptyDirs) {
 function FileTree({ tree, selected, onSelect, onOpen, onAdd, onTrash, onDiff, onRefresh, onCollapse, onEscape, onPin, onPreview, onMove, onImport, reveal }) {
   const [changedOnly, setChangedOnly] = useState(false);
   const [query, setQuery] = useState("");
-  const [open, setOpen] = useState(() => new Set());
+  const [open, setOpen] = useState(() => new Set<string>());
   // Colors like IntelliJ, only in a git repository: green new, blue modified, red deleted.
-  const mark = (p) => (tree.git ? tree.status[p] : undefined);
+  const mark = (p: string) => (tree.git ? tree.status[p] : undefined);
   // Search: every word must be in the path (any case). A search shows all matching folders open.
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   const paths = tree.files
@@ -912,22 +1006,22 @@ function FileTree({ tree, selected, onSelect, onOpen, onAdd, onTrash, onDiff, on
   // A search or "Changed only" shows files only, so no empty folders then.
   const root = buildTree(paths, words.length || changedOnly ? [] : (tree.emptyDirs ?? []));
   // "New" in the menu: the name dialog for the kind, in the folder (project path, "" is the project folder).
-  const [creating, setCreating] = useState(undefined);
+  const [creating, setCreating] = useState<{ kind: string; dir: string } | undefined>(undefined);
   // Git (only when the student wants it): "Initialize Git..." and "Commit All Changes...".
   const [committing, setCommitting] = useState(false);
   const changedCount = Object.keys(tree.status ?? {}).length;
   const initGit = async () => { const r = await api.gitInit(); if (r.ok) onRefresh(); };
   const { width, treeRef, dragWidth, keyWidth, resetWidth } = useTreeWidth();
   // AGENTS.md has a fixed name, in the project folder: no name dialog. If it is there already, show it.
-  const startNew = async (kind, dir) => {
+  const startNew = async (kind: string, dir: string) => {
     if (kind !== "agents") return setCreating({ kind, dir });
     const r = await api.newFile("", "AGENTS", "agents");
     if (r.error && tree.files.includes("AGENTS.md")) { onSelect("AGENTS.md"); onPin("AGENTS.md"); }
     else if (!r.error) created(r);
   };
   // "Show In Project": open the parent folders, clear the search, then scroll to the row and flash it.
-  const body = useRef(null);
-  const [flash, setFlash] = useState(undefined);
+  const body = useRef<HTMLDivElement>(null);
+  const [flash, setFlash] = useState<string | undefined>(undefined);
   useEffect(() => {
     if (!reveal) return;
     setQuery("");
@@ -935,7 +1029,7 @@ function FileTree({ tree, selected, onSelect, onOpen, onAdd, onTrash, onDiff, on
     setOpen((o) => withParents(o, reveal.path));
     setFlash(reveal.path);
     const t1 = setTimeout(() => {
-      const row = [...(body.current?.querySelectorAll(".tree-row") ?? [])].find((r) => r.dataset.path === reveal.path);
+      const row = [...(body.current?.querySelectorAll<HTMLElement>(".tree-row") ?? [])].find((r) => r.dataset.path === reveal.path);
       row?.scrollIntoView({ block: "center" });
       row?.focus({ preventScroll: true });
     }, 50);
@@ -943,7 +1037,7 @@ function FileTree({ tree, selected, onSelect, onOpen, onAdd, onTrash, onDiff, on
     return () => { clearTimeout(t1); clearTimeout(t2); };
   }, [reveal?.at]);
   const { dropDir, dragProps, dropProps } = useTreeDrop(onMove, onImport);
-  const created = (r) => {
+  const created = (r: { path: string; folder?: boolean }) => {
     setCreating(undefined);
     onRefresh();
     if (r.folder) setOpen((o) => new Set(o).add(`${r.path}/`));
@@ -951,8 +1045,8 @@ function FileTree({ tree, selected, onSelect, onOpen, onAdd, onTrash, onDiff, on
     // Show the parent folders of the new item.
     setOpen((o) => withParents(o, r.path));
   };
-  const hasChange = (prefix) => paths.some((p) => p.startsWith(prefix) && mark(p));
-  const toggle = (dir) => setOpen((o) => { const n = new Set(o); n.has(dir) ? n.delete(dir) : n.add(dir); return n; });
+  const hasChange = (prefix: string) => paths.some((p) => p.startsWith(prefix) && mark(p));
+  const toggle = (dir: string) => setOpen((o) => { const n = new Set(o); n.has(dir) ? n.delete(dir) : n.add(dir); return n; });
   // The keyboard in the tree: Up and Down move, Right opens a folder, Left closes it or goes to the parent folder,
   // Enter opens a file in CatChat Desktop (the side panel), Escape goes to the message box. Ctrl+D (in App) shows the diff.
   const onTreeKeys = (e) => {
@@ -960,7 +1054,7 @@ function FileTree({ tree, selected, onSelect, onOpen, onAdd, onTrash, onDiff, on
     const i = rows.indexOf(document.activeElement);
     if (i < 0) return;
     const { dir, path } = rows[i].dataset;
-    const go = (j) => {
+    const go = (j: number) => {
       const r = rows[Math.max(0, Math.min(rows.length - 1, j))];
       r?.focus();
       if (r?.dataset.path) onSelect(r.dataset.path);
@@ -984,7 +1078,7 @@ function FileTree({ tree, selected, onSelect, onOpen, onAdd, onTrash, onDiff, on
     e.preventDefault();
   };
 
-  const renderNode = (node, prefix, depth) => (
+  const renderNode = (node: TreeNode, prefix: string, depth: number) => (
     <>
       {[...node.dirs.keys()].sort().map((name) => {
         const dir = `${prefix}${name}/`;
@@ -997,7 +1091,7 @@ function FileTree({ tree, selected, onSelect, onOpen, onAdd, onTrash, onDiff, on
               <FolderIcon open={isOpen} />
               <span className={`tree-name ${hasChange(dir) ? "git-M" : ""}`}>{name}</span>
             </button>
-            {isOpen && renderNode(node.dirs.get(name), dir, depth + 1)}
+            {isOpen && renderNode(node.dirs.get(name)!, dir, depth + 1)}
           </div>
         );
       })}
@@ -1102,9 +1196,9 @@ function CommitDialog({ count, onDone, onCancel }) {
 }
 
 // The kinds of "New" in the tree menu, with the names in newfile.ts (NEW_KINDS).
-const NEW_LABELS = { folder: "Folder", md: "Markdown file", txt: "Text file", html: "Web page", css: "Style sheet", js: "JavaScript file",
+const NEW_LABELS: Record<string, string> = { folder: "Folder", md: "Markdown file", txt: "Text file", html: "Web page", css: "Style sheet", js: "JavaScript file",
   py: "Python file", json: "JSON file", xlsx: "Excel workbook", csv: "CSV file", docx: "Word document" };
-const NEW_EXT = { md: ".md", txt: ".txt", html: ".html", css: ".css", js: ".js", py: ".py", json: ".json", xlsx: ".xlsx", csv: ".csv", docx: ".docx" };
+const NEW_EXT: Record<string, string> = { md: ".md", txt: ".txt", html: ".html", css: ".css", js: ".js", py: ".py", json: ".json", xlsx: ".xlsx", csv: ".csv", docx: ".docx" };
 
 // The name dialog of "New". main.ts adds the extension and makes the file with its start content.
 function NewFileDialog({ kind, dir, onDone, onCancel }) {
@@ -1139,14 +1233,14 @@ function NewFileDialog({ kind, dir, onDone, onCancel }) {
   );
 }
 
-const STATUS_NAMES = { M: "Modified", A: "Added", D: "Deleted", R: "Renamed", "?": "New file, not in git (untracked)" };
+const STATUS_NAMES: Record<string, string> = { M: "Modified", A: "Added", D: "Deleted", R: "Renamed", "?": "New file, not in git (untracked)" };
 
 
 // The project screen: a traditional list of recent projects (from the CatChat CLI sessions), and buttons to open one.
 // Click selects a row, double-click or Open opens it.
 function Projects({ onOpen, onCancel }) {
-  const [projects, setProjects] = useState(undefined);
-  const [selected, setSelected] = useState(undefined);
+  const [projects, setProjects] = useState<Project[] | undefined>(undefined);
+  const [selected, setSelected] = useState<string | undefined>(undefined);
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
   const [picking, setPicking] = useState(false);
@@ -1160,7 +1254,7 @@ function Projects({ onOpen, onCancel }) {
   useEffect(() => {
     if (shown && !shown.some((p) => p.path === selected)) setSelected(shown[0]?.path);
   }, [query, projects]);
-  const open = async (path) => {
+  const open = async (path?: string) => {
     if (!path) return;
     setError("");
     const err = await onOpen(path);
@@ -1205,7 +1299,7 @@ function Projects({ onOpen, onCancel }) {
             </div>
             {projects === undefined && <div className="list-empty">Loading...</div>}
             {projects?.length === 0 && <div className="list-empty">No recent projects. Click "Open a folder..." to start.</div>}
-            {projects?.length > 0 && shown.length === 0 && <div className="list-empty">No project matches "{query}".</div>}
+            {projects?.length! > 0 && shown!.length === 0 && <div className="list-empty">No project matches "{query}".</div>}
             {shown?.map((p) => (
               <div key={p.path} role="option" aria-selected={p.path === selected} className={`list-row ${p.path === selected ? "selected" : ""}`}
                 title={p.path} onClick={() => setSelected(p.path)} onDoubleClick={() => open(p.path)}>
@@ -1231,12 +1325,12 @@ function Projects({ onOpen, onCancel }) {
 
 // "New chat" and the old chats of this project.
 // Before Qwen makes a title: the first line of the first message, short. File lines become "File: name".
-function shortText(text) {
+function shortText(text?: string) {
   const line = (text ?? "").replace(/^\[file\] (.*)/, (_m, p) => `File: ${p.split("/").pop()}`).split("\n")[0];
   return line.length > 60 ? `${line.slice(0, 57)}...` : line || "(no text)";
 }
 
-function dayName(ms) {
+function dayName(ms: number) {
   const d = new Date(ms);
   const today = new Date();
   const yest = new Date(Date.now() - 86_400_000);
@@ -1266,20 +1360,20 @@ function ChatIcon() {
 // The keyboard in a dropdown menu. When the menu opens, the checked item or the first item gets the focus.
 // Up and Down move between the items. Enter clicks the item. Escape closes the menu and puts the focus back
 // on the button that opened it. If the focus goes out of the menu (Tab or a click), the menu closes.
-function useMenuKeys(open, setOpen) {
-  const wrap = useRef(null);
-  const opener = useRef(null);
-  const items = () => [...(wrap.current?.querySelectorAll(".menu button:not(:disabled), .menu input:not(:disabled)") ?? [])];
+function useMenuKeys(open: boolean, setOpen: (open: boolean) => void) {
+  const wrap = useRef<HTMLSpanElement>(null);
+  const opener = useRef<HTMLElement | null>(null);
+  const items = () => [...(wrap.current?.querySelectorAll<HTMLElement>(".menu button:not(:disabled), .menu input:not(:disabled)") ?? [])];
   useEffect(() => {
     if (!open) return;
-    opener.current = document.activeElement;
+    opener.current = document.activeElement as HTMLElement | null;
     const list = items();
     (list.find((el) => el.matches("input:checked")) ?? list[0])?.focus({ preventScroll: false });
   }, [open]);
   const onKeyDown = (e) => {
     if (!open) return;
     const list = items();
-    const i = list.indexOf(document.activeElement);
+    const i = list.indexOf(document.activeElement as HTMLElement);
     if (e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();
@@ -1303,13 +1397,13 @@ function useMenuKeys(open, setOpen) {
 // The menu: New Conversation, and each conversation of the project with Rename and Delete.
 function ConversationMenu({ project, busy, tick, onNew, onOpen }) {
   const [open, setOpen] = useState(false);
-  const [list, setList] = useState([]);
-  const [current, setCurrent] = useState(undefined);
-  const [editing, setEditing] = useState(undefined);
+  const [list, setList] = useState<Session[]>([]);
+  const [current, setCurrent] = useState<string | undefined>(undefined);
+  const [editing, setEditing] = useState<string | undefined>(undefined);
   const [draft, setDraft] = useState("");
   const load = async () => {
     const [all, st] = await Promise.all([api.listSessions(), api.command({ type: "get_state" })]);
-    setList((all ?? []).filter((s) => s.cwd === project));
+    setList((all ?? []).filter((s: Session) => s.cwd === project));
     setCurrent(st.data?.sessionFile);
   };
   useEffect(() => { if (!busy) load(); }, [project, busy, tick]);
@@ -1318,11 +1412,11 @@ function ConversationMenu({ project, busy, tick, onNew, onOpen }) {
   const close = () => { setOpen(false); setEditing(undefined); };
   const cur = list.find((s) => s.path === current);
   const label = cur ? sessionTitle(cur) : "New conversation";
-  async function rename(s) {
+  async function rename(s: Session) {
     if (draft.trim() && draft.trim() !== sessionTitle(s)) await api.renameSession(s.path, draft);
     setEditing(undefined);
   }
-  async function remove(s) {
+  async function remove(s: Session) {
     if (!(await api.deleteSession(s.path)).ok) return;
     if (s.path === current) await onNew();
     await load();
@@ -1407,7 +1501,7 @@ function SidePanel({ side, width, setWidth, onActivate, onClose, onOpenWeb, file
     window.addEventListener("mousemove", move);
     window.addEventListener("mouseup", up);
   };
-  const id = (t) => (t.type === "web" ? "web" : `file:${t.path}`);
+  const id = (t: SideTab) => (t.type === "web" ? "web" : `file:${t.path}`);
   const active = side.tabs.find((t) => id(t) === side.active) ?? side.tabs[0];
   return (
     <aside className="side-panel" style={{ width }}>
@@ -1440,7 +1534,7 @@ function SidePanel({ side, width, setWidth, onActivate, onClose, onOpenWeb, file
 }
 
 // The words after "Changes" for a file diff: what the diff compares with.
-function changesSince(diff) {
+function changesSince(diff?: FileDiff) {
   if (diff?.base === "last commit") {
     return "since the last commit";
   }
@@ -1454,14 +1548,14 @@ function changesSince(diff) {
 }
 
 // The note for a file that the pane cannot show as text, with the name of the button that opens it.
-function notTextNote(f, ext) {
+function notTextNote(f: FileData, ext: string) {
   const reason = f.big ? "This file is too large to show." : "This file is not text.";
   const button = OPEN_IN[ext] ? `"Open in ${OPEN_IN[ext]}"` : "\"Open\"";
   return <p className="muted pad">{reason} Click {button}.</p>;
 }
 
 // The note above the changes. A diff that the editor cannot show inline gets a Roll back button.
-function diffNote({ diff, since, original, rollBack }) {
+function diffNote({ diff, since, original, rollBack }: { diff: FileDiff; since: string; original?: string; rollBack: () => void }) {
   const inline = original !== undefined;
   let text;
   if (inline) {
@@ -1481,10 +1575,10 @@ function diffNote({ diff, since, original, rollBack }) {
 
 // A pinned file: the whole text with line numbers, or the image. It reads the file again after each change.
 function FilePane({ path, changesAt, tick, onReveal, onPreview, busy, onEdited, onEditorFocus }) {
-  const [f, setF] = useState(undefined);
+  const [f, setF] = useState<FileData | undefined>(undefined);
   useEffect(() => { api.fileRead(path).then(setF); }, [path, tick]);
   // The changes of the file (git: since the last commit; else since the agent first changed it in this chat).
-  const [diff, setDiff] = useState(undefined);
+  const [diff, setDiff] = useState<FileDiff | undefined>(undefined);
   useEffect(() => { api.fileView(path).then(setDiff); }, [path, tick]);
   const changed = diff && !diff.error && diff.status !== "same";
   const [showDiff, setShowDiff] = useState(!!changesAt);
@@ -1501,7 +1595,7 @@ function FilePane({ path, changesAt, tick, onReveal, onPreview, busy, onEdited, 
   useEffect(() => () => onEditorFocus?.(null), []);
   // A read-only view: the agent learns which file the student looks at (no editor_edit).
   useEffect(() => { if (f && !editable) onEditorFocus?.({ path, readOnly: true }); }, [path, !!f, editable]);
-  const ext = path.split(".").pop().toLowerCase();
+  const ext = path.split(".").pop()!.toLowerCase();
   return (
     <div className="file-pane">
       <div className="pane-bar">
@@ -1522,7 +1616,7 @@ function FilePane({ path, changesAt, tick, onReveal, onPreview, busy, onEdited, 
       {f?.sheets && <ExcelGrid sheets={f.sheets} />}
       {(f?.binary || f?.big) && notTextNote(f, ext)}
       {showDiff && changed && diffNote({ diff, since, original, rollBack })}
-      {editable && <TextEditor path={path} text={f.text} busy={busy} onSaved={onEdited} onFocusInfo={onEditorFocus} original={original} />}
+      {editable && <TextEditor path={path} text={f!.text} busy={busy} onSaved={onEdited} onFocusInfo={onEditorFocus} original={original} />}
       {!editable && f?.text !== undefined && (
         <div className="diff-view pane-text" tabIndex={0}>
           {f.text.split("\n").map((line, i) => <div key={i} className="dl ctx"><span className="ln">{i + 1}</span><span className="dt">{line}</span></div>)}
@@ -1534,23 +1628,23 @@ function FilePane({ path, changesAt, tick, onReveal, onPreview, busy, onEdited, 
 
 // An .xlsx file in the side panel: sheet tabs and a grid with column letters and row numbers.
 // A formula with no saved result (excel_write does not calculate) shows the formula in gray. Excel calculates it on open.
-const colName = (i) => (i >= 26 ? colName(Math.floor(i / 26) - 1) : "") + String.fromCharCode(65 + (i % 26));
+const colName = (i: number): string => (i >= 26 ? colName(Math.floor(i / 26) - 1) : "") + String.fromCharCode(65 + (i % 26));
 function ExcelGrid({ sheets }) {
   const [tab, setTab] = useState(0);
   // Like Excel, empty cells fill the pane to the right and to the bottom. fill: the number of columns and rows
   // that the pane can show, from the size of a cell. It changes when the pane changes size.
-  const scroll = useRef(null);
+  const scroll = useRef<HTMLDivElement>(null);
   const [fill, setFill] = useState({ cols: 12, rows: 40 });
   // A click on a cell selects it and shows a small "read-only" note for some seconds.
-  const [sel, setSel] = useState(undefined);
+  const [sel, setSel] = useState<{ r: number; c: number } | undefined>(undefined);
   const [note, setNote] = useState(0);
   useEffect(() => { if (!note) return; const t = setTimeout(() => setNote(0), 2500); return () => clearTimeout(t); }, [note]);
   useEffect(() => {
     const el = scroll.current;
     if (!el) return;
     const measure = () => {
-      const cell = el.querySelector("tbody td:last-child");
-      const head = el.querySelector("tbody th");
+      const cell = el.querySelector<HTMLElement>("tbody td:last-child");
+      const head = el.querySelector<HTMLElement>("tbody th");
       const w = cell?.offsetWidth || 80;
       const h = cell?.offsetHeight || 24;
       const cols = Math.ceil((el.clientWidth - (head?.offsetWidth || 40)) / w) + 1;
@@ -1605,7 +1699,7 @@ function ExcelGrid({ sheets }) {
 }
 
 // "3000" -> http://localhost:3000, "localhost:5173/x" -> http://localhost:5173/x. A file path stays (the caller makes a file URL).
-function previewUrl(input) {
+function previewUrl(input: string) {
   const t = input.trim();
   if (/^\d{2,5}$/.test(t)) return `http://localhost:${t}`;
   if (/^(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(t)) return `http://${t}`;
@@ -1613,9 +1707,9 @@ function previewUrl(input) {
 }
 
 // The project path of a file:// URL in the preview, or undefined (a server page or a file outside the project).
-function projectFileOf(url) {
+function projectFileOf(url?: string) {
   if (!url?.startsWith("file:") || !PROJECT) return undefined;
-  let p;
+  let p: string;
   try { p = decodeURIComponent(new URL(url).pathname); } catch { return undefined; }
   if (/^\/[A-Za-z]:\//.test(p)) p = p.slice(1); // Windows: /C:/x -> C:/x
   const root = PROJECT.replace(/\\/g, "/").replace(/\/$/, "");
@@ -1624,15 +1718,15 @@ function projectFileOf(url) {
 
 // The web preview: an embedded browser for a local server or a project HTML file. It reloads after each agent turn.
 function WebPane({ hidden, tab, reloadTick, webApp, onOpen, onStartServer }) {
-  const view = useRef(null);
+  const view = useRef<Webview>(null);
   const [address, setAddress] = useState(tab?.url ?? "");
-  const [failed, setFailed] = useState(undefined);
+  const [failed, setFailed] = useState<string | undefined>(undefined);
   const url = tab?.url;
   useEffect(() => { setAddress(url ?? ""); setFailed(undefined); }, [url, tab?.at]);
   // The webview methods throw until the webview gives "dom-ready" (for example a reload just after Launch).
   // So call them only after dom-ready. A new url makes a new page, so it is not ready again.
   const ready = useRef(false);
-  const call = (method) => { if (ready.current) view.current?.[method]?.(); };
+  const call = (method: WebviewMethod) => { if (ready.current) view.current?.[method]?.(); };
   useEffect(() => { if (url && reloadTick) { setFailed(undefined); call("reload"); } }, [reloadTick]);
   useEffect(() => {
     const v = view.current;
@@ -1648,7 +1742,7 @@ function WebPane({ hidden, tab, reloadTick, webApp, onOpen, onStartServer }) {
     return () => { v.removeEventListener("dom-ready", onReady); v.removeEventListener("did-navigate", nav); v.removeEventListener("did-navigate-in-page", nav); v.removeEventListener("did-fail-load", fail); };
   }, [url]);
   // Only this project: a local server (localhost) or a file in the project. Other sites open in the browser.
-  async function go(input) {
+  async function go(input: string) {
     let u = previewUrl(input);
     if (/^https?:/i.test(u) && !isLocalUrl(u)) return setFailed("The preview shows only this project: a local server (localhost) or a project file. Open other sites in the browser.");
     if (!/^(https?|file):/i.test(u)) u = await api.fileUrl(u);
@@ -1734,7 +1828,7 @@ function HistoryRow({ icon, title, sub, current, onClick, hint }) {
 
 // The session button (upper right): "Chat: <name>", "Project: <name>", or "Advising".
 // The menu: New Chat, New Project..., Advising, the five last chats and projects, and all of the history.
-const KIND_NAMES = { chat: "Chat", project: "Project", advising: "Advising", classes: "Classes", class: "Class" };
+const KIND_NAMES: Record<string, string> = { chat: "Chat", project: "Project", advising: "Advising", classes: "Classes", class: "Class" };
 
 function KindIcon({ kind, open }) {
   if (kind === "chat") return <ChatIcon />;
@@ -1766,7 +1860,7 @@ function AdvisingIcon() {
 
 // Keyboard shortcuts as the menu bar shows them (main.ts buildMenu).
 const MAC = navigator.userAgent.includes("Mac");
-const keyText = (k) => (MAC ? k.replace("Ctrl+", "\u2303").replace("Alt+", "\u2325").replace("Shift+", "\u21e7").replace("Cmd+", "\u2318") : k.replace("Cmd+", "Ctrl+"));
+const keyText = (k: string) => (MAC ? k.replace("Ctrl+", "\u2303").replace("Alt+", "\u2325").replace("Shift+", "\u21e7").replace("Cmd+", "\u2318") : k.replace("Cmd+", "Ctrl+"));
 const Shortcut = ({ k }) => <kbd className="shortcut">{keyText(k)}</kbd>;
 
 // ---- Classes (classes.ts): the overview session and the class chats ----
@@ -1785,12 +1879,12 @@ const CLASS_TASKS = [
 ];
 
 // "in 3 days", "today", "2 days late".
-const dueText = (d) => (d === 0 ? "today" : d === 1 ? "tomorrow" : d > 1 ? `in ${d} days` : d === -1 ? "1 day late" : `${-d} days late`);
+const dueText = (d: number) => (d === 0 ? "today" : d === 1 ? "tomorrow" : d > 1 ? `in ${d} days` : d === -1 ? "1 day late" : `${-d} days late`);
 
 // The left panel. Overview: the classes (a click opens the class chat) and tasks. Class chat: the class,
 // its tasks, the linked project, and a link back to all classes.
 function ClassesPanel({ kind, busy, onAsk, onClass, onOpenProject, onLink, tick }) {
-  const [data, setData] = useState(undefined);
+  const [data, setData] = useState<ClassData | undefined>(undefined);
   useEffect(() => { api.classInfo().then(setData); }, [kind, tick]);
   if (!data) return <aside className="tree advising-tasks" />;
   const me = data.classes.find((c) => c.code === data.code);
@@ -1854,7 +1948,7 @@ function ClassesPanel({ kind, busy, onAsk, onClass, onOpenProject, onLink, tick 
 
 // The start screen of Classes and of a class chat. Overview: the work due soon and the next term date.
 function ClassesIntro({ kind, code }) {
-  const [data, setData] = useState(undefined);
+  const [data, setData] = useState<ClassData | undefined>(undefined);
   useEffect(() => { api.classInfo().then(setData); }, [kind, code]);
   const me = data?.classes.find((c) => c.code === code);
   return (
@@ -1927,10 +2021,10 @@ function AdvisingIntro() {
 // A new chat: the eight last chats, projects, and the advising session as buttons at the top. A click opens one
 // (Cmd+click: in a new window). When the chat starts, the buttons fade away.
 function RecentStrip({ hide, current, onOpen, onOpenNew }) {
-  const [list, setList] = useState([]);
+  const [list, setList] = useState<Session[]>([]);
   const [gone, setGone] = useState(hide);
-  useEffect(() => { api.listSessions().then((all) => setList(recentItems((all ?? []).filter((s) => s.cwd !== current && s.exists), 8))); }, [current]);
-  useEffect(() => api.onTitlesUpdated(() => api.listSessions().then((all) => setList(recentItems((all ?? []).filter((s) => s.cwd !== current && s.exists), 8)))), [current]);
+  useEffect(() => { api.listSessions().then((all) => setList(recentItems((all ?? []).filter((s: Session) => s.cwd !== current && s.exists), 8))); }, [current]);
+  useEffect(() => api.onTitlesUpdated(() => api.listSessions().then((all) => setList(recentItems((all ?? []).filter((s: Session) => s.cwd !== current && s.exists), 8)))), [current]);
   useEffect(() => {
     if (!hide) return setGone(false);
     const t = setTimeout(() => setGone(true), 450);
@@ -1959,7 +2053,7 @@ function RecentStrip({ hide, current, onOpen, onOpenNew }) {
 // The session menu: the new items (with their shortcuts) on the left, the five last chats and projects on the right.
 function SessionMenu({ info, name, busy, onNewChat, onNewProject, onNewChatHere, onAdvising, onClasses, onOpen, onAllProjects, onHistory }) {
   const [open, setOpen] = useState(false);
-  const [sessions, setSessions] = useState([]);
+  const [sessions, setSessions] = useState<Session[]>([]);
   // Qwen makes the titles in the background. Read the list again when new titles are there.
   useEffect(() => api.onTitlesUpdated(() => { if (open) api.listSessions().then(setSessions); }), [open]);
   async function toggle() {
@@ -1973,7 +2067,7 @@ function SessionMenu({ info, name, busy, onNewChat, onNewProject, onNewChatHere,
   const label = kind === "advising" ? "Advising" : kind === "classes" ? "Classes" : kind === "class" ? `Class: ${projectName}`
     : `${KIND_NAMES[kind]}: ${kind === "project" ? projectName : name ?? "New chat"}`;
   const recent = recentItems(sessions, 5);
-  const item = (icon, text, k, onClick, cls = "") => (
+  const item = (icon: ReactNode, text: string, k: string | undefined, onClick: () => void, cls = "") => (
     <button className={`menu-icon-row ${cls}`} onClick={() => { close(); onClick(); }}>
       {icon} <span className="grow">{text}</span> {k && <Shortcut k={k} />}
     </button>
@@ -2015,8 +2109,8 @@ function SessionMenu({ info, name, busy, onNewChat, onNewProject, onNewChatHere,
 }
 
 // The last chats, projects, and the advising session, newest first.
-function recentItems(sessions, max) {
-  const out = [];
+function recentItems(sessions: Session[] | undefined, max: number) {
+  const out: Session[] = [];
   for (const s of sessions ?? []) {
     if (out.length === max) break;
     // A project and the advising session show once (their last chat).
@@ -2025,26 +2119,26 @@ function recentItems(sessions, max) {
   }
   return out;
 }
-const sessionTitle = (s) => (s.kind === "advising" ? "Academic advising" : s.kind === "classes" ? "My classes" : s.kind === "class" ? s.projectName
+const sessionTitle = (s: Session) => (s.kind === "advising" ? "Academic advising" : s.kind === "classes" ? "My classes" : s.kind === "class" ? s.projectName
   : s.title ?? shortText(s.name ?? s.first));
-const sessionTitle2 = (s) => (s.kind === "project" ? s.projectName : sessionTitle(s));
-const sessionSub = (s) => `${s.kind === "project" ? `Project ${s.projectName}` : KIND_NAMES[s.kind] ?? "Chat"} \u00b7 ${ago(s.modified)}`;
+const sessionTitle2 = (s: Session) => (s.kind === "project" ? s.projectName : sessionTitle(s));
+const sessionSub = (s: Session) => `${s.kind === "project" ? `Project ${s.projectName}` : KIND_NAMES[s.kind] ?? "Chat"} \u00b7 ${ago(s.modified)}`;
 
 // "History": a window with all chats and projects. A search, and a filter for the type (all, chats, projects, advising).
 // Up and Down move, Enter opens, Escape closes.
 // Settings (catchat.json, settings.ts). The terminal program uses the same file. A change saves at once, and a
 // running CatChat CLI process reads it the next time it needs it.
 function SettingsWindow({ onClose }) {
-  const [s, setS] = useState(undefined);
+  const [s, setS] = useState<Settings | undefined>(undefined);
   useEffect(() => { api.getSettings().then(setS); }, []);
-  const save = async (key, value) => {
+  const save = async (key: string, value: unknown) => {
     await api.setSetting(key, value);
     setS(await api.getSettings());
   };
-  const idle = s?.idleCompaction;
-  const setIdle = (patch) => save("idleCompaction", { ...idle, ...patch });
+  const idle = s?.idleCompaction as IdleSettings;
+  const setIdle = (patch: Partial<IdleSettings>) => save("idleCompaction", { ...idle, ...patch });
   // A number field saves on blur or Enter, so a partly typed number does not save.
-  const num = (key, min, max, label) => (
+  const num = (key: "minutes" | "percent", min: number, max: number, label: string) => (
     <label className="settings-field">
       <span>{label}</span>
       <input key={idle[key]} className="input-field" type="number" min={min} max={max} defaultValue={idle[key]} disabled={!idle.enabled}
@@ -2090,7 +2184,7 @@ function SettingsWindow({ onClose }) {
 }
 
 function HistoryWindow({ info, onClose, onOpen, onDeleted }) {
-  const [sessions, setSessions] = useState(undefined);
+  const [sessions, setSessions] = useState<Session[] | undefined>(undefined);
   const [err, setErr] = useState("");
   const [query, setQuery] = useState("");
   const [type, setType] = useState("all");
@@ -2103,7 +2197,7 @@ function HistoryWindow({ info, onClose, onOpen, onDeleted }) {
     .filter((s) => words.every((w) => `${sessionTitle(s)} ${s.projectName ?? ""} ${s.first ?? ""}`.toLowerCase().includes(w)));
   useEffect(() => setSel(0), [query, type]);
   useEffect(() => { document.querySelector<HTMLElement>(".history-list .history-row.selected")?.scrollIntoView({ block: "nearest" }); }, [sel]);
-  const openNew = (s) => { onClose(); api.openInWindow(s.cwd, s.path); };
+  const openNew = (s: Session) => { onClose(); api.openInWindow(s.cwd, s.path); };
   const onKey = (e) => {
     if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && shown[sel]?.exists) { e.preventDefault(); return openNew(shown[sel]); }
     if (e.key === "Escape") { e.preventDefault(); onClose(); }
@@ -2169,7 +2263,7 @@ function HistoryWindow({ info, onClose, onOpen, onDeleted }) {
 // "Link a project to <class>": a search over the existing projects, and "Browse..." for any folder.
 // Up and Down move, Enter links, Escape closes.
 function LinkProject({ code, onPick, onCancel }) {
-  const [projects, setProjects] = useState(undefined);
+  const [projects, setProjects] = useState<Project[] | undefined>(undefined);
   const [query, setQuery] = useState("");
   const [sel, setSel] = useState(0);
   const [browsing, setBrowsing] = useState(false);
@@ -2177,7 +2271,7 @@ function LinkProject({ code, onPick, onCancel }) {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   // A project with the course code in its name or path comes first.
   const key = (code ?? "").replace(/\s+/g, "").toLowerCase();
-  const match = (p) => key && `${p.name}${p.path}`.replace(/[\s_-]+/g, "").toLowerCase().includes(key);
+  const match = (p: Project) => key && `${p.name}${p.path}`.replace(/[\s_-]+/g, "").toLowerCase().includes(key);
   const shown = (projects ?? [])
     .filter((p) => words.every((w) => `${p.name} ${p.display ?? p.path}`.toLowerCase().includes(w)))
     .sort((a, b) => Number(!!match(b)) - Number(!!match(a)));
@@ -2223,14 +2317,14 @@ function LinkProject({ code, onPick, onCancel }) {
 // Documents/CatChat. A new student has no folders there, so the middle asks for a project name: "Create Project"
 // makes the folder and opens it in one step. With folders, the first row of the list ("New project") does the same.
 function FolderPicker({ onPick, onCancel, title = "Start Or Open A Project", action = "Open Project", createLabel = "Create Project" }) {
-  const [dir, setDir] = useState(undefined);
-  const [selected, setSelected] = useState(undefined);
+  const [dir, setDir] = useState<FolderList | undefined>(undefined);
+  const [selected, setSelected] = useState<string | undefined>(undefined);
   const [naming, setNaming] = useState(false);
   const [name, setName] = useState("");
   // "From GitHub...": the clone dialog, over the picker.
   const [cloning, setCloning] = useState(false);
   const [error, setError] = useState("");
-  const go = async (path) => { setSelected(undefined); setError(""); setDir(await api.listFolders(path)); };
+  const go = async (path?: string) => { setSelected(undefined); setError(""); setDir(await api.listFolders(path)); };
   useEffect(() => { go(undefined); }, []);
   useEffect(() => {
     const onKey = (e) => e.key === "Escape" && onCancel();
@@ -2238,7 +2332,7 @@ function FolderPicker({ onPick, onCancel, title = "Start Or Open A Project", act
     return () => window.removeEventListener("keydown", onKey);
   }, []);
   if (!dir) return null;
-  const join = (a, b) => `${a.replace(/[\\/]$/, "")}${dir.sep}${b}`;
+  const join = (a: string, b: string) => `${a.replace(/[\\/]$/, "")}${dir.sep}${b}`;
   const target = selected ? join(dir.path, selected) : dir.path;
   // A place (Documents, Home, CatChat Desktop projects) is not a good project folder. Select or make a folder in it.
   const isPlace = !selected && dir.places.some((p) => p.path === dir.path);
@@ -2246,7 +2340,7 @@ function FolderPicker({ onPick, onCancel, title = "Start Or Open A Project", act
   // Make the folder, then open it (or link it).
   async function makeFolder() {
     if (!name.trim()) return setError("Type a name for the project.");
-    const r = await api.makeFolder(dir.path, name.trim());
+    const r = await api.makeFolder(dir!.path, name.trim());
     if (r.error) return setError(r.error);
     onPick(r.path);
   }
@@ -2322,11 +2416,11 @@ function GitHubClone({ parent, onCancel, onDone }) {
   const [input, setInput] = useState("");
   const [name, setName] = useState("");
   const [nameEdited, setNameEdited] = useState(false);
-  const [repos, setRepos] = useState(undefined); // undefined: loading; { error } or a list
+  const [repos, setRepos] = useState<Repo[] | RepoError | undefined>(undefined); // undefined: loading; { error } or a list
   const [filter, setFilter] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [progress, setProgress] = useState(undefined); // { percent, label } from git clone --progress
+  const [progress, setProgress] = useState<{ percent: number; label: string } | undefined>(undefined); // { percent, label } from git clone --progress
   useEffect(() => { api.githubRepos().then(setRepos); }, []);
   useEffect(() => api.onCloneProgress((p) => setProgress(p)), []);
   // Escape closes this dialog only, not the picker under it.
@@ -2336,12 +2430,12 @@ function GitHubClone({ parent, onCancel, onDone }) {
     return () => window.removeEventListener("keydown", onKey, true);
   }, [busy]);
   // The folder name follows the address until the student types a name.
-  const guess = (t) => {
+  const guess = (t: string) => {
     const m = /([\w.-]+?)(?:\.git)?\/*(?:\/tree\/.*)?$/.exec(t.trim().replace(/\/(tree|blob)\/.*$/, ""));
     return m ? m[1] : "";
   };
-  const setAddress = (t) => { setInput(t); setError(""); if (!nameEdited) setName(guess(t)); };
-  const pick = (r) => { setInput(r.fullName); setError(""); if (!nameEdited) setName(r.name); };
+  const setAddress = (t: string) => { setInput(t); setError(""); if (!nameEdited) setName(guess(t)); };
+  const pick = (r: Repo) => { setInput(r.fullName); setError(""); if (!nameEdited) setName(r.name); };
   async function clone() {
     if (!input.trim()) return setError("Paste a GitHub address, or pick one of your repositories.");
     setBusy(true);
@@ -2383,7 +2477,7 @@ function GitHubClone({ parent, onCancel, onDone }) {
             </>
           )}
           {repos === undefined && <p className="small muted">Looking for your repositories...</p>}
-          {repos?.error && <p className="small muted">{repos.error.startsWith("Sign in") ? "To see your repositories (and private ones), sign in to GitHub in the account menu. Public repositories work without a sign-in." : repos.error}</p>}
+          {(repos as RepoError | undefined)?.error && <p className="small muted">{(repos as RepoError).error.startsWith("Sign in") ? "To see your repositories (and private ones), sign in to GitHub in the account menu. Public repositories work without a sign-in." : (repos as RepoError).error}</p>}
           <label htmlFor="gh-name">Project folder name</label>
           <input id="gh-name" className="input-field" value={name} disabled={busy} placeholder="The repository name"
             onChange={(e) => { setName(e.target.value); setNameEdited(true); }} onKeyDown={(e) => e.key === "Enter" && clone()} />
@@ -2409,7 +2503,7 @@ function GitHubClone({ parent, onCancel, onDone }) {
 }
 
 // "5 minutes ago", "3 days ago".
-function ago(ms) {
+function ago(ms: number) {
   const m = Math.round((Date.now() - ms) / 60_000);
   if (m < 1) return "just now";
   if (m < 60) return `${m} minute${m === 1 ? "" : "s"} ago`;
@@ -2422,7 +2516,7 @@ function ago(ms) {
 // Status keys that the mode menu shows. CatChat CLI sends the mode and options as JSON in "catchat".
 const CONTROLLED = ["catchat", "catchat-undo", "catchat-switch", "mode", "ta", "sandbox", "ste"];
 
-function parseState(json) {
+function parseState(json?: string): AgentState | undefined {
   try {
     return json ? JSON.parse(json) : undefined;
   } catch {
@@ -2430,7 +2524,7 @@ function parseState(json) {
   }
 }
 
-const OPTION_NAMES = { ta: "Teaching assistant", sandbox: "Sandbox", ste: "Simple English" };
+const OPTION_NAMES: Record<string, string> = { ta: "Teaching assistant", sandbox: "Sandbox", ste: "Simple English" };
 
 // The mode and options, like the /mode panel in the terminal. Changes go to CatChat CLI as /mode commands.
 function ModeMenu({ state, onCommand }) {
@@ -2466,7 +2560,7 @@ function ModeMenu({ state, onCommand }) {
 
 // One button for the model and the permissions: "Qwen3.8-27B · ask ▾". The menu opens upward.
 // "Permissions" is the app name for the CatChat CLI modes (ask, plan, auto, yolo). The CLI command is still /mode.
-const THINKING_NOTES = {
+const THINKING_NOTES: Record<string, string> = {
   off: "No thinking. The fastest answers.",
   minimal: "Very little thinking.",
   low: "Short thinking. Fast.",
@@ -2478,7 +2572,7 @@ const THINKING_NOTES = {
 
 function AgentMenu({ model, busy, onPick, state, onCommand, thinking, onThinking }) {
   const [open, setOpen] = useState(false);
-  const [models, setModels] = useState([]);
+  const [models, setModels] = useState<Model[]>([]);
   async function toggle() {
     if (!open) {
       const r = await api.command({ type: "get_available_models" });
@@ -2561,8 +2655,8 @@ function AgentMenu({ model, busy, onPick, state, onCommand, thinking, onThinking
 // Qwen first, then the other recommended models, then the rest in the CatChat order.
 // The same order as PREFERRED_MODELS in src/catchat/config.ts.
 const MODEL_ORDER = [/^qwen/i, /^gpt-oss:120b$/, /^gemma4/i];
-function sortModels(models) {
-  const rank = (m) => { const i = MODEL_ORDER.findIndex((re) => re.test(m.id)); return i < 0 ? MODEL_ORDER.length : i; };
+function sortModels(models: Model[]) {
+  const rank = (m: Model) => { const i = MODEL_ORDER.findIndex((re) => re.test(m.id)); return i < 0 ? MODEL_ORDER.length : i; };
   return [...models].sort((a, b) => rank(a) - rank(b));
 }
 
@@ -2587,8 +2681,8 @@ function SignIn({ info, onDone }) {
   }
 
   // Show the "signed in" animation, then go on.
-  const [who, setWho] = useState(undefined);
-  function success(user) {
+  const [who, setWho] = useState<string | undefined>(undefined);
+  function success(user?: string) {
     setWho(netId(user) ?? "");
     setStep("done");
     setTimeout(onDone, 1800);
@@ -2661,7 +2755,7 @@ function SignIn({ info, onDone }) {
 // The model chip. A click shows the CatChat models with their notes.
 function ModelMenu({ model, busy, onPick }) {
   const [open, setOpen] = useState(false);
-  const [models, setModels] = useState([]);
+  const [models, setModels] = useState<Model[]>([]);
   async function toggle() {
     if (!open) {
       const r = await api.command({ type: "get_available_models" });
@@ -2691,9 +2785,9 @@ function ModelMenu({ model, busy, onPick }) {
 
 // The NetID from the key alias. CatChat names keys <NetID>_<name> (App Connect: <NetID>_catchat, -2, -3 ...).
 // CatChat has no real name for the student, only the NetID.
-const netId = (user) => (user ? user.split("_")[0] : undefined);
+const netId = (user?: string) => (user ? user.split("_")[0] : undefined);
 
-const money = (n) => n.toLocaleString("en-US", { style: "currency", currency: "USD" });
+const money = (n: number) => n.toLocaleString("en-US", { style: "currency", currency: "USD" });
 
 // The mock student profile (profile.ts), only in the demo. A 2 by 2 grid, so the panel stays short:
 // the contacts and the student (with the sign-ins, in children) on top, the events and the balance below.
@@ -2746,7 +2840,7 @@ function AccountMenu({ user, expiryDays, profile, onSignOut }) {
   const id = netId(user);
   const keys = useMenuKeys(open, setOpen);
   // GitHub (github.ts): null when not signed in. undefined while it loads.
-  const [gh, setGh] = useState(undefined);
+  const [gh, setGh] = useState<GitHubState | null | undefined>(undefined);
   const [ghWindow, setGhWindow] = useState(false);
   useEffect(() => { if (open) api.gitHubState().then(setGh); }, [open]);
   const signIns = <>
@@ -2832,8 +2926,8 @@ function GitHubSignIn({ onDone }) {
 }
 
 function Chat({ items, busy, onShowChanges, changed, scrollTick, fileTick, resume, onResume, widgets, onWidgetAnswer, advising, onAsk, kind, project, onOpenSession, onRemove, onPin, onOpenWeb, onOpenView, onFixA11y, onReport, model, queued, onUnqueue }) {
-  const end = useRef(null);
-  const box = useRef(null);
+  const end = useRef<HTMLDivElement>(null);
+  const box = useRef<HTMLElement>(null);
   // Keep the newest text in view, unless the student scrolled up to read.
   useEffect(() => {
     const el = box.current;
@@ -2902,19 +2996,19 @@ function Chat({ items, busy, onShowChanges, changed, scrollTick, fileTick, resum
 
 // a11y_check (a11y.ts): one card for one file or for a folder audit. The list has a fixed height, so a large
 // folder does not make the chat long. A click on a file shows its problems. "Fix" sends a message to the agent.
-const A11Y_ORDER = { error: 0, warning: 1, skipped: 2, ok: 3 };
-function a11yStatus(f) {
+const A11Y_ORDER: Record<string, number> = { error: 0, warning: 1, skipped: 2, ok: 3 };
+function a11yStatus(f: A11yFile) {
   if (f.error) return "skipped";
   if (f.findings.some((x) => x.level === "error")) return "error";
   return f.findings.length ? "warning" : "ok";
 }
-function plural(n, word) { return `${n} ${word}${n === 1 ? "" : "s"}`; }
+function plural(n: number, word: string) { return `${n} ${word}${n === 1 ? "" : "s"}`; }
 function A11yCard({ it, onFix }) {
   if (it.running) return <div className="a11y-card"><div className="a11y-head"><strong>Accessibility audit</strong><span className="a11y-sub">Checking the documents<Dots /></span></div></div>;
-  const files = [...(it.result?.details?.files ?? [])].sort((a, b) => A11Y_ORDER[a11yStatus(a)] - A11Y_ORDER[a11yStatus(b)] || a.path.localeCompare(b.path));
-  const count = (st) => files.filter((f) => a11yStatus(f) === st).length;
+  const files: A11yFile[] = [...(it.result?.details?.files ?? [])].sort((a: A11yFile, b: A11yFile) => A11Y_ORDER[a11yStatus(a)] - A11Y_ORDER[a11yStatus(b)] || a.path.localeCompare(b.path));
+  const count = (st: string) => files.filter((f) => a11yStatus(f) === st).length;
   const fixable = files.filter((f) => ["error", "warning"].includes(a11yStatus(f))).map((f) => f.path);
-  const name = (p) => p.split(/[\\/]/).pop();
+  const name = (p: string) => p.split(/[\\/]/).pop()!;
   return (
     <div className="a11y-card">
       <div className="a11y-head">
@@ -2971,8 +3065,8 @@ function A11yCard({ it, onFix }) {
 // advising_submit_plan: the plan card. It is live while its request waits. After that, the result has the plan and the status.
 function planCard(it, widgets, onWidgetAnswer) {
   const req = it.running ? widgets.find((w) => w.title.startsWith(`${WIDGET_PREFIX}{"type":"plan"`)) : undefined;
-  let spec;
-  let result;
+  let spec: PlanSpec | undefined;
+  let result: { submitted?: boolean; plan?: PlanSpec } | undefined;
   try { spec = req ? JSON.parse(req.title.slice(WIDGET_PREFIX.length)) : undefined; } catch { /* Not JSON. */ }
   const text = resultText(it.result) ?? "";
   try { result = text.includes("{") ? JSON.parse(text.slice(text.indexOf("{"))) : undefined; } catch { /* Not JSON. */ }
@@ -2987,15 +3081,15 @@ function planCard(it, widgets, onWidgetAnswer) {
   if (!spec) {
     return undefined;
   }
-  const onSubmit = req ? (data) => onWidgetAnswer(req, data) : undefined;
+  const onSubmit = req ? (data: unknown) => onWidgetAnswer(req, data) : undefined;
   return <PlanCard spec={spec} result={result} running={it.running} onSubmit={onSubmit} />;
 }
 
 // The plan spec from the tool arguments. Each course counts as 3 credits.
-function planFromArgs(args) {
+function planFromArgs(args: { terms: { term: string; courses?: string[] }[]; message?: string }): PlanSpec {
   const terms = args.terms.map((t) => {
     const courses = t.courses ?? [];
-    return { term: t.term, credits: courses.length * 3, courses: courses.map((c) => ({ course: c, title: "", credits: 3 })) };
+    return { term: t.term, credits: courses.length * 3, courses: courses.map((c: string) => ({ course: c, title: "", credits: 3 })) };
   });
   return { advisor: "your advisor", message: args.message, warnings: [], terms };
 }
@@ -3039,14 +3133,14 @@ function previewCard(it, onOpenWeb) {
 
 // show_widget: draw the widget. It is live while its request waits (the same JSON, or the only waiting widget).
 function widgetCard(it, widgets, onWidgetAnswer) {
-  let req;
+  let req: Rec;
   if (it.running) {
     const sameJson = widgets.find((w) => w.title === `${WIDGET_PREFIX}${JSON.stringify(it.args)}`);
     const onlyWidget = widgets.length === 1 ? widgets[0] : undefined;
     req = sameJson ?? onlyWidget;
   }
-  const onSubmit = req ? (data) => onWidgetAnswer(req, data) : undefined;
-  return <Widget spec={it.args} answer={widgetAnswer(it.result)} onSubmit={onSubmit} />;
+  const onSubmit = req ? (data: unknown) => onWidgetAnswer(req, data) : undefined;
+  return <Widget spec={it.args as WidgetSpec} answer={widgetAnswer(it.result)} onSubmit={onSubmit} />;
 }
 
 // The card for a tool call that has its own look, or undefined for the plain tool row.
@@ -3131,7 +3225,7 @@ function assistantMessage(it, { onReport, model, live }) {
         b.type === "thinking" ? (
           <details key={i} className="thinking"><summary>Thinking{live && i === lastIndex && <Dots />}</summary><div>{b.text}</div></details>
         ) : (
-          <div key={i} className="md" dangerouslySetInnerHTML={{ __html: marked.parse(b.text) }} />
+          <div key={i} className="md" dangerouslySetInnerHTML={{ __html: marked.parse(b.text) as string }} />
         ),
       )}
       {it.error && assistantError(it, onReport, model)}
@@ -3166,7 +3260,7 @@ export function ReportButton({ onClick }) {
 }
 
 // The preview that the form shows first: the error, else the conversation, else the screenshot.
-function firstFeedbackPreview(data) {
+function firstFeedbackPreview(data: FeedbackData): Preview | undefined {
   if (data.trace) {
     return "error";
   }
@@ -3179,7 +3273,7 @@ function firstFeedbackPreview(data) {
   return undefined;
 }
 
-const FEEDBACK_PREVIEW_LABEL = { error: "Error preview", conversation: "Conversation preview", screenshot: "Screenshot preview" };
+const FEEDBACK_PREVIEW_LABEL: Record<string, string> = { error: "Error preview", conversation: "Conversation preview", screenshot: "Screenshot preview" };
 const FEEDBACK_PREVIEW_LINES = 30;
 
 // One attachment of the feedback: a checkbox and a Preview button. Ticking the box also shows the preview.
@@ -3225,7 +3319,7 @@ export function FeedbackForm({ data, onClose }) {
   const [expanded, setExpanded] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [sent, setSent] = useState(undefined);
+  const [sent, setSent] = useState<string | undefined>(undefined);
   const isError = data.kind === "error";
   const send = async () => {
     setBusy(true);
@@ -3295,24 +3389,24 @@ export function FeedbackForm({ data, onClose }) {
 // The app that opens a file type, for the "Open in ..." button. The computer's default app for the type opens it.
 // The actions on a project file. The same buttons are on the file card in the chat, in the side panel, and in the
 // right-click menu of the tree. A pane leaves out its own action (for example no "View" in the file view).
-const FileActions = createContext(undefined);
-const isTextPath = (p) => !/\.(xlsx?|docx?|pptx?|pdf|png|jpe?g|gif|webp|ico|zip|gz)$/i.test(p);
+const FileActions = createContext<FileActionSet | undefined>(undefined);
+const isTextPath = (p: string) => !/\.(xlsx?|docx?|pptx?|pdf|png|jpe?g|gif|webp|ico|zip|gz)$/i.test(p);
 // The file that starts the server app of the project (webapp.ts), so "Launch" is on it.
-function serverEntry(server) {
+function serverEntry(server?: Server) {
   if (!server) return undefined;
   if (server.tool === "Django") return "manage.py";
   const flask = /--app (\S+)/.exec(server.command)?.[1];
   if (flask) return `${flask}.py`;
   return "package.json";
 }
-const launchable = (p, webApp) => /\.html?$/i.test(p) || (!!webApp?.server && p === serverEntry(webApp.server));
+const launchable = (p: string, webApp?: WebApp) => /\.html?$/i.test(p) || (!!webApp?.server && p === serverEntry(webApp.server));
 
 // primaryOpen: "Open in Excel" (Word, PowerPoint) is the gold button, because the preview is read-only.
 // compact (file cards): "Open in Default App" is an icon button, so the buttons fit in one row. Office files keep the name.
 function FileButtons({ path, except = [], primaryOpen = false, compact = false }) {
   const a = useContext(FileActions);
   if (!a || !path) return null;
-  const ext = path.split(".").pop().toLowerCase();
+  const ext = path.split(".").pop()!.toLowerCase();
   const show = (k) => !except.includes(k);
   return <>
     {show("launch") && a.canLaunch(path) && <button className="btn small" onClick={() => a.launch(path)} title="Run the page or app in the preview, next to the chat">Launch</button>}
@@ -3327,16 +3421,16 @@ function FileButtons({ path, except = [], primaryOpen = false, compact = false }
 }
 
 // Only Office files get a name. Other files get "Open".
-const OPEN_IN = { xlsx: "Excel", xls: "Excel", csv: "Excel", docx: "Word", doc: "Word", pptx: "PowerPoint", ppt: "PowerPoint" };
-const sizeText = (n) => (n < 1024 ? `${n} bytes` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`);
+const OPEN_IN: Record<string, string> = { xlsx: "Excel", xls: "Excel", csv: "Excel", docx: "Word", doc: "Word", pptx: "PowerPoint", ppt: "PowerPoint" };
+const sizeText = (n: number) => (n < 1024 ? `${n} bytes` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`);
 
 // A file that the student selected: the type icon, the name, a preview of a text file, and buttons.
 // Binary files (Excel, Word, PDF) are not shown here. "Open in ..." opens them in their own app.
 function FileCard({ path, tick, onShowChanges, onPin, onRemove }) {
-  const [p, setP] = useState(undefined);
+  const [p, setP] = useState<FileCardData | undefined>(undefined);
   useEffect(() => { api.filePreview(path).then(setP); }, [path, tick]);
-  const name = path.split("/").pop();
-  const ext = name.includes(".") ? name.split(".").pop().toLowerCase() : "";
+  const name = path.split("/").pop()!;
+  const ext = name.includes(".") ? name.split(".").pop()!.toLowerCase() : "";
   const app = OPEN_IN[ext];
   const meta = [path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "", p && !p.error ? sizeText(p.size) : ""].filter(Boolean).join(" - ");
   // A page: a small header, then the first lines of a text file (like a thumbnail), or a large icon.
@@ -3383,11 +3477,11 @@ function Tool({ it }) {
 // The message box, with a toolbar under it: the model, the mode, and Undo (children), and Send or Stop.
 function Composer({ busy, onSend, onStop, editorText, clearEditorText, canUndo, onUndo, below, context, onCycleThinking }) {
   const [text, setText] = useState("");
-  const ref = useRef(null);
+  const ref = useRef<HTMLTextAreaElement>(null);
   // The suggestion: the rest of the message in gray after the text. Tab accepts it, Escape hides it.
   // It shows only when the cursor is at the end, after a pause of 450 ms in typing. Not for /commands.
   const [hint, setHint] = useState("");
-  const ghost = useRef(null);
+  const ghost = useRef<HTMLDivElement>(null);
   useEffect(() => {
     setHint("");
     const el = ref.current;
@@ -3450,9 +3544,9 @@ function Composer({ busy, onSend, onStop, editorText, clearEditorText, canUndo, 
 const Dots = () => <span className="dots" aria-hidden="true">...</span>;
 
 // The text of the last answer, for the suggestions (the student often answers it).
-function lastAssistantText(items) {
+function lastAssistantText(items: ChatItem[]) {
   for (let i = items.length - 1; i >= 0; i--) {
-    if (items[i].kind === "assistant") return items[i].blocks.filter((b) => b.type === "text").map((b) => b.text).join("\n").slice(-600);
+    if (items[i].kind === "assistant") return (items[i] as AssistantItem).blocks.filter((b) => b.type === "text").map((b) => b.text).join("\n").slice(-600);
   }
   return "";
 }
@@ -3478,7 +3572,7 @@ function Dialog({ req, onAnswer }) {
   const options = req.method === "select" ? req.options.map(plain) : [];
   const alwaysOption = options.find((o) => /^Yes, and /.test(o));
   const buttons = options.filter((o) => o !== alwaysOption);
-  const pick = (o) => onAnswer({ id: req.id, value: always && o === "Yes" && alwaysOption ? alwaysOption : o });
+  const pick = (o: string) => onAnswer({ id: req.id, value: always && o === "Yes" && alwaysOption ? alwaysOption : o });
 
   return (
     <div className="overlay">
