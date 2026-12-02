@@ -15,3 +15,6 @@ key.properties
 
 # Gradle reports
 /build/
+
+# Kotlin compiler sessions and error logs
+/.kotlin/

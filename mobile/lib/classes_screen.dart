@@ -5,8 +5,8 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 
-import 'chat_screen.dart' show DemoBadge;
 import 'demo_tools.dart';
+import 'demo_widgets.dart';
 
 // "in 3 days", "tomorrow", "today", "3 days ago".
 String inDays(int days) => switch (days) {

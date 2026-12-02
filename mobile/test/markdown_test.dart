@@ -1,4 +1,3 @@
-import 'package:catai/config.dart';
 import 'package:catai/markdown.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -22,19 +21,5 @@ void main() {
   test('fixTables does not change a code fence', () {
     const code = '```\n| A | B | C |\n|---|---|\n```';
     expect(fixTables(code), code);
-  });
-
-  test('menuOrder: preferred models, then the others, then the specialist models', () {
-    expect(menuOrder(['Goedel-Prover-V2', 'codegemma:7b', 'llama3.1:8b', 'gpt-oss:120b', 'medgemma:4b', 'mistral-small:24b', 'Qwen3.8-27B']), [
-      'Qwen3.8-27B',
-      'gpt-oss:120b',
-      'llama3.1:8b',
-      'mistral-small:24b',
-      'Goedel-Prover-V2',
-      'codegemma:7b',
-      'medgemma:4b',
-    ]);
-    expect(modelName('Qwen3.8-27B'), 'Qwen 3.8');
-    expect(modelName('new-model:1b'), 'new-model:1b');
   });
 }

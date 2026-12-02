@@ -333,6 +333,8 @@ void main() {
       expect(second[3]['content'], contains('CSCI 468'));
 
       // The lookup rows are saved with the chat. The tool results are not.
+      // The save at the end of the answer is not awaited by the app: wait for it, then read the file.
+      await app.saveNow();
       final saved = (await ChatStore(dir).list()).single;
       expect(saved.messages.last.lookups, ['class catalog (Spring 2027, CSCI)']);
       expect(saved.messages.length, 2);
@@ -416,6 +418,8 @@ void main() {
       final tool = (chatRequests[1]['messages'] as List).last;
       expect(tool['content'], contains('"submitted": true'));
       // The card is saved with the chat.
+      // The save at the end of the answer is not awaited by the app: wait for it, then read the file.
+      await app.saveNow();
       final saved = (await ChatStore(dir).list()).single.messages.last.plan!;
       expect([saved['status'], saved['confirmation']], ['sent', answer.plan!['confirmation']]);
     });

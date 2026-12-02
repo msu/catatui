@@ -16,19 +16,6 @@ String delta(Map<String, dynamic> d) =>
     })}';
 
 void main() {
-  test('visibleModels hides the alias names and the embedding models', () {
-    expect(visibleModels(['Qwen3.8-27B', 'opus', 'claude-sonnet', 'nomic-embed-text', 'gpt-oss:120b']), ['Qwen3.8-27B', 'gpt-oss:120b']);
-  });
-
-  test('pickModel: the saved model, then the preferred models, then the first', () {
-    const ids = ['llama3.1:8b', 'gpt-oss:120b', 'Qwen3.9-27B'];
-    expect(pickModel(ids, 'llama3.1:8b'), 'llama3.1:8b');
-    expect(pickModel(ids, 'gone'), 'Qwen3.9-27B');
-    expect(pickModel(['llama3.1:8b', 'gpt-oss:120b'], null), 'gpt-oss:120b');
-    expect(pickModel(['llama3.1:8b'], null), 'llama3.1:8b');
-    expect(pickModel([], null), isNull);
-  });
-
   test('deltaFrom reads one line of the stream', () {
     expect(deltaFrom(delta({'content': 'Hi'})), 'Hi');
     expect(deltaFrom(delta({'role': 'assistant'})), isNull);

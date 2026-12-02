@@ -4,7 +4,10 @@
     <!-- SignInKeepAliveService: keeps the app from being frozen while the MSU sign-in tab is open. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
+    <!-- allowBackup false: a restored backup cannot open the saved CatChat key (flutter_secure_storage),
+         and the saved chats stay on this phone. -->
     <application
+        android:allowBackup="false"
         android:label="catai"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
