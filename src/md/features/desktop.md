@@ -17,7 +17,7 @@ A desktop app (like Claude Desktop) for students who do not use the command line
   - The TypeScript must be erasable (`erasableSyntaxOnly`): no enums, no namespaces, and no parameter properties. Imports use the `.ts` extension. Type-only imports use `import type`.
   - `preload.cjs` stays JavaScript, because the sandboxed preload does not strip types. `src/bridge.d.ts` has the types of `window.catchat`. Keep the two files the same.
   - Vite builds `src/*.tsx`. Vite does not check types. `npm run typecheck` (`tsc -p .`) checks them, and `build.ts` runs it before the build.
-  - `strict` is off in `tsconfig.json`. `tsconfig.strict.json` lists the files that pass with `strict` on, and `npm run typecheck:strict` checks them: `main.ts`, `redact.ts`, `webapp.ts`, `chat.ts`, `editor.tsx`, `icons.tsx`, and `widgets.tsx`. `src/main.tsx` is not in the list, because it imports `App.tsx`.
+  - `strict` is on in `tsconfig.json`. The pi RPC records and the IPC results stay `any` (`bridge.d.ts`). `App.tsx` gives names to the shapes that it reads.
   - `npm run build` (the catai installers use it) does not check types, so a type error does not stop a student install.
 
 ## Milestones

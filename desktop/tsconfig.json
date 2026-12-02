@@ -6,7 +6,7 @@
     "moduleResolution": "nodenext",
     "jsx": "react-jsx",
     "types": ["node", "vite/client"],
-    "strict": false,
+    "strict": true,
     "noEmit": true,
     "allowImportingTsExtensions": true,
     "verbatimModuleSyntax": true,
