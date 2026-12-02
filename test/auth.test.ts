@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { afterEach, test } from "node:test";
+import { afterEach, describe, test } from "node:test";
 import { cleanKey, login, pastedKey, refreshToken, ssoLogin } from "../src/catchat/auth.ts";
 import { CATCHAT_ACCESS, CATCHAT_API } from "../src/catchat/config.ts";
 
@@ -21,194 +21,197 @@ function fakeCatChat(reply: (url: string, init?: RequestInit) => Response | Prom
   }) as typeof fetch;
 }
 
-afterEach(() => { globalThis.fetch = realFetch; });
+// The hooks are in a describe block, so they run only for these tests (also with --test-isolation=none).
+describe("auth", () => {
+  afterEach(() => { globalThis.fetch = realFetch; });
 
-test("cleanKey removes smart quotes, zero-width characters, spaces, and export and Bearer prefixes", () => {
-  assert.equal(cleanKey("  sk-abc123  "), "sk-abc123");
-  assert.equal(cleanKey("“sk-abc123”"), "sk-abc123");
-  assert.equal(cleanKey("sk-abc​123﻿"), "sk-abc123");
-  assert.equal(cleanKey("export CATCHAT_API_KEY='sk-abc123'"), "sk-abc123");
-  assert.equal(cleanKey("Bearer sk-abc123"), "sk-abc123");
-  assert.equal(cleanKey("sk-abc\n123"), "sk-abc123");
-  assert.equal(cleanKey("“ ”"), "");
-});
+  test("cleanKey removes smart quotes, zero-width characters, spaces, and export and Bearer prefixes", () => {
+    assert.equal(cleanKey("  sk-abc123  "), "sk-abc123");
+    assert.equal(cleanKey("“sk-abc123”"), "sk-abc123");
+    assert.equal(cleanKey("sk-abc​123﻿"), "sk-abc123");
+    assert.equal(cleanKey("export CATCHAT_API_KEY='sk-abc123'"), "sk-abc123");
+    assert.equal(cleanKey("Bearer sk-abc123"), "sk-abc123");
+    assert.equal(cleanKey("sk-abc\n123"), "sk-abc123");
+    assert.equal(cleanKey("“ ”"), "");
+  });
 
-test("pastedKey: an empty key fails with no request", async () => {
-  fakeCatChat(() => new Response("", { status: 200 }));
-  await assert.rejects(pastedKey(" “” "), /The key is empty/);
-  assert.equal(calls.length, 0);
-});
-
-test("pastedKey: a key that CatChat accepts gives a credential for 180 days", async () => {
-  fakeCatChat(() => new Response("{}", { status: 200 }));
-  const before = Date.now();
-  const cred = await pastedKey("Bearer sk-good");
-  assert.equal(cred.access, "sk-good");
-  assert.equal(cred.refresh, "");
-  const days = (cred.expires - before) / 86_400_000;
-  assert.ok(days > 179.9 && days < 180.1, `days: ${days}`);
-  assert.equal(calls[0].url, `${CATCHAT_API}/v1/models`);
-  assert.equal((calls[0].init?.headers as Record<string, string>).Authorization, "Bearer sk-good");
-});
-
-test("pastedKey: a key that CatChat refuses fails with a plain message", async () => {
-  fakeCatChat(() => new Response("no", { status: 401 }));
-  await assert.rejects(pastedKey("sk-bad"), /CatChat did not accept the key/);
-});
-
-test("pastedKey: no connection tells the student to check the network and the VPN", async () => {
-  fakeCatChat(() => { throw new TypeError("fetch failed"); });
-  await assert.rejects(pastedKey("sk-x"), /Cannot connect to CatChat \(fetch failed\).*MSU VPN/);
-});
-
-test("login: no choice cancels the sign-in", async () => {
-  await assert.rejects(login({ onSelect: async () => undefined } as never), /The sign-in was cancelled/);
-});
-
-test("login paste: the browser opens catchat access, then the pasted key is tested", async () => {
-  fakeCatChat(() => new Response("{}", { status: 200 }));
-  const prompts: string[] = [];
-  let opened = "";
-  const cred = await login({
-    onSelect: async () => "paste",
-    onPrompt: async (p: { message: string }) => { prompts.push(p.message); return prompts.length === 1 ? "" : " sk-pasted "; },
-    onAuth: (a: { url: string }) => { opened = a.url; },
-  } as never);
-  assert.equal(opened, CATCHAT_ACCESS);
-  assert.match(prompts[0], /Press <enter>/);
-  assert.match(prompts[1], /Paste your key/);
-  assert.equal(cred.access, "sk-pasted");
-});
-
-test("refreshToken: an expired key tells the student to sign in again", async () => {
-  await assert.rejects(refreshToken({ access: "a", refresh: "", expires: 0 }), /Run \/catchat login/);
-});
-
-// ---- SSO ----
-
-// Start ssoLogin. auth: the connect URL and its parameters, when the app opens the browser.
-// manual: the text that the student pastes (SSH), made from the connect URL.
-function startSso(opts: { manual?: (u: URL) => string } = {}) {
-  const abort = new AbortController();
-  const progress: string[] = [];
-  let gotAuth!: (u: URL) => void;
-  const auth = new Promise<URL>((r) => { gotAuth = r; });
-  const result = ssoLogin({
-    onAuth: (a: { url: string }) => gotAuth(new URL(a.url)),
-    onProgress: (m: string) => progress.push(m),
-    onManualCodeInput: opts.manual ? () => auth.then(opts.manual) : undefined,
-    signal: abort.signal,
-  } as never);
-  // A test can await the result late. Mark it handled now.
-  result.catch(() => {});
-  // Stop the loopback after the test, so its 5-minute timer does not keep the test process open.
-  const stop = () => abort.abort();
-  return { result, auth, progress, stop };
-}
-
-const sha256url = (s: string) => createHash("sha256").update(s).digest("base64url");
-
-test("sso: the connect URL has the loopback redirect, a state, and an S256 challenge", async () => {
-  fakeCatChat(() => new Response("{}", { status: 500 }));
-  const s = startSso();
-  try {
-    const u = await s.auth;
-    assert.equal(`${u.origin}${u.pathname}`, `${CATCHAT_ACCESS}/connect`);
-    assert.match(u.searchParams.get("redirect_uri") ?? "", /^http:\/\/127\.0\.0\.1:\d+\/callback$/);
-    assert.equal(u.searchParams.get("code_challenge_method"), "S256");
-    assert.ok((u.searchParams.get("state") ?? "").length >= 40);
-    assert.ok((u.searchParams.get("code_challenge") ?? "").length >= 40);
-  } finally { s.stop(); }
-});
-
-test("sso: the loopback refuses other paths, a wrong state, and no code, and still waits", async () => {
-  fakeCatChat(() => Response.json({ key: "sk-sso", key_alias: "jdoe", team_id: "t", team_alias: "Student", expires_at: "2027-06-01T00:00:00Z" }));
-  const s = startSso();
-  try {
-    const u = await s.auth;
-    const cb = u.searchParams.get("redirect_uri")!;
-    const state = u.searchParams.get("state")!;
-    const other = await fetch(cb.replace("/callback", "/other"));
-    assert.equal(other.status, 404);
-    const wrong = await fetch(`${cb}?state=not-ours&code=c1`);
-    assert.equal(wrong.status, 400);
-    assert.match(await wrong.text(), /different sign-in/);
-    const noCode = await fetch(`${cb}?state=${state}`);
-    assert.equal(noCode.status, 400);
-    const ok = await fetch(`${cb}?state=${state}&code=c1`);
-    assert.equal(ok.status, 200);
-    assert.match(await ok.text(), /Signed in to CatChat/);
-    const cred = await s.result;
-    assert.deepEqual(cred, { access: "sk-sso", refresh: "", expires: Date.parse("2027-06-01T00:00:00Z"), user: "jdoe" });
-    assert.match(s.progress[0], /Getting your CatChat key/);
-    // The token request sends the code, the redirect, and a verifier that matches the challenge.
-    const token = calls.find((c) => c.url === `${CATCHAT_ACCESS}/connect/token`)!;
-    const body = JSON.parse(String(token.init?.body));
-    assert.equal(body.code, "c1");
-    assert.equal(body.redirect_uri, cb);
-    assert.equal(sha256url(body.code_verifier), u.searchParams.get("code_challenge"));
-  } finally { s.stop(); }
-});
-
-test("sso: an error from the portal stops the sign-in with its description", async () => {
-  fakeCatChat(() => new Response("{}", { status: 500 }));
-  const s = startSso();
-  try {
-    const u = await s.auth;
-    const res = await fetch(`${u.searchParams.get("redirect_uri")}?state=${u.searchParams.get("state")}&error=access_denied&error_description=Denied+by+user`);
-    assert.match(await res.text(), /Key not approved/);
-    await assert.rejects(s.result, /The key was not approved: Denied by user/);
+  test("pastedKey: an empty key fails with no request", async () => {
+    fakeCatChat(() => new Response("", { status: 200 }));
+    await assert.rejects(pastedKey(" “” "), /The key is empty/);
     assert.equal(calls.length, 0);
-  } finally { s.stop(); }
-});
+  });
 
-test("sso: a token error shows the HTTP status", async () => {
-  fakeCatChat(() => new Response("bad code", { status: 400 }));
-  const s = startSso();
-  try {
-    const u = await s.auth;
-    await fetch(`${u.searchParams.get("redirect_uri")}?state=${u.searchParams.get("state")}&code=c2`);
-    await assert.rejects(s.result, /CatChat did not give a key \(HTTP 400\): bad code/);
-  } finally { s.stop(); }
-});
+  test("pastedKey: a key that CatChat accepts gives a credential for 180 days", async () => {
+    fakeCatChat(() => new Response("{}", { status: 200 }));
+    const before = Date.now();
+    const cred = await pastedKey("Bearer sk-good");
+    assert.equal(cred.access, "sk-good");
+    assert.equal(cred.refresh, "");
+    const days = (cred.expires - before) / 86_400_000;
+    assert.ok(days > 179.9 && days < 180.1, `days: ${days}`);
+    assert.equal(calls[0].url, `${CATCHAT_API}/v1/models`);
+    assert.equal((calls[0].init?.headers as Record<string, string>).Authorization, "Bearer sk-good");
+  });
 
-test("sso: no connection for the token tells the student to check the network", async () => {
-  fakeCatChat(() => { throw new TypeError("fetch failed"); });
-  const s = startSso();
-  try {
-    const u = await s.auth;
-    await fetch(`${u.searchParams.get("redirect_uri")}?state=${u.searchParams.get("state")}&code=c3`);
-    await assert.rejects(s.result, /Cannot connect to CatChat/);
-  } finally { s.stop(); }
-});
+  test("pastedKey: a key that CatChat refuses fails with a plain message", async () => {
+    fakeCatChat(() => new Response("no", { status: 401 }));
+    await assert.rejects(pastedKey("sk-bad"), /CatChat did not accept the key/);
+  });
 
-test("sso: cancel stops the wait", async () => {
-  fakeCatChat(() => new Response("{}", { status: 500 }));
-  const s = startSso();
-  await s.auth;
-  s.stop();
-  await assert.rejects(s.result, /The sign-in was cancelled/);
-});
+  test("pastedKey: no connection tells the student to check the network and the VPN", async () => {
+    fakeCatChat(() => { throw new TypeError("fetch failed"); });
+    await assert.rejects(pastedKey("sk-x"), /Cannot connect to CatChat \(fetch failed\).*MSU VPN/);
+  });
 
-test("sso: a pasted redirect URL (SSH) works, and a URL from a different sign-in fails", async () => {
-  fakeCatChat(() => Response.json({ key: "sk-ssh", key_alias: "a", team_id: "t", team_alias: "s", expires_at: "not a date" }));
-  const ok = startSso({ manual: (u) => `http://127.0.0.1:1/callback?state=${u.searchParams.get("state")}&code=c4` });
-  try {
-    const cred = await ok.result;
-    assert.equal(cred.access, "sk-ssh");
-    // No date from the portal: 180 days.
-    assert.ok(cred.expires > Date.now() + 179 * 86_400_000);
-    assert.equal(JSON.parse(String(calls[0].init?.body)).code, "c4");
-  } finally { ok.stop(); }
+  test("login: no choice cancels the sign-in", async () => {
+    await assert.rejects(login({ onSelect: async () => undefined } as never), /The sign-in was cancelled/);
+  });
 
-  const bad = startSso({ manual: () => "http://127.0.0.1:1/callback?state=other&code=c5" });
-  try {
-    await assert.rejects(bad.result, /different sign-in/);
-  } finally { bad.stop(); }
+  test("login paste: the browser opens catchat access, then the pasted key is tested", async () => {
+    fakeCatChat(() => new Response("{}", { status: 200 }));
+    const prompts: string[] = [];
+    let opened = "";
+    const cred = await login({
+      onSelect: async () => "paste",
+      onPrompt: async (p: { message: string }) => { prompts.push(p.message); return prompts.length === 1 ? "" : " sk-pasted "; },
+      onAuth: (a: { url: string }) => { opened = a.url; },
+    } as never);
+    assert.equal(opened, CATCHAT_ACCESS);
+    assert.match(prompts[0], /Press <enter>/);
+    assert.match(prompts[1], /Paste your key/);
+    assert.equal(cred.access, "sk-pasted");
+  });
 
-  const bare = startSso({ manual: () => "  c6  " });
-  try {
-    await bare.result;
-    assert.equal(JSON.parse(String(calls.at(-1)?.init?.body)).code, "c6");
-  } finally { bare.stop(); }
+  test("refreshToken: an expired key tells the student to sign in again", async () => {
+    await assert.rejects(refreshToken({ access: "a", refresh: "", expires: 0 }), /Run \/catchat login/);
+  });
+
+  // ---- SSO ----
+
+  // Start ssoLogin. auth: the connect URL and its parameters, when the app opens the browser.
+  // manual: the text that the student pastes (SSH), made from the connect URL.
+  function startSso(opts: { manual?: (u: URL) => string } = {}) {
+    const abort = new AbortController();
+    const progress: string[] = [];
+    let gotAuth!: (u: URL) => void;
+    const auth = new Promise<URL>((r) => { gotAuth = r; });
+    const result = ssoLogin({
+      onAuth: (a: { url: string }) => gotAuth(new URL(a.url)),
+      onProgress: (m: string) => progress.push(m),
+      onManualCodeInput: opts.manual ? () => auth.then(opts.manual) : undefined,
+      signal: abort.signal,
+    } as never);
+    // A test can await the result late. Mark it handled now.
+    result.catch(() => {});
+    // Stop the loopback after the test, so its 5-minute timer does not keep the test process open.
+    const stop = () => abort.abort();
+    return { result, auth, progress, stop };
+  }
+
+  const sha256url = (s: string) => createHash("sha256").update(s).digest("base64url");
+
+  test("sso: the connect URL has the loopback redirect, a state, and an S256 challenge", async () => {
+    fakeCatChat(() => new Response("{}", { status: 500 }));
+    const s = startSso();
+    try {
+      const u = await s.auth;
+      assert.equal(`${u.origin}${u.pathname}`, `${CATCHAT_ACCESS}/connect`);
+      assert.match(u.searchParams.get("redirect_uri") ?? "", /^http:\/\/127\.0\.0\.1:\d+\/callback$/);
+      assert.equal(u.searchParams.get("code_challenge_method"), "S256");
+      assert.ok((u.searchParams.get("state") ?? "").length >= 40);
+      assert.ok((u.searchParams.get("code_challenge") ?? "").length >= 40);
+    } finally { s.stop(); }
+  });
+
+  test("sso: the loopback refuses other paths, a wrong state, and no code, and still waits", async () => {
+    fakeCatChat(() => Response.json({ key: "sk-sso", key_alias: "jdoe", team_id: "t", team_alias: "Student", expires_at: "2027-06-01T00:00:00Z" }));
+    const s = startSso();
+    try {
+      const u = await s.auth;
+      const cb = u.searchParams.get("redirect_uri")!;
+      const state = u.searchParams.get("state")!;
+      const other = await fetch(cb.replace("/callback", "/other"));
+      assert.equal(other.status, 404);
+      const wrong = await fetch(`${cb}?state=not-ours&code=c1`);
+      assert.equal(wrong.status, 400);
+      assert.match(await wrong.text(), /different sign-in/);
+      const noCode = await fetch(`${cb}?state=${state}`);
+      assert.equal(noCode.status, 400);
+      const ok = await fetch(`${cb}?state=${state}&code=c1`);
+      assert.equal(ok.status, 200);
+      assert.match(await ok.text(), /Signed in to CatChat/);
+      const cred = await s.result;
+      assert.deepEqual(cred, { access: "sk-sso", refresh: "", expires: Date.parse("2027-06-01T00:00:00Z"), user: "jdoe" });
+      assert.match(s.progress[0], /Getting your CatChat key/);
+      // The token request sends the code, the redirect, and a verifier that matches the challenge.
+      const token = calls.find((c) => c.url === `${CATCHAT_ACCESS}/connect/token`)!;
+      const body = JSON.parse(String(token.init?.body));
+      assert.equal(body.code, "c1");
+      assert.equal(body.redirect_uri, cb);
+      assert.equal(sha256url(body.code_verifier), u.searchParams.get("code_challenge"));
+    } finally { s.stop(); }
+  });
+
+  test("sso: an error from the portal stops the sign-in with its description", async () => {
+    fakeCatChat(() => new Response("{}", { status: 500 }));
+    const s = startSso();
+    try {
+      const u = await s.auth;
+      const res = await fetch(`${u.searchParams.get("redirect_uri")}?state=${u.searchParams.get("state")}&error=access_denied&error_description=Denied+by+user`);
+      assert.match(await res.text(), /Key not approved/);
+      await assert.rejects(s.result, /The key was not approved: Denied by user/);
+      assert.equal(calls.length, 0);
+    } finally { s.stop(); }
+  });
+
+  test("sso: a token error shows the HTTP status", async () => {
+    fakeCatChat(() => new Response("bad code", { status: 400 }));
+    const s = startSso();
+    try {
+      const u = await s.auth;
+      await fetch(`${u.searchParams.get("redirect_uri")}?state=${u.searchParams.get("state")}&code=c2`);
+      await assert.rejects(s.result, /CatChat did not give a key \(HTTP 400\): bad code/);
+    } finally { s.stop(); }
+  });
+
+  test("sso: no connection for the token tells the student to check the network", async () => {
+    fakeCatChat(() => { throw new TypeError("fetch failed"); });
+    const s = startSso();
+    try {
+      const u = await s.auth;
+      await fetch(`${u.searchParams.get("redirect_uri")}?state=${u.searchParams.get("state")}&code=c3`);
+      await assert.rejects(s.result, /Cannot connect to CatChat/);
+    } finally { s.stop(); }
+  });
+
+  test("sso: cancel stops the wait", async () => {
+    fakeCatChat(() => new Response("{}", { status: 500 }));
+    const s = startSso();
+    await s.auth;
+    s.stop();
+    await assert.rejects(s.result, /The sign-in was cancelled/);
+  });
+
+  test("sso: a pasted redirect URL (SSH) works, and a URL from a different sign-in fails", async () => {
+    fakeCatChat(() => Response.json({ key: "sk-ssh", key_alias: "a", team_id: "t", team_alias: "s", expires_at: "not a date" }));
+    const ok = startSso({ manual: (u) => `http://127.0.0.1:1/callback?state=${u.searchParams.get("state")}&code=c4` });
+    try {
+      const cred = await ok.result;
+      assert.equal(cred.access, "sk-ssh");
+      // No date from the portal: 180 days.
+      assert.ok(cred.expires > Date.now() + 179 * 86_400_000);
+      assert.equal(JSON.parse(String(calls[0].init?.body)).code, "c4");
+    } finally { ok.stop(); }
+
+    const bad = startSso({ manual: () => "http://127.0.0.1:1/callback?state=other&code=c5" });
+    try {
+      await assert.rejects(bad.result, /different sign-in/);
+    } finally { bad.stop(); }
+
+    const bare = startSso({ manual: () => "  c6  " });
+    try {
+      await bare.result;
+      assert.equal(JSON.parse(String(calls.at(-1)?.init?.body)).code, "c6");
+    } finally { bare.stop(); }
+  });
 });

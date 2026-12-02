@@ -71,7 +71,7 @@ test("the warning: only when sandbox-exec failed", async () => {
   assert.equal(osSandboxWarning({ CATCHAT_OS_SANDBOX: "off" }), undefined);
   assert.match(osSandboxWarning({ CATCHAT_OS_SANDBOX: "failed", CATCHAT_OS_SANDBOX_ERROR: "no profile" })!, /^OS sandbox off: .*no profile/);
 
-  const saved = { ...process.env };
+  const saved = { CATCHAT_OS_SANDBOX: process.env.CATCHAT_OS_SANDBOX, CATCHAT_OS_SANDBOX_ERROR: process.env.CATCHAT_OS_SANDBOX_ERROR };
   try {
     Object.assign(process.env, { CATCHAT_OS_SANDBOX: "failed", CATCHAT_OS_SANDBOX_ERROR: "no profile" });
     const { pi, fire } = fakePi({});
@@ -90,6 +90,7 @@ test("the warning: only when sandbox-exec failed", async () => {
     await p2.fire("session_start", {}, on.ctx);
     assert.equal(on.status["os-sandbox"], undefined);
   } finally {
-    process.env = saved;
+    // Put back only these keys. A new process.env object does not change the real environment (os.homedir reads HOME there).
+    for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
   }
 });
