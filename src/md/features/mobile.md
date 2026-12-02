@@ -8,7 +8,7 @@ A phone app for iOS and Android. The code is in `mobile/`. It is a Flutter proje
 - The app talks to CatChat directly: `GET /v1/models` for the model list and `POST /v1/chat/completions` with `stream: true` for the answer.
 - Flutter, because one code base makes the iOS app and the Android app.
 - The app is named "catai", the same as the desktop app. The bundle id is `edu.montana.catai`.
-- The endpoints, the default model, the preferred models, the hidden models, and the model notes are a copy of `src/catatui/config.ts` in `mobile/lib/config.dart`. Change the two files together.
+- The endpoints, the default model, the preferred models, the hidden models, and the model notes are a copy of `src/catchat/config.ts` in `mobile/lib/config.dart`. Change the two files together.
 - Sign-in has the same two options as catatui (see [sign-in.md](sign-in.md)):
   1. MSU SSO with CatChat App Connect. The app opens the `/connect` page in the system sign-in sheet (`flutter_web_auth_2`: ASWebAuthenticationSession on iOS, a Custom Tab on Android). The sheet is Safari or Chrome, so Paste, password AutoFill, and the MFA prompts work as in the browser. The redirect address is `http://127.0.0.1:53682/callback`. The sheet can stop only at an app address, so while the sheet is open, the app listens at the redirect address (`LoopbackForwarder` in `auth.dart`) and sends the redirect on to `catai://callback`. That closes the sheet, and the app reads the code. Then the app sends the code and the PKCE S256 verifier to `POST /connect/token`. App Connect needs no change.
   2. The student makes a key at catchat access and pastes it. `cleanKey` does the same clean-up as catatui.

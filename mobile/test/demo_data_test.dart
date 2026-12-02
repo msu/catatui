@@ -24,7 +24,7 @@ void main() {
     }
   });
 
-  test('the Fall 2026 instructors agree with src/catatui/classes.ts', () {
+  test('the Fall 2026 instructors agree with src/catchat/classes.ts', () {
     // A copy of the four classes in classes.ts. Change the two together.
     const desktop = {
       'CSCI 305': 'Dr. Morgan Hale (mock)',
@@ -36,7 +36,7 @@ void main() {
     desktop.forEach((course, instructor) => expect(fall[course], instructor, reason: course));
   });
 
-  test('the Spring 2027 computer science sections agree with src/catatui/advising.ts', () {
+  test('the Spring 2027 computer science sections agree with src/catchat/advising.ts', () {
     // A copy of the CSCI sections in SPRING_2027 (course: seats). Change the two together.
     const desktop = {'CSCI 460': 18, 'CSCI 468': 22, 'CSCI 440': 6, 'CSCI 446': 30, 'CSCI 476': 0, 'CSCI 482R': 25};
     final spring = {

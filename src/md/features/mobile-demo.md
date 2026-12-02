@@ -12,9 +12,9 @@ A demo of the phone app with mock data, and a demo video. This file is the plan.
 
 The desktop demo is `catai --demo-mode` (see [desktop.md](desktop.md), "Demo mode"). There is no demo video in this repository.
 
-- Advising ([advising.md](advising.md), `src/catatui/advising.ts`): the transcript with grades and GPA, the Computer Science BS requirements with their status, the Spring 2027 sections (time, seats, prerequisite status), and a plan card with "Send to advisor".
-- Classes ([classes.md](classes.md), `src/catatui/classes.ts`): four classes (CSCI 305, CSCI 338, M 221, PHSX 222) with instructor, room, weights, policies, assignments, scores, due dates, syllabus, and short lecture notes. An overview (work due soon, term dates, grades) and one study helper chat for each class.
-- Profile (`src/catatui/profile.ts`): the mock student Alex Rivera (junior, Computer Science), the contacts (advisor, chair, dean), the account balance, and five university events.
+- Advising ([advising.md](advising.md), `src/catchat/advising.ts`): the transcript with grades and GPA, the Computer Science BS requirements with their status, the Spring 2027 sections (time, seats, prerequisite status), and a plan card with "Send to advisor".
+- Classes ([classes.md](classes.md), `src/catchat/classes.ts`): four classes (CSCI 305, CSCI 338, M 221, PHSX 222) with instructor, room, weights, policies, assignments, scores, due dates, syllabus, and short lecture notes. An overview (work due soon, term dates, grades) and one study helper chat for each class.
+- Profile (`src/catchat/profile.ts`): the mock student Alex Rivera (junior, Computer Science), the contacts (advisor, chair, dean), the account balance, and five university events.
 - "Today" in the mock data is 2026-11-03.
 - Each tool result starts with a "MOCK DATA" line, and the screens show a "Demo" badge.
 

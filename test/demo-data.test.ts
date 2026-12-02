@@ -1,13 +1,13 @@
 // The JSON files for the phone app demo (mobile/assets/demo/) must agree with the desktop demo data
-// (src/catatui/profile.ts, advising.ts, classes.ts). scripts/demo-data.ts writes the files.
+// (src/catchat/profile.ts, advising.ts, classes.ts). scripts/demo-data.ts writes the files.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { DEMO_DIR, demoFiles } from "../scripts/demo-data.ts";
-import { registerAdvising } from "../src/catatui/advising.ts";
-import { CLASSES, registerClasses } from "../src/catatui/classes.ts";
-import { PROFILE } from "../src/catatui/profile.ts";
+import { registerAdvising } from "../src/catchat/advising.ts";
+import { CLASSES, registerClasses } from "../src/catchat/classes.ts";
+import { PROFILE } from "../src/catchat/profile.ts";
 import { fakePi } from "./fake-pi.ts";
 
 const read = (name: string) => JSON.parse(readFileSync(join(DEMO_DIR, name), "utf8"));

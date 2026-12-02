@@ -12,7 +12,7 @@ class ToolResult {
   final String text;
 }
 
-// The mock student and the mock date. The same student as src/catatui/profile.ts.
+// The mock student and the mock date. The same student as src/catchat/profile.ts.
 const demoToday = '2026-11-03';
 const demoWeekday = 'Tuesday';
 const demoSystemPrompt =

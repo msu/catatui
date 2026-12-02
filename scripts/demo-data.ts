@@ -1,7 +1,7 @@
 // Writes the desktop demo mock data to JSON for the phone app (mobile/assets/demo/).
 // Run: node scripts/demo-data.ts
 // The source of the data is the TypeScript files of the desktop demo (catai --demo-mode):
-// src/catatui/profile.ts, advising.ts, and classes.ts. Do not edit the JSON files by hand:
+// src/catchat/profile.ts, advising.ts, and classes.ts. Do not edit the JSON files by hand:
 // change the TypeScript files, and then run this script again. test/demo-data.test.ts makes sure
 // that the JSON files agree with the TypeScript data and with the results of the desktop tools.
 // Each section of the JSON has the same form as the result of a desktop tool (without the "MOCK DATA" line),
@@ -14,9 +14,12 @@ import { fileURLToPath } from "node:url";
 import {
   earnedCredits, gpa, inProgress, MOCK_NOTE as ADVISING_NOTE, passed, requirementStatus, SPRING_2027, STUDENT, TITLES,
   TOTAL_CREDITS, TRANSCRIPT, UPPER_DIVISION_CREDITS,
-} from "../src/catatui/advising.ts";
-import { CLASSES, daysFrom, grade, LETTERS, MOCK_NOTE as CLASSES_NOTE, summaries, TERM, upcoming } from "../src/catatui/classes.ts";
-import { balanceTotal, fullName, PROFILE } from "../src/catatui/profile.ts";
+} from "../src/catchat/advising.ts";
+import { CLASSES, daysFrom, grade, LETTERS, MOCK_NOTE as CLASSES_NOTE, summaries, TERM, upcoming } from "../src/catchat/classes.ts";
+import { fullName, PROFILE } from "../src/catchat/profile.ts";
+
+// The desktop app has no total any more, and the phone app shows one.
+const balanceTotal = () => PROFILE.balance.reduce((n, c) => n + c.amount, 0);
 
 export const DEMO_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "mobile", "assets", "demo");
 

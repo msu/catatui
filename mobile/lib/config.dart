@@ -1,4 +1,4 @@
-// CatChat endpoints and defaults. This is a copy of src/catatui/config.ts. Change the two files together.
+// CatChat endpoints and defaults. This is a copy of src/catchat/config.ts. Change the two files together.
 
 const catchatApi = 'https://catchat-api.msu.montana.edu';
 const catchatAccess = 'https://catchat-access.msu.montana.edu';
