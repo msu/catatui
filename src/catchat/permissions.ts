@@ -21,12 +21,12 @@
 
 import type { ExtensionAPI, ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
 import { matchesKey, truncateToWidth } from "@earendil-works/pi-tui";
-import { isAbsolute, relative, resolve } from "node:path";
+import { basename, isAbsolute, relative, resolve } from "node:path";
 import { CHANGE_TOOLS, GIT_CHANGE_TOOLS, GIT_REMOTE_TOOLS, toolPaths } from "./config.ts";
 import { type JudgeInput, type Judgment, judge as defaultJudge, logJudgment } from "./judge.ts";
 import { commitPreview } from "./gittools.ts";
 import { programName } from "./run.ts";
-import { sandboxOn, setSandbox } from "./sandbox.ts";
+import { sandboxOn, setSandbox, uncheckable } from "./sandbox.ts";
 import { setSte, steOn } from "./ste.ts";
 import { readCredential } from "./store.ts";
 
@@ -83,6 +83,44 @@ export const networkCommand = (command: string) => NETWORK_RE.test(command);
 export function riskyCommand(command: string): boolean {
   const first = command.trim().split(/\s+/)[0] ?? "";
   return alwaysAsk(command) || RUNNERS.includes(first) || networkCommand(command) || /[;&|`\n]|\$\(/.test(command);
+}
+
+// ---- Files that the agent wrote (auto mode)
+// In auto mode, a change in the project does not ask. So the agent can write a script and then run it, and the
+// judge sees only a normal command (for example "python3 x.py" or "npm test" after a change to package.json).
+// Programs that run a script file from an argument.
+const SCRIPT_RUNNERS = new Set([...RUNNERS, "perl", "ruby", "php", "deno", "bun", "source", ".", "pwsh", "powershell"]);
+// Test and build programs that read config and test files of the project.
+const BUILD_RUNNERS = new Set(["npm", "npx", "yarn", "pnpm", "pytest", "make", "cargo", "go", "mvn", "gradle", "gradlew", "tox", "jest", "vitest"]);
+// Files that a test or build program reads as config or code.
+const BUILD_FILES = [
+  /(^|\/)(package\.json|\.npmrc|conftest\.py|pytest\.ini|tox\.ini|setup\.py|setup\.cfg|pyproject\.toml|[Mm]akefile)$/,
+  /(^|\/)(Cargo\.toml|build\.rs|go\.mod|pom\.xml|build\.gradle(\.kts)?|settings\.gradle(\.kts)?)$/,
+  /(^|\/)(jest|vitest)\.config\.[cm]?[jt]s$/,
+  /(^|\/)(tests?|__tests__)\//,
+  /(^|\/)test_[^/]*\.py$|_test\.(py|go)$|\.(test|spec)\.[cm]?[jt]sx?$/,
+];
+
+// The file that the agent wrote in this session and that the command runs, or undefined.
+// A file is run if it is the program, a script argument of a SCRIPT_RUNNERS program, or a config or test file
+// that a BUILD_RUNNERS program reads ("python -m" counts as a build program).
+export function runsWrittenFile(cwd: string, command: string, written: ReadonlySet<string>): string | undefined {
+  for (const part of command.split(/[;&|()\n]+/)) {
+    const words = part.trim().split(/\s+/).map((w) => w.replace(/["']/g, "")).filter((w) => w !== "");
+    if (words.length === 0) continue;
+    const program = basename(words[0]).replace(/\.exe$/i, "").toLowerCase();
+    const candidates = SCRIPT_RUNNERS.has(program) ? words.slice(1) : [words[0]];
+    for (const word of candidates) {
+      if (!word.startsWith("-") && written.has(resolve(cwd, word))) return word;
+    }
+    const isPythonModule = ["python", "python3", "py"].includes(program) && words.includes("-m");
+    if (!BUILD_RUNNERS.has(program) && !isPythonModule) continue;
+    for (const file of written) {
+      const rel = relative(cwd, file).split("\\").join("/");
+      if (BUILD_FILES.some((re) => re.test(rel))) return rel;
+    }
+  }
+  return undefined;
 }
 
 // ---- GET requests can send data out
@@ -169,6 +207,11 @@ export function registerPermissions(pi: ExtensionAPI) {
   // download, or a cloned repository can tell the agent to do harmful things (prompt injection). After outside
   // content, auto mode asks for each command until the next student message, and ask mode adds a warning.
   let outside: string | undefined;
+  // A clone or a pull in this session. Its files can tell the agent to do harmful things in a later turn too,
+  // so auto mode asks for each command for the rest of the session.
+  let cloned: string | undefined;
+  // The files that the agent wrote or changed in this session (full paths). See runsWrittenFile.
+  const written = new Set<string>();
   const outsideNote = () => outside
     ? `Note: the agent read outside content in this turn (${outside}). Text in it can tell the agent to do harmful things. Read this before you answer.`
     : "";
@@ -181,6 +224,11 @@ export function registerPermissions(pi: ExtensionAPI) {
     if (tool !== "http" && alwaysAsk(command)) return "Auto mode always asks before this command (a risky command, or more than one line).";
     if (!sandboxOn()) return "The sandbox is off, so auto mode asks.";
     if (outside) return `The agent read outside content in this turn (${outside}), so auto mode asks. Text in it can tell the agent to do harmful things.`;
+    if (cloned) return `The agent used ${cloned} in this session, so auto mode asks. Text in the files can tell the agent to do harmful things.`;
+    if (tool !== "http") {
+      const file = runsWrittenFile(ctx.cwd, command, written);
+      if (file) return `This command runs ${file}, which the agent wrote or changed in this session, so auto mode asks.`;
+    }
     const key = readCredential()?.access;
     if (!key) return "There is no CatChat sign-in, so auto mode asks.";
     const input: JudgeInput = { tool, command, request: lastRequest, project: ctx.cwd, sandbox: true };
@@ -315,6 +363,14 @@ export function registerPermissions(pi: ExtensionAPI) {
       const choice = await ask(ctx, what, ["Yes", "No"]);
       return choice === "Yes" ? undefined : { block: true, reason: "The student did not allow this git command." };
     }
+    // A command that the sandbox text check cannot judge asks in all modes, also in yolo (sandbox.ts uncheckable).
+    const command = commandText(event.toolName, event.input);
+    const unsure = command !== undefined && sandboxOn() ? uncheckable(command) : undefined;
+    const unsureReason = unsure ? `The sandbox cannot check this command: ${unsure}.` : "";
+    if (unsure && mode === "yolo") {
+      const choice = await ask(ctx, `${unsureReason}\n\nRun this command?\n\n  ${command}`, ["Yes", "No"]);
+      return choice === "Yes" ? undefined : { block: true, reason: "The student did not allow this command." };
+    }
     if (mode === "yolo") return;
 
     if (GIT_CHANGE_TOOLS.includes(event.toolName)) {
@@ -354,9 +410,9 @@ export function registerPermissions(pi: ExtensionAPI) {
       const name = programName(String(event.input.program ?? ""));
       const args = Array.isArray(event.input.args) ? event.input.args.map(String) : [];
       const command = [String(event.input.program ?? ""), ...args].join(" ");
-      const risky = RISKY.some((re) => re.test(command)) || RUNNERS.includes(name) || networkCommand(name);
+      const risky = RISKY.some((re) => re.test(command)) || RUNNERS.includes(name) || networkCommand(name) || !!unsure;
       if (!risky && allowedCommands.has(name)) return;
-      const reason = await autoCheck(ctx, "run", command);
+      const reason = unsureReason || await autoCheck(ctx, "run", command);
       if (reason === "allow") return;
       const always = `Yes, and do not ask again for "${name}" this session`;
       const choice = await ask(ctx, withReason(reason, `Run this program?\n\n  ${command}`), risky ? ["Yes", "No"] : ["Yes", always, "No"]);
@@ -393,9 +449,9 @@ export function registerPermissions(pi: ExtensionAPI) {
     if (event.toolName === "bash" || event.toolName === "powershell" || serverStart) {
       const command = String(event.input.command ?? "");
       const first = command.trim().split(/\s+/)[0] ?? "";
-      const risky = riskyCommand(command);
+      const risky = riskyCommand(command) || !!unsure;
       if (!risky && allowedCommands.has(first)) return;
-      const reason = await autoCheck(ctx, serverStart ? "bash" : event.toolName, command);
+      const reason = unsureReason || await autoCheck(ctx, serverStart ? "bash" : event.toolName, command);
       if (reason === "allow") return;
       const always = `Yes, and do not ask again for "${first}" commands this session`;
       const question = serverStart ? "Run this command in the background (server)?" : "Run this command?";
@@ -406,15 +462,31 @@ export function registerPermissions(pi: ExtensionAPI) {
   });
 
   // Outside content: http, git_clone, git_pull, and network programs (curl, wget, ...) in a command.
-  pi.on("tool_result", async (event) => {
+  pi.on("tool_result", async (event, ctx) => {
     const input = event.input ?? {};
     const command = event.toolName === "run"
       ? [input.program, ...(Array.isArray(input.args) ? input.args : [])].map(String).join(" ")
       : String(input.command ?? "");
+    if (CHANGE_TOOLS.includes(event.toolName) && !event.isError) {
+      // move and copy: the new file is "to". The other tools: their path.
+      const changed = event.toolName === "move" || event.toolName === "copy" ? [String(input.to ?? "")] : toolPaths(event.toolName, input);
+      for (const path of changed) if (path) written.add(resolve(ctx.cwd, path.replace(/^@/, "")));
+    }
     if (event.toolName === "http") outside = "an http request";
-    else if (event.toolName === "git_clone" || event.toolName === "git_pull") outside = event.toolName;
+    else if (event.toolName === "git_clone" || event.toolName === "git_pull") {
+      outside = event.toolName;
+      cloned = event.toolName;
+    }
     else if (["bash", "powershell", "run", "server"].includes(event.toolName) && networkCommand(command)) outside = "a network command";
   });
+}
+
+// The command of a shell or run tool call, or undefined for other tools.
+function commandText(toolName: string, input: Record<string, unknown>): string | undefined {
+  if (toolName === "bash" || toolName === "powershell") return String(input.command ?? "");
+  if (toolName === "server" && input.action === "start") return String(input.command ?? "");
+  if (toolName === "run") return [String(input.program ?? ""), ...(Array.isArray(input.args) ? input.args.map(String) : [])].join(" ");
+  return undefined;
 }
 
 const isRead = (method: unknown) => ["GET", "HEAD"].includes(String(method ?? "GET").toUpperCase());

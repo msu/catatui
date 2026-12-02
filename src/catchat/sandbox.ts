@@ -1,8 +1,11 @@
 // Sandbox: the agent can use only files in the folder where CatChat CLI started (the project folder).
 // "CatChat CLI --no-sandbox" turns the sandbox off at start. "/mode" (permissions.ts) can turn it on and off.
 // - READ_TOOLS and CHANGE_TOOLS (config.ts): block a path outside the project folder.
-// - bash, powershell: block a command with a path outside the project folder (/x, ~, $HOME, .., C:\).
-//   This check reads the command text only. It is not an OS sandbox, so a command can get around it.
+// - bash, powershell: block a command with a path outside the project folder (/x, ~, ~name, $HOME and other
+//   variables, .. anywhere in a path, C:\). This check reads the command text only. It is a best-effort filter,
+//   not an OS sandbox, so a command can get around it. An OS sandbox for macOS is planned.
+// - uncheckable(): a command that the text check cannot judge (command substitution, eval, escape codes, inline
+//   interpreter code). permissions.ts asks the student before it runs, in all modes, also in yolo.
 // - run (run.ts): the same check on the program and each argument. There is no shell, so it is more exact.
 // - git tools (gittools.ts): block a path outside the project folder. gittools.ts also refuses a repository
 //   that starts outside the project folder.
@@ -22,8 +25,77 @@ const GIT_TOOLS = [...GIT_READ_TOOLS, ...GIT_CHANGE_TOOLS, ...GIT_REMOTE_TOOLS];
 // Paths outside the project folder that commands can use.
 const ALLOWED = ["/dev/null", "/dev/stdin", "/dev/stdout", "/dev/stderr"];
 
-// A path in a command: it starts after a space, quote, "=", or a shell operator.
-const SHELL_PATH = /(?:^|[\s='"<>|;&(])((?:\/|~|\$HOME|\$\{HOME\}|\.\.|[A-Za-z]:[\\/])[^\s'"<>|;&()]*)/g;
+// Shell variables that point outside the project folder or to an unknown folder. $OLDPWD changes with each cd.
+const UNKNOWN_VARS = ["OLDPWD", "CDPATH", "DIRSTACK"];
+
+// Interpreters that run inline code from an argument (python -c, node -e). The code can build any path.
+const INLINE_CODE = /^(python[0-9.]*|py|pypy[0-9.]*|node|nodejs|deno|bun|ruby|perl|php|osascript|lua|Rscript)(\.exe)?$/i;
+const INLINE_FLAGS = /^(-[a-zA-Z]*[cep]|--eval|--print|eval|run-script)$/;
+
+// A command that the text check cannot judge, with the reason, or undefined. The reason is for the student.
+export function uncheckable(command: string): string | undefined {
+  if (/\$\(|`/.test(command)) return "it builds a part of the command when it runs ($(...) or `...`)";
+  if (/(^|[\s;&|(])eval(\s|$)/.test(command)) return "it uses eval";
+  if (/\$\{?IFS\b/.test(command)) return "it uses $IFS, which can split a word into a path";
+  if (/\\(?:[0-7]{2,3}|x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4})/.test(command) || /\$'/.test(command)) {
+    return "it has escape codes that can hide a path";
+  }
+  for (const part of command.split(/[;&|()\n]+/)) {
+    const words = part.trim().split(/\s+/).map(unquote);
+    const program = (words[0] ?? "").split(/[\\/]/).pop() ?? "";
+    if (INLINE_CODE.test(program) && words.slice(1).some((w) => INLINE_FLAGS.test(w))) return `it runs ${program} code from the command line`;
+  }
+  return undefined;
+}
+
+const unquote = (word: string) => word.replace(/["']/g, "");
+
+// Put in the values of $NAME and ${NAME} from the environment. ${NAME...} with an operator (${HOME:-x}) and the
+// UNKNOWN_VARS become "/" so that the check blocks them: the text check cannot know their value.
+function expandVars(word: string): string {
+  return word
+    .replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)([^}]*)\}/g, (_m, name: string, op: string) => (op || UNKNOWN_VARS.includes(name) ? "/" : (process.env[name] ?? "/")))
+    .replace(/\$([A-Za-z_][A-Za-z0-9_]*)/g, (m, name: string) => (UNKNOWN_VARS.includes(name) ? "/" : (process.env[name] ?? m)));
+}
+
+// One level of brace expansion: {/etc,x}/passwd gives /etc/passwd and x/passwd.
+function braces(word: string): string[] {
+  const m = /\{([^{}]*,[^{}]*)\}/.exec(word);
+  if (!m) return [word];
+  return m[1].split(",").map((alt) => word.slice(0, m.index) + alt + word.slice(m.index + m[0].length));
+}
+
+// The words of a shell command that can be paths, after quotes, \/, variables, and braces. The part after "="
+// is a word too (--out=../x, X=/etc).
+export function shellWords(command: string): string[] {
+  const words: string[] = [];
+  for (const raw of command.split(/[\s<>|;&()]+/)) {
+    const word = expandVars(unquote(raw).replace(/\\\//g, "/"));
+    for (const w of braces(word)) {
+      words.push(w);
+      if (w.includes("=")) words.push(w.slice(w.lastIndexOf("=") + 1));
+    }
+  }
+  return words.filter((w) => w !== "");
+}
+
+// The first path in a shell command that is outside the project folder, or undefined.
+// A bare "cd" and "cd -" go to the home folder or the last folder, so they count as outside.
+export function shellOutside(root: string, command: string): string | undefined {
+  for (const part of command.split(/[;&|()\n]+/)) {
+    const words = part.trim().split(/\s+/);
+    const isCd = words[0] === "cd" || words[0] === "pushd" || words[0] === "popd";
+    const target = words[1];
+    if (isCd && (target === undefined || target === "-" || words[0] === "popd")) return part.trim();
+  }
+  for (const word of shellWords(command)) {
+    const isTilde = word.startsWith("~");
+    if (isTilde && !(word === "~" || word.startsWith("~/"))) return word;
+    const mayBePath = isTilde || word.includes("/") || word.startsWith("..") || /^[A-Za-z]:[\\/]/.test(word);
+    if (mayBePath && !inside(root, word)) return word;
+  }
+  return undefined;
+}
 
 function expand(path: string): string {
   const p = path.replace(/^@/, "");
@@ -100,10 +172,8 @@ export function registerSandbox(pi: ExtensionAPI) {
     }
 
     if (SHELL_TOOLS.includes(event.toolName)) {
-      const command = String(event.input.command ?? "");
-      for (const [, path] of command.matchAll(SHELL_PATH)) {
-        if (!inside(ctx.cwd, path)) return reason(path);
-      }
+      const path = shellOutside(ctx.cwd, String(event.input.command ?? ""));
+      if (path !== undefined) return reason(path);
     }
   });
 }
