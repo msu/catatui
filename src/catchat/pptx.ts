@@ -13,7 +13,7 @@ import { EDIT_PARAMS, editDeck, type Edit } from "./pptx-edit.ts";
 // The deck themes. "msu" is the default. The student can ask for "plain".
 // TODO: verify the MSU colors with the MSU brand guide. These hex values are placeholders, not confirmed.
 // The MSU logo is not used (trademark).
-export const THEMES = {
+const THEMES = {
   msu: {
     dark: "003875", // TODO: verify with the MSU brand guide (MSU blue)
     accent: "F2AE00", // TODO: verify with the MSU brand guide (MSU gold)
@@ -240,7 +240,7 @@ function addSlide(pptx: Pptx, s: Slide, t: Theme, cwd: string) {
 }
 
 // Make the deck. Exported for the tests.
-export async function writeDeck(path: string, slides: Slide[], themeName: "msu" | "plain" = "msu", cwd = dirname(path)): Promise<void> {
+async function writeDeck(path: string, slides: Slide[], themeName: "msu" | "plain" = "msu", cwd = dirname(path)): Promise<void> {
   const PptxGenJS = (await import("pptxgenjs")).default;
   const pptx: Pptx = new PptxGenJS();
   const t = THEMES[themeName] ?? THEMES.msu;
@@ -263,7 +263,7 @@ const READ_PARAMS = Type.Object({
 });
 
 const ENTITY: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
-export const xmlText = (s: string) =>
+const xmlText = (s: string) =>
   s.replace(/&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos);/gi, (_m, e: string) =>
     e[0] === "#" ? String.fromCodePoint(e[1].toLowerCase() === "x" ? parseInt(e.slice(2), 16) : Number(e.slice(1))) : ENTITY[e.toLowerCase()]);
 const attr = (tag: string, name: string) => new RegExp(`\\b${name}="([^"]*)"`).exec(tag)?.[1];
@@ -398,7 +398,7 @@ async function readSlide(zip: JSZipLike, presRels: Map<string, { type: string; t
 }
 
 // The slides of a deck in order (presentation.xml), with the text, the tables, the images, and the notes.
-export async function readSlides(data: Buffer): Promise<SlideInfo[]> {
+async function readSlides(data: Buffer): Promise<SlideInfo[]> {
   const JSZip = (await import("jszip")).default;
   const zip = (await JSZip.loadAsync(data)) as unknown as JSZipLike;
   const pres = await zip.file("ppt/presentation.xml")?.async("string");
@@ -414,7 +414,7 @@ export async function readSlides(data: Buffer): Promise<SlideInfo[]> {
   return slides;
 }
 
-export function slidesText(slides: SlideInfo[]): string {
+function slidesText(slides: SlideInfo[]): string {
   const out: string[] = [`${slides.length} slides`];
   for (const s of slides) {
     out.push("", `## Slide ${s.n}${s.hidden ? " (hidden)" : ""}: ${s.title || "(no title)"}`);
