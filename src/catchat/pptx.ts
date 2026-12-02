@@ -238,6 +238,103 @@ interface JSZipLike { file(path: string): { async(type: "string"): Promise<strin
 
 export interface SlideInfo { n: number; hidden: boolean; title: string; texts: { level: number; text: string }[][]; tables: string[][][]; images: string[]; charts: number; notes: string }
 
+// The text of each paragraph, joined with a separator.
+const joinedText = (paras: { text: string }[], separator: string) => paras.map((p) => p.text).join(separator);
+
+// The type attribute of the placeholder in a shape, if the shape is a placeholder.
+const placeholderType = (shapeXml: string) => attr(/<p:ph\b[^>]*>/.exec(shapeXml)?.[0] ?? "", "type");
+
+// The relationship ids of the slides, in the order of presentation.xml.
+function slideIds(presentationXml: string): (string | undefined)[] {
+  const idList = /<p:sldIdLst>([\s\S]*?)<\/p:sldIdLst>/.exec(presentationXml)?.[1] ?? "";
+  return [...idList.matchAll(/<p:sldId\b[^>]*>/g)].map((m) => attr(m[0], "r:id"));
+}
+
+// A text shape: the title, or one more text block. Not the slide number, the date, or the footer.
+function addTextShape(info: SlideInfo, shapeXml: string) {
+  const paras = paragraphs(/<p:txBody>([\s\S]*?)<\/p:txBody>/.exec(shapeXml)?.[1] ?? "");
+  if (!paras.length) {
+    return;
+  }
+  const ph = placeholderType(shapeXml);
+  const isSlideFurniture = ph === "sldNum" || ph === "dt" || ph === "ftr";
+  if (isSlideFurniture) {
+    return;
+  }
+  const isTitlePlaceholder = ph === "title" || ph === "ctrTitle";
+  if (!info.title && isTitlePlaceholder) {
+    info.title = joinedText(paras, " ");
+  } else {
+    info.texts.push(paras);
+  }
+}
+
+// A picture: its alt text, else its name.
+function addPicture(info: SlideInfo, pictureXml: string) {
+  const nv = /<p:cNvPr\b[^>]*>/.exec(pictureXml)?.[0] ?? "";
+  info.images.push(xmlText(attr(nv, "descr") || attr(nv, "name") || "image"));
+}
+
+// The rows of a table, each cell as one line of text.
+function tableRows(frameXml: string): string[][] {
+  return [...frameXml.matchAll(/<a:tr\b[\s\S]*?<\/a:tr>/g)].map((tr) =>
+    [...tr[0].matchAll(/<a:tc\b[\s\S]*?<\/a:tc>/g)].map((tc) => joinedText(paragraphs(tc[0]), " ")));
+}
+
+// A graphic frame: a table or a chart. Other frames (SmartArt) are not read.
+function addGraphicFrame(info: SlideInfo, frameXml: string) {
+  if (/<a:tbl>/.test(frameXml)) {
+    info.tables.push(tableRows(frameXml));
+  } else if (/\/chart"/.test(frameXml)) {
+    info.charts++;
+  }
+}
+
+// The speaker notes of a slide: the body placeholder of its notes slide.
+async function readNotes(zip: JSZipLike, slidePart: string): Promise<string | undefined> {
+  const slideRels = await rels(zip, slidePart);
+  const notesPart = [...slideRels.values()].find((r) => r.type === "notesSlide")?.target;
+  const notesXml = notesPart ? await zip.file(notesPart)?.async("string") : undefined;
+  if (!notesXml) {
+    return undefined;
+  }
+  const body = [...notesXml.matchAll(/<p:sp\b[\s\S]*?<\/p:sp>/g)].find((s) => placeholderType(s[0]) === "body");
+  if (!body) {
+    return undefined;
+  }
+  return joinedText(paragraphs(body[0]), "\n");
+}
+
+// One slide, or undefined if the deck has no part for it.
+async function readSlide(zip: JSZipLike, presRels: Map<string, { type: string; target: string }>, id: string | undefined, n: number): Promise<SlideInfo | undefined> {
+  const part = id ? presRels.get(id)?.target : undefined;
+  const xml = part ? await zip.file(part)?.async("string") : undefined;
+  if (!part || !xml) {
+    return undefined;
+  }
+  const info: SlideInfo = { n, hidden: /<p:sld\b[^>]*\bshow="0"/.test(xml), title: "", texts: [], tables: [], images: [], charts: 0, notes: "" };
+  // Shapes, pictures, and graphic frames (tables, charts) in document order.
+  for (const m of xml.matchAll(/<p:(sp|pic|graphicFrame)\b[\s\S]*?<\/p:\1>/g)) {
+    const kind = m[1];
+    if (kind === "sp") {
+      addTextShape(info, m[0]);
+    } else if (kind === "pic") {
+      addPicture(info, m[0]);
+    } else {
+      addGraphicFrame(info, m[0]);
+    }
+  }
+  // No title placeholder (for example a pptx_write deck): the first text shape is the title.
+  if (!info.title && info.texts.length) {
+    info.title = joinedText(info.texts.shift()!, " ");
+  }
+  const notes = await readNotes(zip, part);
+  if (notes !== undefined) {
+    info.notes = notes;
+  }
+  return info;
+}
+
 // The slides of a deck in order (presentation.xml), with the text, the tables, the images, and the notes.
 export async function readSlides(data: Buffer): Promise<SlideInfo[]> {
   const JSZip = (await import("jszip")).default;
@@ -245,44 +342,12 @@ export async function readSlides(data: Buffer): Promise<SlideInfo[]> {
   const pres = await zip.file("ppt/presentation.xml")?.async("string");
   if (!pres) throw new Error("The file is not a PowerPoint .pptx file (no ppt/presentation.xml). Check the file.");
   const presRels = await rels(zip, "ppt/presentation.xml");
-  const ids = [...(/<p:sldIdLst>([\s\S]*?)<\/p:sldIdLst>/.exec(pres)?.[1] ?? "").matchAll(/<p:sldId\b[^>]*>/g)].map((m) => attr(m[0], "r:id"));
   const slides: SlideInfo[] = [];
-  for (const [i, id] of ids.entries()) {
-    const part = id ? presRels.get(id)?.target : undefined;
-    const xml = part ? await zip.file(part)?.async("string") : undefined;
-    if (!part || !xml) continue;
-    const slideRels = await rels(zip, part);
-    const info: SlideInfo = { n: i + 1, hidden: /<p:sld\b[^>]*\bshow="0"/.test(xml), title: "", texts: [], tables: [], images: [], charts: 0, notes: "" };
-    // Shapes, pictures, and graphic frames (tables, charts) in document order.
-    for (const m of xml.matchAll(/<p:(sp|pic|graphicFrame)\b[\s\S]*?<\/p:\1>/g)) {
-      const el = m[0];
-      if (m[1] === "sp") {
-        const paras = paragraphs(/<p:txBody>([\s\S]*?)<\/p:txBody>/.exec(el)?.[1] ?? "");
-        if (!paras.length) continue;
-        const ph = attr(/<p:ph\b[^>]*>/.exec(el)?.[0] ?? "", "type");
-        // The slide number, the date, and the footer are not slide content.
-        if (ph === "sldNum" || ph === "dt" || ph === "ftr") continue;
-        if (!info.title && (ph === "title" || ph === "ctrTitle")) info.title = paras.map((p) => p.text).join(" ");
-        else info.texts.push(paras);
-      } else if (m[1] === "pic") {
-        const nv = /<p:cNvPr\b[^>]*>/.exec(el)?.[0] ?? "";
-        info.images.push(xmlText(attr(nv, "descr") || attr(nv, "name") || "image"));
-      } else if (/<a:tbl>/.test(el)) {
-        info.tables.push([...el.matchAll(/<a:tr\b[\s\S]*?<\/a:tr>/g)].map((tr) =>
-          [...tr[0].matchAll(/<a:tc\b[\s\S]*?<\/a:tc>/g)].map((tc) => paragraphs(tc[0]).map((p) => p.text).join(" "))));
-      } else if (/\/chart"/.test(el)) {
-        info.charts++;
-      }
+  for (const [i, id] of slideIds(pres).entries()) {
+    const info = await readSlide(zip, presRels, id, i + 1);
+    if (info) {
+      slides.push(info);
     }
-    // No title placeholder (for example a pptx_write deck): the first text shape is the title.
-    if (!info.title && info.texts.length) info.title = info.texts.shift()!.map((p) => p.text).join(" ");
-    const notesPart = [...slideRels.values()].find((r) => r.type === "notesSlide")?.target;
-    const notesXml = notesPart ? await zip.file(notesPart)?.async("string") : undefined;
-    if (notesXml) {
-      const body = [...notesXml.matchAll(/<p:sp\b[\s\S]*?<\/p:sp>/g)].find((s) => attr(/<p:ph\b[^>]*>/.exec(s[0])?.[0] ?? "", "type") === "body");
-      if (body) info.notes = paragraphs(body[0]).map((p) => p.text).join("\n");
-    }
-    slides.push(info);
   }
   return slides;
 }

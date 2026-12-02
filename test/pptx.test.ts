@@ -113,6 +113,21 @@ test("pptx_read: a deck with title placeholders, entities, a hidden slide, and t
   assert.equal(text, "2 slides\n\n## Slide 1: First\n\n## Slide 2 (hidden): Q&A\n- Ask <anything>\n    - deep\nNotes: Line one / Line \u2013 two");
 });
 
+test("pptx_read: no slide number, date, or footer; a second title is text; picture names; a slide with no part is skipped", async () => {
+  const dir = tmp();
+  const zip = new JSZip();
+  const NS = 'xmlns:a="a" xmlns:r="r" xmlns:p="p"';
+  const sp = (ph: string, text: string) => `<p:sp><p:nvSpPr><p:nvPr>${ph}</p:nvPr></p:nvSpPr><p:txBody><a:p><a:r><a:t>${text}</a:t></a:r></a:p></p:txBody></p:sp>`;
+  const pic = (attrs: string) => `<p:pic><p:nvPicPr><p:cNvPr id="3"${attrs}/></p:nvPicPr></p:pic>`;
+  zip.file("ppt/presentation.xml", `<p:presentation ${NS}><p:sldIdLst><p:sldId r:id="rId1"/><p:sldId r:id="rId2"/></p:sldIdLst></p:presentation>`);
+  zip.file("ppt/_rels/presentation.xml.rels", `<Relationships><Relationship Id="rId1" Type="x/slide" Target="slides/slide1.xml"/><Relationship Id="rId2" Type="x/slide" Target="slides/none.xml"/></Relationships>`);
+  const shapes = sp('<p:ph type="sldNum"/>', "7") + sp('<p:ph type="dt"/>', "May 1") + sp('<p:ph type="ftr"/>', "Foot") +
+    sp('<p:ph type="title"/>', "Main") + sp('<p:ph type="title"/>', "Again") + pic(' name="Pic 1" descr=""') + pic("");
+  zip.file("ppt/slides/slide1.xml", `<p:sld ${NS}><p:cSld><p:spTree>${shapes}</p:spTree></p:cSld></p:sld>`);
+  writeFileSync(join(dir, "f.pptx"), await zip.generateAsync({ type: "nodebuffer" }));
+  assert.equal(await read(dir, "f.pptx"), "1 slides\n\n## Slide 1: Main\n- Again\nImages: Pic 1, image");
+});
+
 test("pptx_read: not a deck gives a clear error; pptx_read is a read tool", async () => {
   const dir = tmp();
   const zip = new JSZip();
