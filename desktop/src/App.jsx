@@ -7,7 +7,7 @@ import { isLocalUrl } from "../webapp.js";
 import { closeDialog, EDITOR_PREFIX, initialState, itemsFromMessages, notice, plain, reduce, resultText, toolSummary, WIDGET_PREFIX, widgetAnswer } from "./chat.js";
 import { editors, isEditable, TextEditor } from "./editor.jsx";
 
-const api = window.catatui;
+const api = window.catchat;
 // The project folder, for short paths in tool cards. It does not change while the app runs.
 let PROJECT = "";
 
@@ -40,12 +40,12 @@ export function App() {
     const offs = [
       api.onEvent((rec) => dispatch({ type: "event", rec })),
       api.onStderr((t) => setLog((l) => (l + t).slice(-20_000))),
-      api.onExit(({ code }) => local((s) => notice({ ...s, busy: false }, "error", `catatui stopped (exit code ${code}). Close the app and open it again.`, { report: { crash: true } }))),
+      api.onExit(({ code }) => local((s) => notice({ ...s, busy: false }, "error", `The agent stopped (exit code ${code}). Close the app and open it again.`, { report: { crash: true } }))),
       // App errors: a notice with "Report this error". Nothing opens and nothing is sent automatically.
-      api.onAppError((msg) => appError(`catai had an error: ${msg}`, { main: true })),
+      api.onAppError((msg) => appError(`CatChat Desktop had an error: ${msg}`, { main: true })),
     ];
-    const onError = (e) => appError(`catai had an error: ${e.message}`, { text: `Error in the window: ${e.error?.stack ?? e.message} (${e.filename}:${e.lineno})` });
-    const onRejection = (e) => appError(`catai had an error: ${e.reason?.message ?? String(e.reason)}`, { text: `Unhandled rejection in the window: ${e.reason?.stack ?? String(e.reason)}` });
+    const onError = (e) => appError(`CatChat Desktop had an error: ${e.message}`, { text: `Error in the window: ${e.error?.stack ?? e.message} (${e.filename}:${e.lineno})` });
+    const onRejection = (e) => appError(`CatChat Desktop had an error: ${e.reason?.message ?? String(e.reason)}`, { text: `Unhandled rejection in the window: ${e.reason?.stack ?? String(e.reason)}` });
     window.addEventListener("error", onError);
     window.addEventListener("unhandledrejection", onRejection);
     offs.push(() => window.removeEventListener("error", onError), () => window.removeEventListener("unhandledrejection", onRejection));
@@ -53,23 +53,23 @@ export function App() {
     return () => offs.forEach((off) => off());
   }, []);
 
-  // Read the sign-in state. If there is a sign-in, start catatui. Otherwise show the sign-in screen.
+  // Read the sign-in state. If there is a sign-in, start CatChat CLI. Otherwise show the sign-in screen.
   async function boot() {
     const i = await api.info();
     PROJECT = i.project;
     setInfo(i);
     if (!i.signedIn || (i.expiryDays !== undefined && i.expiryDays <= 0)) return setPhase("signin");
     if (!i.project) return setPhase("projects");
-    // From the chat screen, keep the screen while catatui starts. A parked catatui is ready at once.
+    // From the chat screen, keep the screen while CatChat CLI starts. A parked CatChat CLI is ready at once.
     if (phase !== "chat") setPhase("loading");
-    // Clear the chat before the start, so the status that catatui sends at start (the mode) stays.
+    // Clear the chat before the start, so the status that CatChat CLI sends at start (the mode) stays.
     local(() => initialState);
     const r = await api.start();
     setModel(r.success ? r.data?.model : undefined);
     refreshThinking();
     // A window opened for an old chat: open it.
     if (i.openSession) await api.command({ type: "switch_session", sessionPath: i.openSession });
-    // A project opens its last conversation, if catatui started a new, empty one.
+    // A project opens its last conversation, if CatChat CLI started a new, empty one.
     if (i.kind === "project" && !i.openSession) {
       const m0 = await api.command({ type: "get_messages" });
       if (!m0.data?.messages?.length) {
@@ -77,12 +77,12 @@ export function App() {
         if (last) await api.command({ type: "switch_session", sessionPath: last.path });
       }
     }
-    // Advising, Classes, and each class have one session. If catatui started a new one, open the old one.
+    // Advising, Classes, and each class have one session. If CatChat CLI started a new one, open the old one.
     if (["advising", "classes", "class"].includes(i.kind)) {
       const session = ((await api.listSessions()) ?? []).find((x) => x.cwd === i.project);
       if (session && session.path !== r.data?.sessionFile) await api.command({ type: "switch_session", sessionPath: session.path });
     }
-    // A parked catatui can have a chat open. Show its messages.
+    // A parked CatChat CLI can have a chat open. Show its messages.
     const m = await api.command({ type: "get_messages" });
     const items = itemsFromMessages(m.data?.messages);
     if (items.length) {
@@ -121,7 +121,7 @@ export function App() {
     await boot();
   }
 
-  // Open an old chat of this project: load it in catatui, then show its messages.
+  // Open an old chat of this project: load it in CatChat CLI, then show its messages.
   // A chat from History. If it is in a different folder, open that project first.
   async function openAnySession(s) {
     if (!s.here) {
@@ -134,7 +134,7 @@ export function App() {
 
   async function openSession(path) {
     const r = await api.command({ type: "switch_session", sessionPath: path });
-    if (!r.success || r.data?.cancelled) return local((s) => notice(s, "error", r.error ?? "catatui did not open the chat."));
+    if (!r.success || r.data?.cancelled) return local((s) => notice(s, "error", r.error ?? "The agent did not open the chat."));
     const m = await api.command({ type: "get_messages" });
     local((s) => ({ ...s, items: itemsFromMessages(m.data?.messages), busy: false, dialogs: [] }));
     // An opened chat starts at the bottom, at the newest message.
@@ -168,7 +168,7 @@ export function App() {
     if (state.busy) return;
     const r = await api.classes(code);
     if (r.moved) return;
-    if (!r.ok) return local((st) => notice(st, "error", r.error ?? "catai could not open the class."));
+    if (!r.ok) return local((st) => notice(st, "error", r.error ?? "CatChat Desktop could not open the class."));
     await boot();
   }
 
@@ -177,7 +177,7 @@ export function App() {
   async function removeFromChat(target) {
     const r = await api.redactSession(target);
     if (r.cancelled) return;
-    if (!r.ok) return local((st) => notice(st, "error", r.error ?? "catai could not remove it."));
+    if (!r.ok) return local((st) => notice(st, "error", r.error ?? "CatChat Desktop could not remove it."));
     const m = await api.command({ type: "get_messages" });
     local((st) => notice({ ...st, items: itemsFromMessages(m.data?.messages) }, "info",
       `Removed${target.text ? ` ${r.count} cop${r.count === 1 ? "y" : "ies"} of the text` : ""} from this conversation on this computer. CatChat got it when you sent it. This does not remove it there.`));
@@ -219,8 +219,8 @@ export function App() {
   }
 
   // new_project (project.ts) asks the app to move to a new project folder. When the agent is done, open the
-  // folder (this starts catatui there) and send the goal to the new chat, so the work goes on there.
-  const switchTo = state.status["catatui-switch"];
+  // folder (this starts CatChat CLI there) and send the goal to the new chat, so the work goes on there.
+  const switchTo = state.status["catchat-switch"];
   const switching = useRef(false);
   useEffect(() => {
     if (!switchTo || state.busy || switching.current) return;
@@ -254,14 +254,14 @@ export function App() {
     // necessary when the student is back, so stop it first. The context stays as it was.
     if (state.status["idle-compact"] && !text.startsWith("/")) await api.command({ type: "abort" });
     const r = await api.command(cmd);
-    if (!r.success) local((s) => notice({ ...s, queued: queue ? s.queued.filter((q) => q !== text) : s.queued }, "error", r.error ?? "catatui did not accept the message."));
+    if (!r.success) local((s) => notice({ ...s, queued: queue ? s.queued.filter((q) => q !== text) : s.queued }, "error", r.error ?? "The agent did not accept the message."));
     if (text.startsWith("/model")) refreshModel();
   }
 
   async function pickModel(m) {
     const r = await api.command({ type: "set_model", provider: m.provider, modelId: m.id });
     if (r.success) { setModel(r.data); refreshThinking(); }
-    else local((s) => notice(s, "error", r.error ?? "catatui did not change the model."));
+    else local((s) => notice(s, "error", r.error ?? "The agent did not change the model."));
   }
 
   async function signOut() {
@@ -348,7 +348,7 @@ export function App() {
     const j = info ? JSON.stringify(info) : "null";
     if (j === lastFocus.current) return;
     lastFocus.current = j;
-    api.command({ type: "prompt", message: `/catai-editor ${j}` });
+    api.command({ type: "prompt", message: `/catchat-editor ${j}` });
   };
   // A student edit: the agent gets one note for each file until its next turn (moved.ts).
   const editedSince = useRef(new Set());
@@ -358,7 +358,7 @@ export function App() {
     setTreeTick((t) => t + 1);
     if (editedSince.current.has(p)) return;
     editedSince.current.add(p);
-    api.command({ type: "prompt", message: `/catai-edited ${JSON.stringify([p])}` });
+    api.command({ type: "prompt", message: `/catchat-edited ${JSON.stringify([p])}` });
   };
   // "Show In Project" in the side panel: show the tree, open the folders of the file, select it, and flash it.
   const [reveal, setReveal] = useState(undefined);
@@ -375,8 +375,8 @@ export function App() {
       const tabs = st.tabs.filter((t) => !gone(t));
       return tabs.length === st.tabs.length ? st : { ...st, tabs, active: tabs.some((t) => (t.type === "web" ? "web" : `file:${t.path}`) === st.active) ? st.active : (tabs[0] ? (tabs[0].type === "web" ? "web" : `file:${tabs[0].path}`) : undefined) };
     });
-    local((s) => notice(s, "info", `Moved ${r.path} to the Trash. catai tells the agent with your next message.`));
-    await api.command({ type: "prompt", message: `/catai-deleted ${JSON.stringify([r.path])}` });
+    local((s) => notice(s, "info", `Moved ${r.path} to the Trash. CatChat Desktop tells the agent with your next message.`));
+    await api.command({ type: "prompt", message: `/catchat-deleted ${JSON.stringify([r.path])}` });
   }
   // Drag and drop in the tree: move the item, show a notice, and tell the agent with the next message (moved.ts).
   async function moveItem(from, toDir) {
@@ -385,8 +385,8 @@ export function App() {
     if (r.error) return local((s) => notice(s, "error", r.error));
     setTreeTick((t) => t + 1);
     if (selectedFile === r.from) selectFile(r.to);
-    local((s) => notice(s, "info", `Moved ${r.from} to ${r.to}. catai tells the agent with your next message.`));
-    await api.command({ type: "prompt", message: `/catai-moved ${JSON.stringify([{ from: r.from, to: r.to }])}` });
+    local((s) => notice(s, "info", `Moved ${r.from} to ${r.to}. CatChat Desktop tells the agent with your next message.`));
+    await api.command({ type: "prompt", message: `/catchat-moved ${JSON.stringify([{ from: r.from, to: r.to }])}` });
   }
   // The "Fix" buttons of the audit card (A11yCard).
   const fixA11y = (paths) => send(
@@ -404,8 +404,8 @@ export function App() {
   useEffect(() => {
     if (phase === "chat" && !state.busy) api.fileTree().then(setTree);
   }, [phase, state.busy, state.items.length, treeTick, info.project]);
-  // catatui sends the number of undo steps (undo.ts). Undo is on only if there is a step.
-  const undoSteps = Number(state.status["catatui-undo"] ?? 0);
+  // CatChat CLI sends the number of undo steps (undo.ts). Undo is on only if there is a step.
+  const undoSteps = Number(state.status["catchat-undo"] ?? 0);
   // File cards read the file again when this changes: after each tool, after Undo, and after a refresh.
   useEffect(() => api.onFilesChanged(() => setTreeTick((t) => t + 1)), []);
   // When the window gets the focus, read the tree and the previewed files again: the student can have changed
@@ -486,10 +486,10 @@ export function App() {
     setFeedbackForm(d);
   }
   // The application menu (main.js buildMenu). Send the state, so the menu shows the permissions and options.
-  const agentState = parseState(state.status.catatui);
+  const agentState = parseState(state.status.catchat);
   useEffect(() => {
     api.menuState({ ...agentState, busy: state.busy, chat: !!info.chat, tree: showTree, webApp: !!tree.webApp, canUndo: undoSteps > 0, thinking: thinking.level, thinkingLevels: thinking.levels });
-  }, [state.status.catatui, state.busy, info.chat, showTree, undoSteps, thinking]);
+  }, [state.status.catchat, state.busy, info.chat, showTree, undoSteps, thinking]);
   // The menu actions do the same thing as the buttons. The ref has the newest functions.
   const menuActions = useRef();
   menuActions.current = (action) => {
@@ -534,7 +534,7 @@ export function App() {
   async function onDrop(e) {
     e.preventDefault();
     setDropping(false);
-    const fromTree = e.dataTransfer.getData("text/x-catatui-path");
+    const fromTree = e.dataTransfer.getData("text/x-catchat-path");
     if (fromTree) return addFiles([fromTree]);
     const paths = [];
     const copied = [];
@@ -542,13 +542,13 @@ export function App() {
     for (const f of e.dataTransfer.files) {
       const r = await api.importFile(api.pathForFile(f), "");
       if (r.error) local((st) => notice(st, "warning", r.error));
-      else if (r.folder) { copied.push(r.path); folders.push(r.path); local((st) => notice(st, "info", `Copied the folder ${r.path} and all its files into the project. catai tells the agent with your next message.`)); }
+      else if (r.folder) { copied.push(r.path); folders.push(r.path); local((st) => notice(st, "info", `Copied the folder ${r.path} and all its files into the project. CatChat Desktop tells the agent with your next message.`)); }
       else { paths.push(r.path); if (r.copied) copied.push(r.path); }
     }
     if (copied.length) setTreeTick((t) => t + 1);
     if (copied.some((p) => paths.includes(p))) local((st) => notice(st, "info", `Copied ${copied.filter((p) => paths.includes(p)).join(", ")} into the project folder. The original stays where it was.`));
     // A folder does not go into the chat as a card, so the agent gets a note (moved.ts).
-    if (folders.length) await api.command({ type: "prompt", message: `/catai-added ${JSON.stringify(folders)}` });
+    if (folders.length) await api.command({ type: "prompt", message: `/catchat-added ${JSON.stringify(folders)}` });
     addFiles(paths);
   }
   // A file dropped anywhere else in the window (the header, the side panel): the same as a drop on the chat.
@@ -574,20 +574,20 @@ export function App() {
     }
     if (!copied.length) return;
     setTreeTick((t) => t + 1);
-    local((st) => notice(st, "info", `Copied ${copied.join(", ")} into the project. The original stays where it was. catai tells the agent with your next message.`));
-    await api.command({ type: "prompt", message: `/catai-added ${JSON.stringify(copied)}` });
+    local((st) => notice(st, "info", `Copied ${copied.join(", ")} into the project. The original stays where it was. CatChat Desktop tells the agent with your next message.`));
+    await api.command({ type: "prompt", message: `/catchat-added ${JSON.stringify(copied)}` });
   }
 
   if (phase === "signin") return <SignIn info={info} onDone={boot} />;
   if (phase === "projects") return <Projects onOpen={openProject} onCancel={info.project ? () => setPhase("chat") : undefined} />;
-  if (phase === "loading") return <div className="loading"><img src={logo} alt="" /><p>Starting catatui...</p></div>;
+  if (phase === "loading") return <div className="loading"><img src={logo} alt="" /><p>Starting the agent...</p></div>;
 
   return (
     <div className="app">
       <header className="top">
         <img src={logo} alt="" className="logo big" />
         <div className="title">
-          <strong className="app-name">catai</strong>
+          <strong className="app-name">CatChat Desktop</strong>
         </div>
         <SessionMenu info={info} name={names.chat} busy={state.busy} onNewChat={startChat} onNewProject={() => setPicking(true)}
           onNewChatHere={newChat} onAdvising={goAdvising} onClasses={() => goClasses()} onOpen={openAnySession} onAllProjects={() => setPhase("projects")} onHistory={() => setHistory(true)} />
@@ -639,7 +639,7 @@ export function App() {
           <Composer context={lastAssistantText(state.items)} busy={state.busy} onSend={send} onStop={stop} editorText={state.editorText}
             clearEditorText={() => local((s) => ({ ...s, editorText: undefined }))}
             canUndo={undoSteps > 0} onUndo={() => send("/undo")}
-            below={<AgentMenu model={model} busy={state.busy} onPick={pickModel} state={parseState(state.status.catatui)} onCommand={send}
+            below={<AgentMenu model={model} busy={state.busy} onPick={pickModel} state={parseState(state.status.catchat)} onCommand={send}
               thinking={thinking} onThinking={setThinkingLevel} />}
             onCycleThinking={thinking.levels.length > 1 ? cycleThinking : undefined} />
         </div>
@@ -663,7 +663,7 @@ export function App() {
         <Dialog req={state.dialogs[0]} onAnswer={(resp) => { api.respond(resp); local((s) => closeDialog(s, state.dialogs[0].id)); }} />
       )}
 
-      {log && state.items.at(-1)?.text?.startsWith("catatui stopped") && <pre className="log">{log}</pre>}
+      {log && state.items.at(-1)?.text?.startsWith("The agent stopped") && <pre className="log">{log}</pre>}
     </div>
   );
 }
@@ -792,7 +792,7 @@ function FileTree({ tree, selected, onSelect, onOpen, onAdd, onTrash, onDiff, on
     return () => { clearTimeout(t1); clearTimeout(t2); };
   }, [reveal?.at]);
   // Drag and drop in the tree moves a file or a folder. dropDir: the folder under the mouse ("" is the project folder).
-  const MOVE = "text/x-catatui-move";
+  const MOVE = "text/x-catchat-move";
   const [dropDir, setDropDir] = useState(undefined);
   const dragProps = (path) => ({ draggable: true, onDragStart: (e) => { e.dataTransfer.setData(MOVE, path); e.dataTransfer.effectAllowed = "copyMove"; } });
   const dropProps = (dir) => ({
@@ -827,7 +827,7 @@ function FileTree({ tree, selected, onSelect, onOpen, onAdd, onTrash, onDiff, on
   const hasChange = (prefix) => paths.some((p) => p.startsWith(prefix) && mark(p));
   const toggle = (dir) => setOpen((o) => { const n = new Set(o); n.has(dir) ? n.delete(dir) : n.add(dir); return n; });
   // The keyboard in the tree: Up and Down move, Right opens a folder, Left closes it or goes to the parent folder,
-  // Enter opens a file in catai (the side panel), Escape goes to the message box. Ctrl+D (in App) shows the diff.
+  // Enter opens a file in CatChat Desktop (the side panel), Escape goes to the message box. Ctrl+D (in App) shows the diff.
   const onTreeKeys = (e) => {
     const rows = [...e.currentTarget.querySelectorAll(".tree-row")];
     const i = rows.indexOf(document.activeElement);
@@ -878,8 +878,8 @@ function FileTree({ tree, selected, onSelect, onOpen, onAdd, onTrash, onDiff, on
         const m = mark(p);
         return (
           <button key={p} data-path={p} className={`tree-row ${p === selected ? "current" : ""} ${p === flash ? "flash" : ""}`} style={{ paddingLeft: `${1.4 + depth * 1.1}rem` }}
-            title={`${p}\nDouble-click to open the file in catai. Drag it into the chat to add it to the chat.`}
-            draggable onDragStart={(e) => { e.dataTransfer.setData("text/x-catatui-path", p); e.dataTransfer.setData(MOVE, p); e.dataTransfer.effectAllowed = "copyMove"; }}
+            title={`${p}\nDouble-click to open the file in CatChat Desktop. Drag it into the chat to add it to the chat.`}
+            draggable onDragStart={(e) => { e.dataTransfer.setData("text/x-catchat-path", p); e.dataTransfer.setData(MOVE, p); e.dataTransfer.effectAllowed = "copyMove"; }}
             {...dropProps(prefix.replace(/\/$/, ""))}
             onClick={() => onSelect(p)} onDoubleClick={() => onOpen(p)} onContextMenu={(e) => menu(e, p, false)}>
             <FileIcon name={p.slice(prefix.length)} />
@@ -930,7 +930,7 @@ function FileTree({ tree, selected, onSelect, onOpen, onAdd, onTrash, onDiff, on
                 const picked = await api.fileMenu("", { folder: true, onlyNew: true });
                 if (picked?.startsWith("new:")) startNew(picked.slice(4), "");
               }}>New File</button>
-              <p className="small muted">Or ask catai to make something.</p>
+              <p className="small muted">Or ask CatChat Desktop to make something.</p>
             </div>
           ))}
         {renderNode(root, "", 0)}
@@ -1014,7 +1014,7 @@ function NewFileDialog({ kind, dir, onDone, onCancel }) {
 const STATUS_NAMES = { M: "Modified", A: "Added", D: "Deleted", R: "Renamed", "?": "New file, not in git (untracked)" };
 
 
-// The project screen: a traditional list of recent projects (from the catatui sessions), and buttons to open one.
+// The project screen: a traditional list of recent projects (from the CatChat CLI sessions), and buttons to open one.
 // Click selects a row, double-click or Open opens it.
 function Projects({ onOpen, onCancel }) {
   const [projects, setProjects] = useState(undefined);
@@ -1063,7 +1063,7 @@ function Projects({ onOpen, onCancel }) {
           <span>Open a project</span>
         </div>
         <div className="window-body">
-          <p>catatui works in one folder: your project. It can read and change the files in this folder.</p>
+          <p>The agent works in one folder: your project. It can read and change the files in this folder.</p>
           <div><button className="btn" onClick={() => setPicking(true)}>Open a folder...</button></div>
           <div className="list-label">Or open a recent project</div>
           <input className="input-field project-search" type="search" autoFocus placeholder="Search projects by name or location"
@@ -1355,7 +1355,7 @@ function FilePane({ path, changesAt, tick, onReveal, onPreview, busy, onEdited, 
       {showDiff && changed && (
         <div className="diff-note">
           {original !== undefined ? <>Changes {since}.</>
-            : diff.status === "deleted" ? <>The file was deleted.</> : <>This file changed {since}. catai cannot show the changes of this file type.</>}
+            : diff.status === "deleted" ? <>The file was deleted.</> : <>This file changed {since}. CatChat Desktop cannot show the changes of this file type.</>}
           {original === undefined && <button className="btn small" onClick={rollBack}>Roll back...</button>}
         </div>
       )}
@@ -1506,7 +1506,7 @@ function WebPane({ hidden, tab, reloadTick, webApp, onOpen, onStartServer }) {
       </div>
       {url ? (
         <div className="web-frame">
-          <webview ref={view} src={url} partition="persist:catai-preview" />
+          <webview ref={view} src={url} partition="persist:catchat-preview" />
           {failed && (
             <div className="web-failed">
               <strong>The page did not load.</strong>
@@ -1869,8 +1869,8 @@ const sessionSub = (s) => `${s.kind === "project" ? `Project ${s.projectName}` :
 
 // "History": a window with all chats and projects. A search, and a filter for the type (all, chats, projects, advising).
 // Up and Down move, Enter opens, Escape closes.
-// Settings (catatui.json, settings.ts). The terminal program uses the same file. A change saves at once, and a
-// running catatui process reads it the next time it needs it.
+// Settings (catchat.json, settings.ts). The terminal program uses the same file. A change saves at once, and a
+// running CatChat CLI process reads it the next time it needs it.
 function SettingsWindow({ onClose }) {
   const [s, setS] = useState(undefined);
   useEffect(() => { api.getSettings().then(setS); }, []);
@@ -1917,7 +1917,7 @@ function SettingsWindow({ onClose }) {
             </section>
           </div>
         )}
-        <p className="muted settings-note">The catatui terminal program uses the same settings.</p>
+        <p className="muted settings-note">The CatChat CLI terminal program uses the same settings.</p>
         <div className="window-buttons">
           <button className="btn primary" autoFocus onClick={onClose}>Done</button>
         </div>
@@ -2057,7 +2057,7 @@ function LinkProject({ code, onPick, onCancel }) {
 }
 
 // "Start or open a project": a folder picker in the app. Places on the left, folders on the right. It starts in
-// Documents/catai. A new student has no folders there, so the middle asks for a project name: "Create Project"
+// Documents/CatChat. A new student has no folders there, so the middle asks for a project name: "Create Project"
 // makes the folder and opens it in one step. With folders, the first row of the list ("New project") does the same.
 function FolderPicker({ onPick, onCancel, title = "Start Or Open A Project", action = "Open Project", createLabel = "Create Project" }) {
   const [dir, setDir] = useState(undefined);
@@ -2077,7 +2077,7 @@ function FolderPicker({ onPick, onCancel, title = "Start Or Open A Project", act
   if (!dir) return null;
   const join = (a, b) => `${a.replace(/[\\/]$/, "")}${dir.sep}${b}`;
   const target = selected ? join(dir.path, selected) : dir.path;
-  // A place (Documents, Home, catai projects) is not a good project folder. Select or make a folder in it.
+  // A place (Documents, Home, CatChat Desktop projects) is not a good project folder. Select or make a folder in it.
   const isPlace = !selected && dir.places.some((p) => p.path === dir.path);
   const crumbs = dir.path.split(/[\\/]/).filter(Boolean);
   // Make the folder, then open it (or link it).
@@ -2114,7 +2114,7 @@ function FolderPicker({ onPick, onCancel, title = "Start Or Open A Project", act
               {dir.folders.length === 0 && (
                 <div className="picker-start">
                   <strong>Start a new project</strong>
-                  <span>Enter a project name and catai will make a folder for it!</span>
+                  <span>Enter a project name and CatChat Desktop will make a folder for it!</span>
                   {nameBox}
                   {error && <p className="error">{error}</p>}
                   <button className="link-btn picker-gh-link" onClick={() => setCloning(true)}>Or get a project from GitHub</button>
@@ -2224,7 +2224,7 @@ function GitHubClone({ parent, onCancel, onDone }) {
           <label htmlFor="gh-name">Project folder name</label>
           <input id="gh-name" className="input-field" value={name} disabled={busy} placeholder="The repository name"
             onChange={(e) => { setName(e.target.value); setNameEdited(true); }} onKeyDown={(e) => e.key === "Enter" && clone()} />
-          <p className="small muted">catai copies the repository into <bdi>{parent.split(/[\\/]/).slice(-2).join("/")}</bdi>, then opens it.</p>
+          <p className="small muted">CatChat Desktop copies the repository into <bdi>{parent.split(/[\\/]/).slice(-2).join("/")}</bdi>, then opens it.</p>
           {error && <p className="error">{error}</p>}
           {busy && progress && (
             <div className="gh-progress">
@@ -2256,8 +2256,8 @@ function ago(ms) {
   return `${d} day${d === 1 ? "" : "s"} ago`;
 }
 
-// Status keys that the mode menu shows. catatui sends the mode and options as JSON in "catatui".
-const CONTROLLED = ["catatui", "catatui-undo", "catatui-switch", "mode", "ta", "sandbox", "ste"];
+// Status keys that the mode menu shows. CatChat CLI sends the mode and options as JSON in "catchat".
+const CONTROLLED = ["catchat", "catchat-undo", "catchat-switch", "mode", "ta", "sandbox", "ste"];
 
 function parseState(json) {
   try {
@@ -2269,7 +2269,7 @@ function parseState(json) {
 
 const OPTION_NAMES = { ta: "Teaching assistant", sandbox: "Sandbox", ste: "Simple English" };
 
-// The mode and options, like the /mode panel in the terminal. Changes go to catatui as /mode commands.
+// The mode and options, like the /mode panel in the terminal. Changes go to CatChat CLI as /mode commands.
 function ModeMenu({ state, onCommand }) {
   const [open, setOpen] = useState(false);
   if (!state) return null;
@@ -2302,7 +2302,7 @@ function ModeMenu({ state, onCommand }) {
 }
 
 // One button for the model and the permissions: "Qwen3.8-27B · ask ▾". The menu opens upward.
-// "Permissions" is the app name for the catatui modes (ask, plan, auto, yolo). The CLI command is still /mode.
+// "Permissions" is the app name for the CatChat CLI modes (ask, plan, auto, yolo). The CLI command is still /mode.
 const THINKING_NOTES = {
   off: "No thinking. The fastest answers.",
   minimal: "Very little thinking.",
@@ -2396,7 +2396,7 @@ function AgentMenu({ model, busy, onPick, state, onCommand, thinking, onThinking
 }
 
 // Qwen first, then the other recommended models, then the rest in the CatChat order.
-// The same order as PREFERRED_MODELS in src/catatui/config.ts.
+// The same order as PREFERRED_MODELS in src/catchat/config.ts.
 const MODEL_ORDER = [/^qwen/i, /^gpt-oss:120b$/, /^gemma4/i];
 function sortModels(models) {
   const rank = (m) => { const i = MODEL_ORDER.findIndex((re) => re.test(m.id)); return i < 0 ? MODEL_ORDER.length : i; };
@@ -2443,13 +2443,13 @@ function SignIn({ info, onDone }) {
   return (
     <div className="signin">
       <div className="card">
-        <img src={logo} alt="catatui logo" />
+        <img src={logo} alt="CatChat logo" />
         {step !== "done" && <h1>Sign in to CatChat</h1>}
         {info.signedIn && <p className="muted">Your key expires soon. Sign in to get a new key.</p>}
 
         {step === "start" && (
           <>
-            <p className="muted">catatui uses the free MSU CatChat models. Sign in with your MSU account, then click "Create key" in the browser.</p>
+            <p className="muted">CatChat Desktop uses the free MSU CatChat models. Sign in with your MSU account, then click "Create key" in the browser.</p>
             <button className="big" onClick={sso}>Sign in with your MSU account</button>
             <button className="link" onClick={() => setStep("key")}>Use a key from catchat access instead</button>
           </>
@@ -2462,7 +2462,7 @@ function SignIn({ info, onDone }) {
               <path d="M15 27 l7 7 l15 -16" />
             </svg>
             <p><strong>Signed in{who ? ` as ${who}` : ""}</strong></p>
-            <p className="muted">Starting catatui...</p>
+            <p className="muted">Starting the agent...</p>
           </div>
         )}
 
@@ -2526,7 +2526,7 @@ function ModelMenu({ model, busy, onPick }) {
   );
 }
 
-// The NetID from the key alias. CatChat names keys <NetID>_<name> (App Connect: <NetID>_catatui, -2, -3 ...).
+// The NetID from the key alias. CatChat names keys <NetID>_<name> (App Connect: <NetID>_catchat, -2, -3 ...).
 // CatChat has no real name for the student, only the NetID.
 export const netId = (user) => (user ? user.split("_")[0] : undefined);
 
@@ -2647,9 +2647,9 @@ function GitHubSignIn({ onDone }) {
       <div className="window github-window" role="dialog" aria-modal="true" aria-label="Sign in to GitHub">
         <div className="window-title"><img src={logo} alt="" /><span>Sign In to GitHub</span></div>
         <div className="window-body">
-          <p>catai uses a GitHub token to push, pull, and clone your repositories. It uses only this token, not your other GitHub sign-ins or SSH keys.</p>
+          <p>CatChat Desktop uses a GitHub token to push, pull, and clone your repositories. It uses only this token, not your other GitHub sign-ins or SSH keys.</p>
           <ol>
-            <li><button className="btn small" onClick={() => api.gitHubTokenPage()}>Open GitHub</button> The token form opens, filled in for catai.</li>
+            <li><button className="btn small" onClick={() => api.gitHubTokenPage()}>Open GitHub</button> The token form opens, filled in for CatChat Desktop.</li>
             <li>Pick an expiry, then click <b>Generate token</b>.</li>
             <li>Copy the token and paste it here.</li>
           </ol>
@@ -2700,7 +2700,7 @@ function Chat({ items, busy, onShowChanges, changed, scrollTick, fileTick, resum
       {items.length === 0 && !advising && kind !== "classes" && kind !== "class" && (
         <div className="empty brand">
           <img src={logo} alt="" />
-          <div className="brand-name">catai</div>
+          <div className="brand-name">CatChat Desktop</div>
           <div className="brand-tag">{kind === "project" ? `Project ${project?.split(/[\\/]/).pop()}` : "Your AI Agent at Montana State University"}</div>
         </div>
       )}
@@ -2954,7 +2954,7 @@ export function FeedbackForm({ data, onClose }) {
                 <div className="feedback-check"><label><input type="checkbox" checked={contact} disabled={busy} onChange={(e) => setContact(e.target.checked)} />
                   You can contact me (NetID: {data.netid})</label></div>
               )}
-              <p className="muted small">Only the parts that you tick go to the course staff, with {isError ? "the error, " : ""}the catai version, your system, and the model.</p>
+              <p className="muted small">Only the parts that you tick go to the course staff, with {isError ? "the error, " : ""}the CatChat Desktop version, your system, and the model.</p>
               {error && <p className="error">{error}</p>}
             </div>
             {show && (
@@ -3003,12 +3003,12 @@ function FileButtons({ path, except = [], primaryOpen = false, compact = false }
   const show = (k) => !except.includes(k);
   return <>
     {show("launch") && a.canLaunch(path) && <button className="btn small" onClick={() => a.launch(path)} title="Run the page or app in the preview, next to the chat">Launch</button>}
-    {show("view") && <button className="btn small" onClick={() => a.view(path)} title="Open the file in catai, in the side panel">Open</button>}
+    {show("view") && <button className="btn small" onClick={() => a.view(path)} title="Open the file in CatChat Desktop, in the side panel">Open</button>}
     {show("open") && (compact && !OPEN_IN[ext]
-      ? <button className="btn small icon-only" onClick={() => a.open(path)} title="Open in Default App (outside catai)" aria-label="Open in Default App">
+      ? <button className="btn small icon-only" onClick={() => a.open(path)} title="Open in Default App (outside CatChat Desktop)" aria-label="Open in Default App">
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9 2.5h4.5V7M13.5 2.5 7.5 8.5M12 9.5v3.5a.5.5 0 0 1-.5.5h-8a.5.5 0 0 1-.5-.5v-8a.5.5 0 0 1 .5-.5H7" /></svg>
         </button>
-      : <button className={`btn small ${primaryOpen && OPEN_IN[ext] ? "primary" : ""}`} onClick={() => a.open(path)} title="Open the file in an app outside catai">Open in {OPEN_IN[ext] ?? "Default App"}</button>)}
+      : <button className={`btn small ${primaryOpen && OPEN_IN[ext] ? "primary" : ""}`} onClick={() => a.open(path)} title="Open the file in an app outside CatChat Desktop">Open in {OPEN_IN[ext] ?? "Default App"}</button>)}
     {show("diff") && a.canDiff(path) && <button className="btn small" onClick={() => a.diff(path)} title="Show the changes since the last commit">Changes</button>}
   </>;
 }
@@ -3108,7 +3108,7 @@ function Composer({ busy, onSend, onStop, editorText, clearEditorText, canUndo, 
           {hint && <span className="ghost-key">Tab</span>}
         </div>
         <textarea className="input-field" ref={ref} value={text} autoFocus rows={Math.min(8, Math.max(3, (text + hint).split("\n").length))}
-          placeholder={busy ? "The agent is working. Your message waits until it is done." : "Ask catai. Enter sends, Shift+Enter is a new line."}
+          placeholder={busy ? "The agent is working. Your message waits until it is done." : "Ask CatChat Desktop. Enter sends, Shift+Enter is a new line."}
           onChange={(e) => setText(e.target.value)}
           onScroll={(e) => { if (ghost.current) ghost.current.scrollTop = e.target.scrollTop; }}
           onSelect={(e) => { if (hint && e.target.selectionStart !== text.length) setHint(""); }}
@@ -3144,7 +3144,7 @@ function lastAssistantText(items) {
   return "";
 }
 
-// A question from catatui: allow a change, pick an option, or type a value.
+// A question from CatChat CLI: allow a change, pick an option, or type a value.
 // It looks like a normal dialog window: the question in the title bar, the details in a box, buttons at the bottom right.
 // The first option (for example "Yes") is the default: it has the focus, so Enter picks it. Escape cancels.
 // An option like "Yes, and do not ask again for ..." shows as a checkbox, so the buttons stay short.

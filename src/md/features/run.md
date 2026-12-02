@@ -1,6 +1,6 @@
 # Feature: run and the file tools
 
-Tools that do the common shell jobs with no shell, the same on Windows, macOS, and Linux. The code is in `src/catatui/run.ts` and `src/catatui/files.ts`.
+Tools that do the common shell jobs with no shell, the same on Windows, macOS, and Linux. The code is in `src/catchat/run.ts` and `src/catchat/files.ts`.
 
 ## run
 

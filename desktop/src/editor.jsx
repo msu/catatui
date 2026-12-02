@@ -3,7 +3,7 @@
 // - A save sends the text that the editor loaded or saved last ("expected"). If the file on disk is different
 //   (another app changed it), main.js writes nothing, and a bar asks: Reload, or Keep mine.
 // - While the agent works (busy), the editor saves at once and then is locked. The agent changes the open file
-//   with editor_edit (src/catatui/editor.ts): the change goes into the document, so Cmd+Z can undo it.
+//   with editor_edit (src/catchat/editor.ts): the change goes into the document, so Cmd+Z can undo it.
 // - While "Changes" is on, the editor is read only. Only the Revert and Keep buttons change it.
 import { useEffect, useRef, useState } from "react";
 import { basicSetup, EditorView } from "codemirror";
@@ -18,7 +18,7 @@ import { markdown } from "@codemirror/lang-markdown";
 import { python } from "@codemirror/lang-python";
 import { unifiedMergeView } from "@codemirror/merge";
 
-const api = window.catatui;
+const api = window.catchat;
 // A change from the disk, not from the student: no autosave.
 const fromDisk = Annotation.define();
 
@@ -208,7 +208,7 @@ export function TextEditor({ path, text, busy, onSaved, onFocusInfo, original })
   return (
     <div className="editor">
       <div className="editor-bar" role="status" aria-live="polite">
-        {busy ? <span className="editor-lock">catai is working. You can edit when it is done.</span>
+        {busy ? <span className="editor-lock">CatChat Desktop is working. You can edit when it is done.</span>
           : diffing && status !== "conflict" && status !== "error" ? <span className="editor-state">Read only while Changes is on. Use Revert, or turn off Changes to edit.</span>
           : status === "saved" ? <span className="editor-state">Saved</span>
           : status === "saving" ? <span className="editor-state">Saving...</span>

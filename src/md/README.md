@@ -1,24 +1,24 @@
-# catatui
+# CatChat CLI
 
-catatui is a terminal coding agent for MSU students. I (`@earendil-works/pi-coding-agent`). It uses the MSU CatChat models. CatVibes is the MSU GUI client.
+CatChat CLI is a terminal coding agent for MSU students. I (`@earendil-works/pi-coding-agent`). It uses the MSU CatChat models. CatVibes is the MSU GUI client.
 
 ## Stack
 
-- TypeScript extension in `src/catatui/`. pi loads it with jiti, so the project has no build step.
-- `bin/catatui.js` starts pi with the extension, themes, and skills.
-- Tests in `test/` use the Node test runner (`node:test`). They use no model and no network. To test the UI, run catatui in a terminal.
+- TypeScript extension in `src/catchat/`. pi loads it with jiti, so the project has no build step.
+- `bin/catchat.js` starts pi with the extension, themes, and skills.
+- Tests in `test/` use the Node test runner (`node:test`). They use no model and no network. To test the UI, run CatChat CLI in a terminal.
 
 ## Run
 
 - To install the packages, run `npm install`.
-- To run catatui, run `node bin/catatui.js`.
+- To run CatChat CLI, run `node bin/catchat.js`.
 - To run the tests, run `npm test`.
 
 ## Files
 
-- `bin/catatui.js`: the `catatui` command
-- `bin/update.js`: `catatui --version` update check and `catatui --update`
-- `src/catatui/`: the pi extension. `index.ts` is the entry point.
+- `bin/catchat.js`: the `catchat` command
+- `bin/update.js`: `catchat --version` update check and `catchat --update`
+- `src/catchat/`: the pi extension. `index.ts` is the entry point.
 - `src/md/`: the intent of this project
 - `skills/`: the `simplified-technical-english` skill
 - `themes/`: the `msu` and `msu-light` themes
@@ -32,13 +32,13 @@ catatui is a terminal coding agent for MSU students. I (`@earendil-works/pi-codi
 
 - Change `src/md` first, then change the code.
 - Use STE (ASD-STE100 Simplified Technical English) for all files in `src/md`, and for comments and error messages.
-- Increase the version in `package.json` for each release. `catatui --version` compares this value with GitHub.
+- Increase the version in `package.json` for each release. `catchat --version` compares this value with GitHub.
 
 ## Subtleties
 
-- catatui changes three pi internals. See [infrastructure/pi-harness.md](infrastructure/pi-harness.md) before you update pi.
+- CatChat CLI changes three pi internals. See [infrastructure/pi-harness.md](infrastructure/pi-harness.md) before you update pi.
 - The order of the `tool_call` handlers is important: sandbox, then permissions, then undo. The first block stops the chain, so undo sees only allowed calls.
-- The extension changes pi behavior only when `CATATUI=1`. As a plain pi package, it does not change the theme, the model, or the permissions.
+- The extension changes pi behavior only when `CATCHAT_CLI=1`. As a plain pi package, it does not change the theme, the model, or the permissions.
 
 ## File Index
 
@@ -74,7 +74,7 @@ catatui is a terminal coding agent for MSU students. I (`@earendil-works/pi-codi
 - [features/website.md](features/website.md): the GitHub Pages site
 - [infrastructure/pi-harness.md](infrastructure/pi-harness.md): why pi, the launcher, and changes to pi internals
 - [infrastructure/distribution.md](infrastructure/distribution.md): install scripts and updates
-- [infrastructure/catai-install.md](infrastructure/catai-install.md): the hidden Windows installer for internal tests of catai
+- [infrastructure/catai-install.md](infrastructure/catai-install.md): the hidden Windows installer for internal tests of CatChat Desktop
 - [infrastructure/feedback.md](infrastructure/feedback.md): the feedback Worker (Cloudflare, D1, R2)
 
 ## Plans

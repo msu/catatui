@@ -27,7 +27,8 @@ export const LIMITS = {
 };
 const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
-const APPS = ["catai", "catatui"];
+// The old names stay for reports from the old apps.
+const APPS = ["catchat-desktop", "catchat-cli", "catai", "catatui"];
 const KINDS = ["feedback", "thumbs-down", "error"];
 const PNG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 

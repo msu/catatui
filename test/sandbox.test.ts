@@ -3,11 +3,11 @@ import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { registerSandbox, sandboxOn, setSandbox } from "../src/catatui/sandbox.ts";
+import { registerSandbox, sandboxOn, setSandbox } from "../src/catchat/sandbox.ts";
 import { fakeCtx, fakePi } from "./fake-pi.ts";
 
 // The real path, like process.cwd() in pi. On macOS, tmpdir() is a symbolic link (/var -> /private/var).
-const root = realpathSync(mkdtempSync(join(tmpdir(), "catatui-sandbox-")));
+const root = realpathSync(mkdtempSync(join(tmpdir(), "catchat-sandbox-")));
 const project = join(root, "project");
 mkdirSync(project);
 writeFileSync(join(root, "secret.txt"), "x");

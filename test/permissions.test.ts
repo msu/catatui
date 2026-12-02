@@ -3,14 +3,14 @@ import { mkdtempSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { registerPermissions, setJudge } from "../src/catatui/permissions.ts";
-import { setSandbox } from "../src/catatui/sandbox.ts";
-import { saveCredential } from "../src/catatui/store.ts";
+import { registerPermissions, setJudge } from "../src/catchat/permissions.ts";
+import { setSandbox } from "../src/catchat/sandbox.ts";
+import { saveCredential } from "../src/catchat/store.ts";
 import { fakeCtx, fakePi } from "./fake-pi.ts";
 
-const project = realpathSync(mkdtempSync(join(tmpdir(), "catatui-perm-")));
-// The auto mode tests need a sign-in, and the judge writes a log. Keep both out of the real ~/.catatui.
-process.env.PI_CODING_AGENT_DIR = mkdtempSync(join(tmpdir(), "catatui-perm-agent-"));
+const project = realpathSync(mkdtempSync(join(tmpdir(), "catchat-perm-")));
+// The auto mode tests need a sign-in, and the judge writes a log. Keep both out of the real ~/.catchat.
+process.env.PI_CODING_AGENT_DIR = mkdtempSync(join(tmpdir(), "catchat-perm-agent-"));
 
 // A new permissions state for each test, so "do not ask again" choices do not leak between tests.
 // The mode and ta are for the process (they stay after a new session), so set them back to ask and off here.
@@ -52,7 +52,7 @@ test("ask: 'do not ask again' allows later changes in the project only", async (
   assert.match(t.asked[1].title, /outside the project folder/);
 });
 
-test("with no UI (catatui -p), changes and commands are blocked", async () => {
+test("with no UI (CatChat CLI -p), changes and commands are blocked", async () => {
   const s = setup([], { hasUI: false });
   assert.equal((await s.call("write", { path: "a.txt" })).block, true);
   assert.equal((await s.call("bash", { command: "ls" })).block, true);
@@ -159,7 +159,7 @@ test("/mode in RPC: the status has the mode and options as JSON, and no chat not
   registerPermissions(pi);
   const c = fakeCtx(project, { mode: "rpc" });
   await commands.get("mode").handler("plan", c.ctx);
-  const state = JSON.parse(c.status.catatui ?? "{}");
+  const state = JSON.parse(c.status.catchat ?? "{}");
   assert.equal(state.mode, "plan");
   assert.deepEqual(state.modes, ["ask", "plan", "auto", "yolo"]);
   assert.equal(c.notices.length, 0);

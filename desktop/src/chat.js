@@ -13,7 +13,7 @@ export const initialState = {
   dialogs: [], // extension_ui_request records that wait for an answer
   widgets: [], // show_widget requests (input dialogs with a "[widget] " title) that wait for an answer
   status: {}, // setStatus entries, by key
-  editorText: undefined, // set_editor_text from catatui; the input box takes it once
+  editorText: undefined, // set_editor_text from CatChat CLI; the input box takes it once
   queued: [], // messages that the student sent while the agent worked; they wait until it is done
 };
 
@@ -110,7 +110,7 @@ export function reduce(state, rec) {
     case "extension_ui_request": {
       // A widget: the chat draws it inline from the show_widget tool item, not as a dialog or a notice.
       if (rec.method === "input" && String(rec.title ?? "").startsWith(WIDGET_PREFIX)) return { ...state, widgets: [...state.widgets, rec] };
-      // editor_edit (src/catatui/editor.ts): App gives it to the open editor and answers.
+      // editor_edit (src/catchat/editor.ts): App gives it to the open editor and answers.
       if (rec.method === "input" && String(rec.title ?? "").startsWith(EDITOR_PREFIX)) return { ...state, editorReqs: [...(state.editorReqs ?? []), rec] };
       if (rec.method === "notify" && String(rec.message ?? "").startsWith(WIDGET_PREFIX)) return state;
       // show_preview (preview.ts): the side panel opens the page. No notice in the chat.
@@ -137,11 +137,11 @@ export const notice = (state, level, text, extra) => ({ ...state, items: [...sta
 
 export const closeDialog = (state, id) => ({ ...state, dialogs: state.dialogs.filter((d) => d.id !== id), widgets: state.widgets.filter((w) => w.id !== id) });
 
-// The same prefix as WIDGET_PREFIX in src/catatui/widget.ts.
+// The same prefix as WIDGET_PREFIX in src/catchat/widget.ts.
 export const WIDGET_PREFIX = "[widget] ";
-// The same prefix as EDITOR_PREFIX in src/catatui/editor.ts.
+// The same prefix as EDITOR_PREFIX in src/catchat/editor.ts.
 export const EDITOR_PREFIX = "[editor] ";
-// The same prefix as PREVIEW_PREFIX in src/catatui/preview.ts.
+// The same prefix as PREVIEW_PREFIX in src/catchat/preview.ts.
 export const PREVIEW_PREFIX = "[preview] ";
 
 // The answer in a show_widget tool result: "The student answered: <JSON>".
@@ -152,7 +152,7 @@ export function widgetAnswer(result) {
   try { return JSON.parse(m[1]); } catch { return m[1]; }
 }
 
-// Remove ANSI color codes. catatui notices use the terminal theme colors.
+// Remove ANSI color codes. CatChat CLI notices use the terminal theme colors.
 export const plain = (s) => String(s ?? "").replace(/\x1b\[[0-9;]*m/g, "");
 
 // One line that says what a tool call does, for the tool card title. Paths in the project show without the project folder.

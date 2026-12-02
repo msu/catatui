@@ -1,11 +1,11 @@
 # Feature: PowerPoint Files
 
-The `pptx_read`, `pptx_write`, and `pptx_edit` tools read, write, and change `.pptx` files. The code is in `src/catatui/pptx.ts` and `src/catatui/pptx-edit.ts`.
+The `pptx_read`, `pptx_write`, and `pptx_edit` tools read, write, and change `.pptx` files. The code is in `src/catchat/pptx.ts` and `src/catchat/pptx-edit.ts`.
 
 ## Decisions
 
 - Many students do not have Python. Without this tool, the model uses Python and python-pptx, and this fails. A student reported "sudo pip install pandas openpyxl python-pptx: command not found".
-- The tool uses pptxgenjs 4.0.1, a Node library. Node is already in the catatui install, so the student installs nothing more. pptxgenjs loads when the tool runs first, not at the catatui start.
+- The tool uses pptxgenjs 4.0.1, a Node library. Node is already in the CatChat CLI install, so the student installs nothing more. pptxgenjs loads when the tool runs first, not at the CatChat CLI start.
 - `pptx_write` writes a full deck: a list of slides. Each slide has a layout, a title, and optional speaker notes. The layouts:
   - `title`: the title and a subtitle.
   - `bullets`: the title and bullets. A bullet can have a level (a sub-bullet).

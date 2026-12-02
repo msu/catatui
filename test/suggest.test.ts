@@ -5,12 +5,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { stripTerminalSequences } from "@earendil-works/pi-tui";
-import { saveCredential } from "../src/catatui/store.ts";
-import { settingsFile, writeSetting } from "../src/catatui/settings.ts";
-import { SuggestEditor } from "../src/catatui/suggest-editor.ts";
-import { suggestOn, wantsSuggestion } from "../src/catatui/suggest.ts";
+import { saveCredential } from "../src/catchat/store.ts";
+import { settingsFile, writeSetting } from "../src/catchat/settings.ts";
+import { SuggestEditor } from "../src/catchat/suggest-editor.ts";
+import { suggestOn, wantsSuggestion } from "../src/catchat/suggest.ts";
 
-process.env.PI_CODING_AGENT_DIR = mkdtempSync(join(tmpdir(), "catatui-suggest-"));
+process.env.PI_CODING_AGENT_DIR = mkdtempSync(join(tmpdir(), "catchat-suggest-"));
 saveCredential({ access: "key", expires: Date.now() + 86_400_000 });
 
 const theme: any = { borderColor: (s: string) => s, selectList: { selectedPrefix: (s: string) => s, selectedText: (s: string) => s, description: (s: string) => s, scrollInfo: (s: string) => s, noMatch: (s: string) => s } };

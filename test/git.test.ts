@@ -5,12 +5,12 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { git, GitRefused, gitSync, repoRisk } from "../src/catatui/git.ts";
-import { clearGitHub, readGitHub, signInGitHub } from "../src/catatui/github.ts";
-import { commitPreview, registerGitTools } from "../src/catatui/gittools.ts";
+import { git, GitRefused, gitSync, repoRisk } from "../src/catchat/git.ts";
+import { clearGitHub, readGitHub, signInGitHub } from "../src/catchat/github.ts";
+import { commitPreview, registerGitTools } from "../src/catchat/gittools.ts";
 import { fakeCtx, fakePi } from "./fake-pi.ts";
 
-const tmp = (name: string) => realpathSync(mkdtempSync(join(tmpdir(), `catatui-${name}-`)));
+const tmp = (name: string) => realpathSync(mkdtempSync(join(tmpdir(), `catchat-${name}-`)));
 // The GitHub sign-in file goes to a temporary folder.
 process.env.PI_CODING_AGENT_DIR = tmp("agent");
 
@@ -60,7 +60,7 @@ test("GitHub SSH addresses become HTTPS; other SSH is not allowed", async () => 
   assert.match(r.stderr, /ssh/i);
 });
 
-test("credentials: only the catai token, and only for github.com", async () => {
+test("credentials: only the CatChat Desktop token, and only for github.com", async () => {
   const dir = await repo();
   const fill = (host: string, token?: string) => git(dir, ["credential", "fill"], { token, user: "octo", input: `protocol=https\nhost=${host}\n\n` });
   assert.match((await fill("github.com", "TKN")).stdout, /username=octo\npassword=TKN/);
@@ -80,8 +80,8 @@ async function fakeGitHub(fn: () => Promise<void>) {
     res.end(JSON.stringify(ok ? { login: "octo" } : { message: "Bad credentials" }));
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
-  process.env.CATATUI_GITHUB_API = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
-  try { await fn(); } finally { server.close(); delete process.env.CATATUI_GITHUB_API; }
+  process.env.CATCHAT_GITHUB_API = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  try { await fn(); } finally { server.close(); delete process.env.CATCHAT_GITHUB_API; }
 }
 
 test("GitHub sign-in: checks the token, saves it for the student only, and signs out", async () => {

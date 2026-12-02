@@ -7,8 +7,8 @@ const on = (channel) => (fn) => {
   return () => ipcRenderer.removeListener(channel, listener);
 };
 
-contextBridge.exposeInMainWorld("catatui", {
-  // catatui (pi RPC)
+contextBridge.exposeInMainWorld("catchat", {
+  // CatChat CLI (pi RPC)
   command: (cmd) => ipcRenderer.invoke("rpc-command", cmd),
   respond: (response) => ipcRenderer.send("ui-response", response),
   start: () => ipcRenderer.invoke("start"),

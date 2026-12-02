@@ -5,13 +5,13 @@ import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { deflateSync } from "node:zlib";
 import { test } from "node:test";
-import { auditFolder, checkDocx, checkFile, checkHtml, checkPdf, contrastOnWhite, findDocuments } from "../src/catatui/a11y.ts";
-import { registerDocumentTools } from "../src/catatui/documents.ts";
-import { parseMarkdown } from "../src/catatui/markdown.ts";
-import { registerPdfWrite, writePdf } from "../src/catatui/pdfwrite.ts";
+import { auditFolder, checkDocx, checkFile, checkHtml, checkPdf, contrastOnWhite, findDocuments } from "../src/catchat/a11y.ts";
+import { registerDocumentTools } from "../src/catchat/documents.ts";
+import { parseMarkdown } from "../src/catchat/markdown.ts";
+import { registerPdfWrite, writePdf } from "../src/catchat/pdfwrite.ts";
 import { fakeCtx, fakePi } from "./fake-pi.ts";
 
-const dir = () => realpathSync(mkdtempSync(join(tmpdir(), "catatui-a11y-")));
+const dir = () => realpathSync(mkdtempSync(join(tmpdir(), "catchat-a11y-")));
 
 // A small solid PNG, made here so the test needs no image file.
 function png(w: number, h: number): Buffer {

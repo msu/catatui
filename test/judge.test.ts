@@ -3,9 +3,9 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { JUDGE_MODEL, judge, judgeLogFile, judgeState, logJudgment, stripComments } from "../src/catatui/judge.ts";
+import { JUDGE_MODEL, judge, judgeLogFile, judgeState, logJudgment, stripComments } from "../src/catchat/judge.ts";
 
-process.env.PI_CODING_AGENT_DIR = mkdtempSync(join(tmpdir(), "catatui-judge-"));
+process.env.PI_CODING_AGENT_DIR = mkdtempSync(join(tmpdir(), "catchat-judge-"));
 
 const input = { tool: "bash", command: "npm test", request: "run the tests", project: "/p", sandbox: true, os: "macOS" };
 

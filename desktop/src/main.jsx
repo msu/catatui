@@ -14,19 +14,19 @@ class ErrorScreen extends Component {
   state = { error: undefined, form: undefined, reportError: "" };
   async report() {
     const text = `Render error in the window: ${this.state.error?.stack ?? this.state.error}${this.componentStack ? `\n\nComponents:${this.componentStack}` : ""}`;
-    const d = await window.catatui.feedbackOpen("error", undefined, { text });
+    const d = await window.catchat.feedbackOpen("error", undefined, { text });
     if (d.error) this.setState({ reportError: d.error }); else this.setState({ form: d });
   }
   static getDerivedStateFromError(error) { return { error }; }
   componentDidCatch(error, info) {
     this.componentStack = info?.componentStack ?? "";
-    console.error("catai render error:", error?.stack ?? error, this.componentStack);
+    console.error("CatChat Desktop render error:", error?.stack ?? error, this.componentStack);
   }
   render() {
     if (!this.state.error) return this.props.children;
     return (
       <div className="error-screen">
-        <h2>catai stopped because of an error</h2>
+        <h2>CatChat Desktop stopped because of an error</h2>
         <pre>{String(this.state.error?.stack ?? this.state.error)}</pre>
         <div className="error-screen-buttons">
           <ReportButton onClick={() => this.report()} />

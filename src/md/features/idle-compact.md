@@ -1,18 +1,18 @@
 # Feature: compaction while idle
 
-catatui compacts the context when the student is away, so the next prompt does not wait for a compaction. The code is in `src/catatui/idle-compact.ts`. Only the catatui command loads it (`CATATUI=1`), also in the desktop app.
+CatChat CLI compacts the context when the student is away, so the next prompt does not wait for a compaction. The code is in `src/catchat/idle-compact.ts`. Only the CatChat CLI command loads it (`CATCHAT_CLI=1`), also in the desktop app.
 
 ## Behavior
 
 - When pi is idle (`agent_settled`), a timer starts. A new prompt (`input`), a new run (`agent_start`), or a session change (`session_shutdown`) stops it.
-- When the timer ends, if pi is idle and the context is at or above the limit, catatui calls `ctx.compact()`.
+- When the timer ends, if pi is idle and the context is at or above the limit, CatChat CLI calls `ctx.compact()`.
 - During the compaction, the status `idle-compact` is "Compacting while idle...". After it, a notice gives the context percent before and after.
 - If the compaction stops, or there is nothing to compact, there is no notice. Other errors show a notice.
 - After a compaction, pi does not know the token count until the next response. So the timer does not compact again.
 
 ## Setting
 
-`idleCompaction` in `~/.catatui/catatui.json` (`settings.ts`). catatui reads the file each time pi is idle, so a change is active at once. The desktop app Settings window changes it.
+`idleCompaction` in `~/.catchat/catchat.json` (`settings.ts`). CatChat CLI reads the file each time pi is idle, so a change is active at once. The desktop app Settings window changes it.
 
 ```json
 { "idleCompaction": { "enabled": true, "minutes": 10, "percent": 50 } }
@@ -29,5 +29,5 @@ catatui compacts the context when the student is away, so the next prompt does n
 ## Decisions
 
 - The limit (50%): a compaction loses detail. Below the limit, the context is not a problem.
-- Each catai project has its own catatui process, so each idle project can compact. The limit keeps this rare.
+- Each CatChat Desktop project has its own CatChat CLI process, so each idle project can compact. The limit keeps this rare.
 - If the student does not come back, the summary request is wasted CatChat time.

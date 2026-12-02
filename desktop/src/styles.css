@@ -722,7 +722,7 @@ button.project:hover { color: var(--blue); text-decoration: underline; }
 @media (prefers-color-scheme: dark) { .recent-chip.kind-advising { background: #3a3014; } .history-icon.is-advising { background: #4a3c14; } }
 .row-with-action .new-window-btn[data-tip] { position: absolute; }
 
-/* The start screen of a chat or a project: the catai brand. */
+/* The start screen of a chat or a project: the CatChat Desktop brand. */
 .empty.brand { gap: .2rem; }
 .empty.brand img { width: 7rem; height: auto; margin-bottom: .2rem; }
 .brand-name { font-family: ui-monospace, Menlo, Consolas, monospace; font-weight: 800; font-size: 3rem; color: var(--blue); letter-spacing: .02em; line-height: 1; }

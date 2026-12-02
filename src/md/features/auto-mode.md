@@ -2,12 +2,12 @@
 
 `auto` is a mode between `ask` and `yolo`. The agent asks only when an action can do damage. A CatChat model (the judge) decides the commands that the fixed rules do not decide.
 
-- Code: `src/catatui/permissions.ts` (the decision order), `src/catatui/judge.ts` (the judge request and the log).
+- Code: `src/catchat/permissions.ts` (the decision order), `src/catchat/judge.ts` (the judge request and the log).
 - Plan and evaluation: `src/md/plans/auto-mode.md`.
 
 ## Decision order
 
-For each tool call in auto mode, catatui uses the first rule that applies.
+For each tool call in auto mode, CatChat CLI uses the first rule that applies.
 
 1. The rules of all modes: ta blocks changes, the sandbox blocks paths outside the project, and `git_clone`, `git_pull`, and `git_push` always ask.
 2. Allow:
@@ -19,7 +19,7 @@ For each tool call in auto mode, catatui uses the first rule that applies.
    - `delete`, `git_restore`, and changes outside the project;
    - the always-ask list (`alwaysAsk`): a command with more than one line, and the `RISKY` patterns: `rm`, `sudo`, `chmod`, `chown`, `curl | sh`, and `git commit`, `push`, `reset`, `rebase`, `clean`, `restore`, and `checkout --` in a shell command;
    - each command and each request that is not quiet, after outside content in this turn (see "Prompt injection").
-4. The judge: `bash`, `powershell`, `run`, `server start`, and `http` other than GET. If the judge says "allow", catatui allows the call. If not, it asks.
+4. The judge: `bash`, `powershell`, `run`, `server start`, and `http` other than GET. If the judge says "allow", CatChat CLI allows the call. If not, it asks.
 5. Ask also if the sandbox is off, if there is no CatChat sign-in, or if the judge gives an error or a timeout. Never allow on an error.
 
 The ask dialog starts with the reason, for example "The safety check wants you to look at this first."
@@ -29,7 +29,7 @@ The ask dialog starts with the reason, for example "The safety check wants you t
 - The model is `gemma4-31B-it` (`JUDGE_MODEL`), at temperature 0, with a one-word answer: "allow" or "ask". Any other answer means ask.
 - The input has a fixed shape (`judgeState`): the command, the project folder, the operating system, the sandbox state, and the last student message (500 characters at most). There are no file contents and no tool results, because these can contain prompt injection.
 - The timeout is 3 s (`JUDGE_TIMEOUT_MS`). The measured time is approximately 0.2 s (p50) and 0.3 s (p95).
-- Each decision goes to `~/.catatui/auto-log.jsonl` (`logJudgment`). catatui does not send the log.
+- Each decision goes to `~/.catchat/auto-log.jsonl` (`logJudgment`). CatChat CLI does not send the log.
 
 ## Prompt injection
 

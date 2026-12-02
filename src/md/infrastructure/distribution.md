@@ -1,5 +1,10 @@
 # Distribution
 
+> [!NOTE]
+> Branch `catchat`: the products are CatChat CLI and CatChat Desktop. The new project does not use GitHub. The install
+> scripts in `docs/`, `bin/update.js`, and this file still describe catatui on GitHub. The desktop app has build
+> scripts (`desktop/build.mjs`). See `src/md/plans/desktop-update.md`.
+
 catatui is on GitHub (`msu/catatui`). It is not on the npm registry. The install scripts are on https://catatui.cs.montana.edu.
 
 ## Branches

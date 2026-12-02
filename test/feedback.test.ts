@@ -7,34 +7,34 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-// A temp agent folder, so the tests never read the real ~/.catatui.
-process.env.PI_CODING_AGENT_DIR = realpathSync(mkdtempSync(join(tmpdir(), "catatui-feedback-")));
-const { buildReport, cleanTrace, conversationText, LIMITS, netId, sendReport } = await import("../src/catatui/feedback.ts");
-const { registerFeedback } = await import("../src/catatui/feedback-command.ts");
+// A temp agent folder, so the tests never read the real ~/.catchat.
+process.env.PI_CODING_AGENT_DIR = realpathSync(mkdtempSync(join(tmpdir(), "catchat-feedback-")));
+const { buildReport, cleanTrace, conversationText, LIMITS, netId, sendReport } = await import("../src/catchat/feedback.ts");
+const { registerFeedback } = await import("../src/catchat/feedback-command.ts");
 const { fakeCtx, fakePi } = await import("./fake-pi.ts");
 
 const cred = (user?: string) => ({ type: "oauth" as const, access: "k", refresh: "", expires: 0, user });
 
 test("buildReport: version and os, opt-in fields only when given, and the limits", () => {
-  const r = buildReport({ app: "catatui", kind: "feedback", text: "  hi  " });
+  const r = buildReport({ app: "catchat-cli", kind: "feedback", text: "  hi  " });
   assert.equal(r.v, 1);
   assert.equal(r.text, "hi");
   assert.match(r.version, /^\d+\.\d+\.\d+/);
   assert.match(r.os, /^\S+ \S+ \S+$/);
   assert.deepEqual(Object.keys(r).sort(), ["app", "kind", "os", "text", "v", "version"]);
-  const full = buildReport({ app: "catai", kind: "thumbs-down", text: "x", conversation: "c", contact: "a1b2", screenshot: "iVBORw0KGgo=", model: "m" });
+  const full = buildReport({ app: "catchat-desktop", kind: "thumbs-down", text: "x", conversation: "c", contact: "a1b2", screenshot: "iVBORw0KGgo=", model: "m" });
   assert.equal(full.contact, "a1b2");
   assert.equal(full.model, "m");
-  assert.throws(() => buildReport({ app: "catatui", kind: "feedback", text: " " }), /empty/);
-  assert.throws(() => buildReport({ app: "catatui", kind: "feedback", text: "x".repeat(LIMITS.text + 1) }), /more than 5000/);
-  assert.throws(() => buildReport({ app: "catatui", kind: "feedback", text: "x", conversation: "x".repeat(LIMITS.conversation + 1) }), /larger than 1 MB/);
-  assert.throws(() => buildReport({ app: "catatui", kind: "feedback", text: "x", contact: "no spaces" }), /NetID/);
+  assert.throws(() => buildReport({ app: "catchat-cli", kind: "feedback", text: " " }), /empty/);
+  assert.throws(() => buildReport({ app: "catchat-cli", kind: "feedback", text: "x".repeat(LIMITS.text + 1) }), /more than 5000/);
+  assert.throws(() => buildReport({ app: "catchat-cli", kind: "feedback", text: "x", conversation: "x".repeat(LIMITS.conversation + 1) }), /larger than 1 MB/);
+  assert.throws(() => buildReport({ app: "catchat-cli", kind: "feedback", text: "x", contact: "no spaces" }), /NetID/);
   const big = Buffer.alloc(LIMITS.screenshot + 1).toString("base64");
-  assert.throws(() => buildReport({ app: "catatui", kind: "feedback", text: "x", screenshot: big }), /4 MB/);
+  assert.throws(() => buildReport({ app: "catchat-cli", kind: "feedback", text: "x", screenshot: big }), /4 MB/);
 });
 
 test("netId: the part before the first _, or undefined", () => {
-  assert.equal(netId(cred("a12b345_catatui_key")), "a12b345");
+  assert.equal(netId(cred("a12b345_catchat_key")), "a12b345");
   assert.equal(netId(cred("a12b345")), "a12b345");
   assert.equal(netId(cred(undefined)), undefined);
   assert.equal(netId(cred("_x")), undefined);
@@ -82,7 +82,7 @@ test("sendReport: POST /v1/report gives the id; errors say what failed and the f
     res.end(JSON.stringify(status === 200 ? { id: "abc" } : { error: "text must be a string" }));
   });
   try {
-    const report = buildReport({ app: "catatui", kind: "feedback", text: "hello" });
+    const report = buildReport({ app: "catchat-cli", kind: "feedback", text: "hello" });
     assert.deepEqual(await sendReport(report, `${s.url}/`), { id: "abc" });
     assert.equal(seen[0].method, "POST");
     assert.equal(seen[0].url, "/v1/report");
@@ -97,7 +97,7 @@ test("sendReport: POST /v1/report gives the id; errors say what failed and the f
   } finally {
     await s.close();
   }
-  const down = await sendReport(buildReport({ app: "catatui", kind: "feedback", text: "x" }), s.url);
+  const down = await sendReport(buildReport({ app: "catchat-cli", kind: "feedback", text: "x" }), s.url);
   assert.ok("error" in down);
   assert.match(down.error, /cannot connect to the feedback server\. Check your internet connection/);
 });
@@ -150,13 +150,13 @@ test("cleanTrace: the home folder becomes ~, also in JSON Windows paths; clipped
 });
 
 test("buildReport: kind error needs the error; its text can be empty", () => {
-  const r = buildReport({ app: "catatui", kind: "error", text: "", error: "E: boom" });
+  const r = buildReport({ app: "catchat-cli", kind: "error", text: "", error: "E: boom" });
   assert.equal(r.kind, "error");
   assert.equal(r.text, "");
   assert.equal(r.error, "E: boom");
-  assert.throws(() => buildReport({ app: "catatui", kind: "error", text: "x" }), /has no error/);
-  assert.throws(() => buildReport({ app: "catatui", kind: "error", text: "", error: "x".repeat(LIMITS.error + 1) }), /64 KB/);
-  assert.throws(() => buildReport({ app: "catatui", kind: "feedback", text: "", error: "E" }), /empty/);
+  assert.throws(() => buildReport({ app: "catchat-cli", kind: "error", text: "x" }), /has no error/);
+  assert.throws(() => buildReport({ app: "catchat-cli", kind: "error", text: "", error: "x".repeat(LIMITS.error + 1) }), /64 KB/);
+  assert.throws(() => buildReport({ app: "catchat-cli", kind: "feedback", text: "", error: "E" }), /empty/);
 });
 
 test("/feedback: the last model error is the first question; attached, it makes an error report", async () => {

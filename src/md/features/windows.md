@@ -1,12 +1,12 @@
 # Feature: Windows with no Git for Windows
 
-catatui works on a Windows computer with nothing extra installed. The code is in `src/catatui/windows.ts`.
+CatChat CLI works on a Windows computer with nothing extra installed. The code is in `src/catchat/windows.ts`.
 
 ## Behavior
 
-- On Windows, catatui replaces pi's `bash` tool with pi's `powershell` tool at session start (`pi.setActiveTools`). pi's bash tool needs Git Bash. PowerShell is part of Windows.
+- On Windows, CatChat CLI replaces pi's `bash` tool with pi's `powershell` tool at session start (`pi.setActiveTools`). pi's bash tool needs Git Bash. PowerShell is part of Windows.
 - The system prompt gets a "Windows" section: use `run`, the file tools, and the git tools first. Write PowerShell, not bash.
-- `CATATUI_SHELL=bash` keeps bash, for a student who has Git Bash.
+- `CATCHAT_SHELL=bash` keeps bash, for a student who has Git Bash.
 - What works with no installed program:
   - `run`, `move`, `copy`, `delete`, `mkdir` (run.md)
   - the git tools, with dugite's git (git.md)

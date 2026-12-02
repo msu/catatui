@@ -1,7 +1,7 @@
 {
-  "name": "catatui",
+  "name": "catchat-cli",
   "version": "0.9.1",
-  "description": "MSU CatChat coding agent for the terminal, built on pi",
+  "description": "CatChat CLI: the MSU CatChat coding agent for the terminal, built on pi",
   "type": "module",
   "keywords": [
     "pi-package"
@@ -10,11 +10,12 @@
     "test": "node --test \"test/*.test.ts\" \"feedback/test/*.test.ts\""
   },
   "bin": {
-    "catatui": "bin/catatui.js"
+    "catchat": "bin/catchat.js",
+    "catatui": "bin/catchat.js"
   },
   "files": [
     "bin",
-    "src/catatui",
+    "src/catchat",
     "themes",
     "skills",
     "assets/logo.png",
@@ -22,7 +23,7 @@
   ],
   "pi": {
     "extensions": [
-      "./src/catatui/index.ts"
+      "./src/catchat/index.ts"
     ],
     "themes": [
       "./themes"

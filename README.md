@@ -1,17 +1,17 @@
-<h1><img src="assets/logo.png" alt="catatui logo" width="90" align="middle"> catatui</h1>
+<h1><img src="assets/logo.png" alt="CatChat CLI logo" width="90" align="middle"> CatChat CLI</h1>
 
 A command line agent harness for MSU students
 
-catatui is the Montana State Command Line Agent.
+CatChat CLI is the Montana State Command Line Agent.
 
 It is an AI coding agent that runs in your terminal that uses the free (for MSU students & faculty) MSU CatChat AI
 models.
 
-catatui is built as an extension on top of the excellent [pi harness](https://pi.dev).
+CatChat CLI is built as an extension on top of the excellent [pi harness](https://pi.dev).
 
-Like all coding agents, catatui can read your code, run commands, and write code for you.
+Like all coding agents, CatChat CLI can read your code, run commands, and write code for you.
 
-By default catatui runs in `ask` mode and will ask before making any changes. You can also run in `plan`, where it will
+By default CatChat CLI runs in `ask` mode and will ask before making any changes. You can also run in `plan`, where it will
 write a plan to `PLAN.md` and make no other changes. Turn off `plan` to carry out the plan. In `auto` mode, it will
 ask only when an action can do damage, and a safety check decides. You can also run it in `yolo` where it will
 not ask permission to make changes.
@@ -30,13 +30,17 @@ All of the above can be configured with the `/mode` command.
 ## What you need
 
 > [!IMPORTANT]
-> catatui requires learning the command line. If you are unfamiliar with it, please see this
+> CatChat CLI requires learning the command line. If you are unfamiliar with it, please see this
 > [Mozilla command line tutorial](https://developer.mozilla.org/en-US/docs/Learn_web_development/Getting_started/Environment_setup/Command_line).
 
 - An MSU account.
 - A connection to the MSU network to make a key. If you are not on campus, connect to the MSU VPN.
 
 ## Install
+
+> [!NOTE]
+> CatChat CLI does not have its own installer yet. The commands below install the old catatui program. See
+> `src/md/infrastructure/distribution.md`.
 
 On macOS or Linux, run this in your terminal:
 
@@ -50,14 +54,14 @@ On Windows, run this in PowerShell:
 irm https://catatui.cs.montana.edu/install.ps1 | iex
 ```
 
-The installer puts catatui and its own copy of Node.js in the `~/.catatui/app` folder. It adds the `catatui` command to
+The installer puts the program and its own copy of Node.js in the `~/.catatui/app` folder. It adds the command to
 your PATH. It does not change the Node.js that you use for other work.
 
 After the install, open a new terminal.
 
-To see your version and check for a newer version, run `catatui --version`.
+To see your version and check for a newer version, run `catchat --version`.
 
-To update catatui, run `catatui --update`. On Windows, this command shows the install command. Close catatui, then run
+To update CatChat CLI, run `catchat --update`. On Windows, this command shows the install command. Close CatChat CLI, then run
 the install command.
 
 If you use the fish shell, add `~/.catatui/app/bin` to your PATH yourself.
@@ -66,26 +70,26 @@ If you use the fish shell, add `~/.catatui/app/bin` to your PATH yourself.
 
 If you have Node.js 22 or later and git, you can use npm:
 
-- To run catatui without an install, run `npx github:msu/catatui#fall-2026`.
-- To install the `catatui` command, run `npm install -g github:msu/catatui#fall-2026`.
+- To run CatChat CLI without an install, run `npx github:msu/catatui#fall-2026`.
+- To install the `catchat` command, run `npm install -g github:msu/catatui#fall-2026`.
 
 ## First use
 
 1. Go to your project folder in the terminal.
-2. Run `catatui`.
-3. Select "Sign in with your MSU account in a browser", then press Enter. catatui opens catchat access in your browser.
-4. Sign in with your MSU account, then click "Create key". catatui gets the key and saves it.
+2. Run `catchat`.
+3. Select "Sign in with your MSU account in a browser", then press Enter. CatChat CLI opens catchat access in your browser.
+4. Sign in with your MSU account, then click "Create key". CatChat CLI gets the key and saves it.
 5. Type your question or task, then press Enter.
 
-The key is valid for 180 days. After that, catatui tells you to sign in again.
+The key is valid for 180 days. After that, CatChat CLI tells you to sign in again.
 
-If the browser sign-in does not work, select "Make a key at catchat access and paste it". catatui shows the steps.
+If the browser sign-in does not work, select "Make a key at catchat access and paste it". CatChat CLI shows the steps.
 
 If you close the sign-in with Escape, press Enter to open it again.
 
-catatui selects the model `Qwen3.8-27B`. To pick a different model, type `/model`.
+CatChat CLI selects the model `Qwen3.8-27B`. To pick a different model, type `/model`.
 
-To see the available models, run `catatui --list-models`. To see all command line options, run `catatui --help`.
+To see the available models, run `catchat --list-models`. To see all command line options, run `catchat --help`.
 
 ## Models
 
@@ -104,7 +108,7 @@ These are the CatChat models. Type `/model` to pick one.
 | `medgemma:4b`       | Google. Medical model for text and images. Not for coding.                            |
 | `Goedel-Prover-V2`  | Theorem prover (Lean). Not for general coding.                                        |
 
-CatChat can add or remove models. To see the current list, run `catatui --list-models`.
+CatChat can add or remove models. To see the current list, run `catchat --list-models`.
 
 ## Tools
 
@@ -128,9 +132,9 @@ In addition to the pi tools (read, write, edit, bash, grep, find, ls), the agent
 The write tools, `run`, `server`, and the git change tools ask before they run, in the same way as `write` and `bash`.
 `git_clone`, `git_pull`, and `git_push` always ask, also in `yolo` mode.
 
-catatui comes with its own git, so you do not need to install git. The git tools do not run git hooks, and they do not
-use your SSH keys or your other GitHub sign-ins. To push to GitHub, make a token for catatui with `/github login`.
-A GitHub address that starts with `git@github.com:` works too. Other SSH servers do not work in catatui.
+CatChat CLI comes with its own git, so you do not need to install git. The git tools do not run git hooks, and they do not
+use your SSH keys or your other GitHub sign-ins. To push to GitHub, make a token for CatChat CLI with `/github login`.
+A GitHub address that starts with `git@github.com:` works too. Other SSH servers do not work in CatChat CLI.
 
 On Windows, the agent uses PowerShell, not bash, so you do not need Git for Windows.
 
@@ -138,7 +142,7 @@ On Windows, the agent uses PowerShell, not bash, so you do not need Git for Wind
 
 | Command           | Use                                                                                              |
 |-------------------|--------------------------------------------------------------------------------------------------|
-| `/help`           | Show what catatui can do, with example prompts                                                   |
+| `/help`           | Show what CatChat CLI can do, with example prompts                                                   |
 | `/mode`           | Pick the mode. Turn teaching assistant, the sandbox, and Simplified Technical English on or off. |
 | `/undo`           | Put back the files that the agent changed for your last request                                  |
 | `/model`          | Pick a CatChat model                                                                             |
@@ -146,10 +150,10 @@ On Windows, the agent uses PowerShell, not bash, so you do not need Git for Wind
 | `/suggest`        | Turn the suggestions in the message box on or off. Tab accepts a suggestion.                     |
 | `/catchat`        | Show your sign-in status and get the model list again                                            |
 | `/catchat login`  | Sign in to CatChat and get a new key                                                             |
-| `/catchat logout` | Sign out of CatChat and stop catatui                                                             |
+| `/catchat logout` | Sign out of CatChat and stop CatChat CLI                                                             |
 | `/github`         | Show your GitHub sign-in for the git tools                                                       |
-| `/github login`   | Make a GitHub token for catatui and paste it                                                     |
-| `/github logout`  | Remove the GitHub token from catatui                                                             |
+| `/github login`   | Make a GitHub token for CatChat CLI and paste it                                                     |
+| `/github logout`  | Remove the GitHub token from CatChat CLI                                                             |
 | `/hotkeys`        | Show the keyboard keys                                                                           |
 
 To stop the agent while it works, press Escape.
@@ -163,7 +167,7 @@ line. Press Escape to close.
 
 | Mode   | What the agent does                                                                                |
 |--------|----------------------------------------------------------------------------------------------------|
-| `ask`  | The agent will ask before each file change, command and http request. catatui starts in this mode. |
+| `ask`  | The agent will ask before each file change, command and http request. CatChat CLI starts in this mode. |
 | `plan` | Planning mode. The model will write a plan file (`PLAN.md`) for work but make no changes.          |
 | `auto` | The agent will ask only when an action can do damage. A safety check decides. Needs the sandbox.   |
 | `yolo` | The agent will make changes without asking you to approve them. Use this mode with care.           |
@@ -176,18 +180,18 @@ line. Press Escape to close.
 
 `ta` works in all modes. When `ta` is on, the agent cannot change files, also in `yolo` mode.
 
-In `ask` mode, you can select "do not ask again" for some actions. This choice lasts until catatui stops.
+In `ask` mode, you can select "do not ask again" for some actions. This choice lasts until CatChat CLI stops.
 
 Some commands always ask, for example `rm`, `sudo`, `git push`, `npx`, and commands with `&&`, `;`, or `|`.
 
 ## Sandbox
 
-The agent can use only the files in the folder where you start catatui. This is the sandbox.
+The agent can use only the files in the folder where you start CatChat CLI. This is the sandbox.
 
 To let the agent use other folders, do one of these steps:
 
 - Type `/mode`, then turn off `sandbox`.
-- Start catatui with `catatui --no-sandbox`.
+- Start CatChat CLI with `catchat --no-sandbox`.
 
 The sandbox is not complete protection. A command can get around it. Read each command before you allow it.
 
@@ -196,11 +200,11 @@ The sandbox is not complete protection. A command can get around it. Read each c
 The agent writes in Simplified Technical English. It uses short sentences and simple words. This makes the answers
 easier to read, also for non-native English speakers.
 
-To turn it off, type `/mode`, then turn off `ste`. catatui keeps this choice for the next start.
+To turn it off, type `/mode`, then turn off `ste`. CatChat CLI keeps this choice for the next start.
 
 ## Undo
 
-If you do not like the agent's changes, type `/undo`. catatui shows the files that it will put back, then asks you to
+If you do not like the agent's changes, type `/undo`. CatChat CLI shows the files that it will put back, then asks you to
 confirm.
 
 Each `/undo` goes back one request.
@@ -208,7 +212,7 @@ Each `/undo` goes back one request.
 `/undo` has these limits:
 
 - It does not undo changes from commands, for example `npm install` or `rm`, or from the git tools.
-- It works only until catatui stops.
+- It works only until CatChat CLI stops.
 
 Use git to keep your work safe. Ask the agent to commit your work.
 
@@ -217,8 +221,8 @@ Use git to keep your work safe. Ask the agent to commit your work.
 | Problem                             | Cause                                       | Fix                                                                              |
 |-------------------------------------|---------------------------------------------|----------------------------------------------------------------------------------|
 | The CatChat key page does not load. | The key page works only on the MSU network. | Connect to the MSU VPN, then try again.                                          |
-| catatui cannot connect to CatChat.  | A network problem, or CatChat is down.      | Check your network connection. If the problem continues, connect to the MSU VPN. |
+| CatChat CLI cannot connect to CatChat.  | A network problem, or CatChat is down.      | Check your network connection. If the problem continues, connect to the MSU VPN. |
 | The agent gives a bad answer.       | Some models are weaker.                     | Type `/model` and pick `Qwen3.8-27B`.                                            |
 | You want to sign in again.          | Your key is old or wrong.                   | Type `/catchat login`.                                                           |
 
-catatui keeps its settings and sessions in the `~/.catatui` folder.
+CatChat CLI keeps its settings and sessions in the `~/.catchat` folder.

@@ -5,11 +5,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import JSZip from "jszip";
-import { registerPptxTools } from "../src/catatui/pptx.ts";
-import { CHANGE_TOOLS } from "../src/catatui/config.ts";
+import { registerPptxTools } from "../src/catchat/pptx.ts";
+import { CHANGE_TOOLS } from "../src/catchat/config.ts";
 import { fakePi } from "./fake-pi.ts";
 
-const tmp = () => realpathSync(mkdtempSync(join(tmpdir(), "catatui-pptx-")));
+const tmp = () => realpathSync(mkdtempSync(join(tmpdir(), "catchat-pptx-")));
 // A 1 x 1 PNG.
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
 
@@ -119,7 +119,7 @@ test("pptx_read: not a deck gives a clear error; pptx_read is a read tool", asyn
   zip.file("word/document.xml", "<x/>");
   writeFileSync(join(dir, "doc.pptx"), await zip.generateAsync({ type: "nodebuffer" }));
   await assert.rejects(read(dir, "doc.pptx"), /not a PowerPoint \.pptx file/);
-  const { READ_TOOLS } = await import("../src/catatui/config.ts");
+  const { READ_TOOLS } = await import("../src/catchat/config.ts");
   assert.ok(READ_TOOLS.includes("pptx_read"));
 });
 
@@ -168,7 +168,7 @@ test("pptx_edit: replace text keeps the run format, also across runs; errors for
 });
 
 test("replaceInXml: a match across two runs goes in the first run", async () => {
-  const { replaceInXml } = await import("../src/catatui/pptx-edit.ts");
+  const { replaceInXml } = await import("../src/catchat/pptx-edit.ts");
   const xml = '<a:p><a:r><a:rPr b="1"/><a:t>Hel</a:t></a:r><a:r><a:rPr i="1"/><a:t>lo world</a:t></a:r></a:p>';
   const r = replaceInXml(xml, "Hello", "Bye", false);
   assert.equal(r.count, 1);

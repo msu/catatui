@@ -4,22 +4,22 @@ import { existsSync, mkdtempSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { registerAdvising } from "../src/catatui/advising.ts";
-import { CLASSES, grade, registerClasses, summaries, TERM, upcoming } from "../src/catatui/classes.ts";
-import catatui from "../src/catatui/index.ts";
-import { registerWindows } from "../src/catatui/windows.ts";
+import { registerAdvising } from "../src/catchat/advising.ts";
+import { CLASSES, grade, registerClasses, summaries, TERM, upcoming } from "../src/catchat/classes.ts";
+import catchat from "../src/catchat/index.ts";
+import { registerWindows } from "../src/catchat/windows.ts";
 import { fakeCtx, fakePi } from "./fake-pi.ts";
 
 const APP_TOOLS = ["new_project", "show_widget", "show_preview", "open_view"];
 
 async function toolsWith(env: Record<string, string>) {
-  const keys = ["CATAI", "CATAI_DEMO", "CATATUI_ADVISING", "CATATUI_CLASSES", "CATATUI_CLASS"];
+  const keys = ["CATCHAT_DESKTOP", "CATCHAT_DEMO", "CATCHAT_ADVISING", "CATCHAT_CLASSES", "CATCHAT_CLASS"];
   const old = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
   for (const k of keys) delete process.env[k];
   Object.assign(process.env, env);
   try {
     const { pi, tools } = fakePi();
-    await catatui(pi);
+    await catchat(pi);
     return [...tools.keys()];
   } finally {
     for (const k of keys) if (old[k] === undefined) delete process.env[k]; else process.env[k] = old[k];
@@ -34,17 +34,17 @@ test("the CLI does not load the app-only tools", async () => {
   assert.equal(tools.some((t) => t.startsWith("advising_") || t.startsWith("class")), false);
 });
 
-test("CATAI=1 loads the app-only tools; open_view (Advising and Classes) only with CATAI_DEMO=1", async () => {
-  const tools = await toolsWith({ CATAI: "1" });
+test("CATCHAT_DESKTOP=1 loads the app-only tools; open_view (Advising and Classes) only with CATCHAT_DEMO=1", async () => {
+  const tools = await toolsWith({ CATCHAT_DESKTOP: "1" });
   for (const t of APP_TOOLS.filter((x) => x !== "open_view")) assert.ok(tools.includes(t), t);
   assert.equal(tools.includes("open_view"), false);
-  assert.ok((await toolsWith({ CATAI: "1", CATAI_DEMO: "1" })).includes("open_view"));
+  assert.ok((await toolsWith({ CATCHAT_DESKTOP: "1", CATCHAT_DEMO: "1" })).includes("open_view"));
 });
 
 test("the area variables load the advising and classes tools", async () => {
-  assert.ok((await toolsWith({ CATATUI_ADVISING: "1" })).includes("advising_submit_plan"));
-  assert.ok((await toolsWith({ CATATUI_CLASSES: "1" })).includes("classes_deadlines"));
-  const one = await toolsWith({ CATATUI_CLASS: "CSCI 305" });
+  assert.ok((await toolsWith({ CATCHAT_ADVISING: "1" })).includes("advising_submit_plan"));
+  assert.ok((await toolsWith({ CATCHAT_CLASSES: "1" })).includes("classes_deadlines"));
+  const one = await toolsWith({ CATCHAT_CLASS: "CSCI 305" });
   assert.ok(one.includes("class_assignments"));
   assert.equal(one.includes("classes_deadlines"), false);
 });
@@ -105,7 +105,7 @@ test("advising: the transcript has a GPA, and the requirements have a status", a
 });
 
 test("advising_submit_plan: No saves nothing; Send saves a copy with warnings", async () => {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), "catatui-advising-")));
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "catchat-advising-")));
   const { pi, tools } = fakePi();
   registerAdvising(pi);
   const params = { terms: [{ term: "Spring 2027", courses: ["CSCI 476", "CSCI 127"] }] };
@@ -121,12 +121,12 @@ test("advising_submit_plan: No saves nothing; Send saves a copy with warnings", 
   assert.ok(out.warnings.includes("CSCI 127 is already complete."));
 });
 
-test("Windows: bash becomes powershell, and the prompt says so; CATATUI_SHELL=bash keeps bash", async () => {
+test("Windows: bash becomes powershell, and the prompt says so; CATCHAT_SHELL=bash keeps bash", async () => {
   const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
   Object.defineProperty(process, "platform", { value: "win32" });
   try {
     for (const [shell, want] of [[undefined, ["read", "edit", "powershell"]], ["bash", ["read", "bash", "edit"]]] as const) {
-      if (shell) process.env.CATATUI_SHELL = shell; else delete process.env.CATATUI_SHELL;
+      if (shell) process.env.CATCHAT_SHELL = shell; else delete process.env.CATCHAT_SHELL;
       let active = ["read", "bash", "edit"];
       const { pi, fire } = fakePi();
       pi.getActiveTools = () => active;
@@ -140,6 +140,6 @@ test("Windows: bash becomes powershell, and the prompt says so; CATATUI_SHELL=ba
     }
   } finally {
     Object.defineProperty(process, "platform", platform);
-    delete process.env.CATATUI_SHELL;
+    delete process.env.CATCHAT_SHELL;
   }
 });

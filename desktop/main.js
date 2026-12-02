@@ -1,7 +1,7 @@
-// catatui desktop: Electron main process.
-// - Starts catatui in pi RPC mode as a child process, with Electron's own Node (ELECTRON_RUN_AS_NODE).
+// CatChat Desktop: Electron main process.
+// - Starts CatChat CLI in pi RPC mode as a child process, with Electron's own Node (ELECTRON_RUN_AS_NODE).
 // - Does the CatChat sign-in itself, because RPC mode has no /login. It uses the same code as the CLI
-//   (src/catatui/auth.ts and store.ts), loaded with jiti.
+//   (src/catchat/auth.ts and store.ts), loaded with jiti.
 // The renderer talks to this file through preload.cjs. See ../src/md/features/desktop.md.
 
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, protocol, screen, shell } from "electron";
@@ -15,37 +15,49 @@ import { REMOVED, redactSession } from "./redact.js";
 import { detectWebApp, isLocalUrl } from "./webapp.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-// The catatui package: bin/catatui.js, src/catatui, and node_modules (pi, jiti, dugite).
-// In development it is the repository. The catai installers (docs/catai/install.ps1, install.sh) write root.json with the
-// installed catatui package, so the app and the catatui command use the same files.
-const ROOT = (() => { try { return JSON.parse(readFileSync(join(HERE, "root.json"), "utf8")).root; } catch { return join(HERE, ".."); } })();
-// The catatui CLI.
-const CATATUI_BIN = join(ROOT, "bin", "catatui.js");
+// The CatChat CLI package: bin/catchat.js, src/catchat, and node_modules (pi, jiti, dugite).
+// - The old installers (docs/catai/install.ps1, install.sh) write root.json with the installed package.
+// - A packaged app (build.mjs) has the package in its resources folder: <resources>/cli.
+// - In development it is the repository.
+const ROOT = (() => {
+  try { return JSON.parse(readFileSync(join(HERE, "root.json"), "utf8")).root; } catch {}
+  if (app.isPackaged) return join(process.resourcesPath, "cli");
+  return join(HERE, "..");
+})();
+// The CatChat CLI program.
+const CATCHAT_BIN = join(ROOT, "bin", "catchat.js");
 
-// The same folder as bin/catatui.js. Set it before store.ts reads it.
-process.env.PI_CODING_AGENT_DIR ??= join(homedir(), ".catatui");
+// The first start after catai: copy ~/.catatui and rename Documents/catai (bin/migrate.js). Before the env is set.
+if (!process.env.PI_CODING_AGENT_DIR) {
+  try {
+    const { migrate } = await import(pathToFileURL(join(ROOT, "bin", "migrate.js")).href);
+    for (const line of migrate()) console.log(`CatChat Desktop: ${line}`);
+  } catch (e) { console.error(`CatChat Desktop could not move the old catai files: ${e.message}`); }
+}
+// The same folder as bin/catchat.js. Set it before store.ts reads it.
+process.env.PI_CODING_AGENT_DIR ??= join(homedir(), ".catchat");
 
 // Load the TypeScript sign-in code from the CLI.
-// jiti comes with pi, so npm can put it in different folders: in catatui, in pi, or next to catatui.
+// jiti comes with pi, so npm can put it in different folders: in CatChat CLI, in pi, or next to CatChat CLI.
 const JITI = [
   join(ROOT, "node_modules", "jiti"),
   join(ROOT, "node_modules", "@earendil-works", "pi-coding-agent", "node_modules", "jiti"),
   join(ROOT, "..", "jiti"),
 ].map((dir) => join(dir, "lib", "jiti.mjs")).find((file) => existsSync(file));
-if (!JITI) throw new Error(`catai cannot find jiti in the catatui package (${ROOT}). Install catai again.`);
+if (!JITI) throw new Error(`CatChat Desktop cannot find jiti in the CatChat CLI package (${ROOT}). Install CatChat Desktop again.`);
 const { createJiti } = await import(pathToFileURL(JITI).href);
 const jiti = createJiti(import.meta.url);
-const auth = await jiti.import(join(ROOT, "src", "catatui", "auth.ts"));
-const store = await jiti.import(join(ROOT, "src", "catatui", "store.ts"));
-const { CHANGE_TOOLS, CATCHAT_API, DEFAULT_MODEL, toolPaths } = await jiti.import(join(ROOT, "src", "catatui", "config.ts"));
+const auth = await jiti.import(join(ROOT, "src", "catchat", "auth.ts"));
+const store = await jiti.import(join(ROOT, "src", "catchat", "store.ts"));
+const { CHANGE_TOOLS, CATCHAT_API, DEFAULT_MODEL, toolPaths } = await jiti.import(join(ROOT, "src", "catchat", "config.ts"));
 // git from the dugite package (git.ts), with the safety settings. The student does not need to install git.
-const { gitSync, git: gitAsync } = await jiti.import(join(ROOT, "src", "catatui", "git.ts"));
-// The catai GitHub sign-in (a pasted token) for the git tools.
-const github = await jiti.import(join(ROOT, "src", "catatui", "github.ts"));
+const { gitSync, git: gitAsync } = await jiti.import(join(ROOT, "src", "catchat", "git.ts"));
+// The CatChat Desktop GitHub sign-in (a pasted token) for the git tools.
+const github = await jiti.import(join(ROOT, "src", "catchat", "github.ts"));
 // The mock class data (classes.ts), for the Classes panels.
-const classesData = await jiti.import(join(ROOT, "src", "catatui", "classes.ts"));
+const classesData = await jiti.import(join(ROOT, "src", "catchat", "classes.ts"));
 // The feedback client (feedback.ts), for Help > Send Feedback and Report this error.
-const feedback = await jiti.import(join(ROOT, "src", "catatui", "feedback.ts"));
+const feedback = await jiti.import(join(ROOT, "src", "catchat", "feedback.ts"));
 
 // pi itself, for the session lists. Load it only when the app needs it, because it is large.
 let piModule;
@@ -53,16 +65,16 @@ const pi = async () => (piModule ??= await import(pathToFileURL(join(ROOT, "node
 
 const isFolder = (p) => { try { return statSync(p).isDirectory(); } catch { return false; } };
 
-// Chats: each chat has its own folder under Documents/catai/Chats. The student does not see these folders.
+// Chats: each chat has its own folder under Documents/CatChat/Chats. The student does not see these folders.
 // A chat is a project in a hidden folder: the same tools, but the app shows no file tree.
-const CHATS_ROOT = join(homedir(), "Documents", "catai", "Chats");
+const CHATS_ROOT = join(homedir(), "Documents", "CatChat", "Chats");
 const inside = (root, p) => !!p && (p === root || p.startsWith(`${root}/`) || p.startsWith(`${root}\\`));
 const isPlainChat = (p) => inside(CHATS_ROOT, p);
-// Advising: one folder for all advising sessions. catatui starts there with the advisor prompt and tools (advising.ts).
-const ADVISING_ROOT = join(homedir(), "Documents", "catai", "Advising");
+// Advising: one folder for all advising sessions. CatChat CLI starts there with the advisor prompt and tools (advising.ts).
+const ADVISING_ROOT = join(homedir(), "Documents", "CatChat", "Advising");
 const isAdvising = (p) => inside(ADVISING_ROOT, p);
 // Classes: the overview session is the Classes folder. Each class chat is a folder in it, for example "CSCI 305".
-const CLASSES_ROOT = join(homedir(), "Documents", "catai", "Classes");
+const CLASSES_ROOT = join(homedir(), "Documents", "CatChat", "Classes");
 const isClasses = (p) => inside(CLASSES_ROOT, p);
 // A chat, an advising session, and a class session have no file tree and no path row. Projects are all other folders.
 const isChat = (p) => isPlainChat(p) || isAdvising(p) || isClasses(p);
@@ -70,14 +82,14 @@ const isChat = (p) => isPlainChat(p) || isAdvising(p) || isClasses(p);
 const DEMO = process.argv.includes("--demo-mode");
 const isDemoArea = (p) => isAdvising(p) || isClasses(p);
 // The mock student profile (account menu) for the demo.
-const profileData = await jiti.import(join(ROOT, "src", "catatui", "profile.ts"));
-const settings = await jiti.import(join(ROOT, "src", "catatui", "settings.ts"));
-const suggestion = await jiti.import(join(ROOT, "src", "catatui", "suggest.ts"));
-const idleCompact = await jiti.import(join(ROOT, "src", "catatui", "idle-compact.ts"));
+const profileData = await jiti.import(join(ROOT, "src", "catchat", "profile.ts"));
+const settings = await jiti.import(join(ROOT, "src", "catchat", "settings.ts"));
+const suggestion = await jiti.import(join(ROOT, "src", "catchat", "suggest.ts"));
+const idleCompact = await jiti.import(join(ROOT, "src", "catchat", "idle-compact.ts"));
 // The grid of an .xlsx file in the side panel (excelGrid). exceljs loads only when the student opens a workbook.
-const excel = await jiti.import(join(ROOT, "src", "catatui", "excel.ts"));
+const excel = await jiti.import(join(ROOT, "src", "catchat", "excel.ts"));
 // The "New" submenu of the tree: the kinds of files and their start content (newfile.ts).
-const newfile = await jiti.import(join(ROOT, "src", "catatui", "newfile.ts"));
+const newfile = await jiti.import(join(ROOT, "src", "catchat", "newfile.ts"));
 const kindOf = (p) => (isAdvising(p) ? "advising" : p === CLASSES_ROOT ? "classes" : isClasses(p) ? "class" : isPlainChat(p) ? "chat" : "project");
 
 // A folder for a new chat. If the newest chat folder is empty and has no chat yet, use it again,
@@ -102,7 +114,7 @@ async function newChatFolder() {
 
 // ---- windows ----
 // Each window shows one chat, project, or advising session. Each window has a context:
-// { win, project, child (its catatui process), changed (the files the agent changed), modeRestored, menuState,
+// { win, project, child (its CatChat CLI process), changed (the files the agent changed), modeRestored, menuState,
 //   openSession (a session to open after the start) }. A folder is open in one window only.
 /** @type {Map<number, any>} */
 const windows = new Map();
@@ -111,7 +123,7 @@ const windowFor = (folder) => [...windows.values()].find((c) => c.project === fo
 // snapshotWin: in a snapshot test the windows are hidden, so no window has focus. The menu goes to the snapshot window.
 let snapshotWin;
 const focusedCtx = () => windows.get((BrowserWindow.getFocusedWindow() ?? (snapshotWin?.isDestroyed() ? undefined : snapshotWin))?.webContents.id) ?? [...windows.values()].at(-1);
-const titleFor = (p) => (isAdvising(p) ? "catai - Advising" : p === CLASSES_ROOT ? "catai - Classes" : isClasses(p) ? `catai - ${basename(p)}` : isChat(p) ? "catai - Chat" : p ? `catai - ${basename(p)}` : "catai");
+const titleFor = (p) => (isAdvising(p) ? "CatChat - Advising" : p === CLASSES_ROOT ? "CatChat - Classes" : isClasses(p) ? `CatChat - ${basename(p)}` : isChat(p) ? "CatChat - Chat" : p ? `CatChat - ${basename(p)}` : "CatChat Desktop");
 let nextId = 1;
 /** @type {Map<string, (r: unknown) => void>} */
 const pending = new Map();
@@ -281,8 +293,8 @@ ipcMain.handle("file-menu", (e, path, opts) => new Promise((done) => {
     // A folder, or a PDF, Word, or HTML file: the agent checks the documents and offers to fix them.
     ...(opts?.canAudit ? [{ label: "Audit accessibility", click: () => { picked = "audit"; } }, { type: "separator" }] : []),
     ...(opts?.folder ? [] : [
-      // The same actions as the file buttons in the app (FileButtons). "Open" opens the file in catai (the editor,
-      // or a read-only view). "Open in Excel" (Word, PowerPoint) or "Open in Default App" opens it outside catai.
+      // The same actions as the file buttons in the app (FileButtons). "Open" opens the file in CatChat Desktop (the editor,
+      // or a read-only view). "Open in Excel" (Word, PowerPoint) or "Open in Default App" opens it outside CatChat Desktop.
       { label: "Open", click: () => { picked = "view"; } },
       { label: openInLabel(full), click: () => shell.openPath(full) },
       ...(opts?.canLaunch ? [{ label: "Launch", click: () => { picked = "launch"; } }] : []),
@@ -308,7 +320,7 @@ ipcMain.handle("file-menu", (e, path, opts) => new Promise((done) => {
 async function trashItem(c, rel) {
   const full = resolve(c.project, rel);
   const r = relative(c.project, full);
-  if (!r || r.startsWith("..") || isAbsolute(r) || !existsSync(full)) return { error: "catai can delete only items in the project." };
+  if (!r || r.startsWith("..") || isAbsolute(r) || !existsSync(full)) return { error: "CatChat Desktop can delete only items in the project." };
   const folder = statSync(full).isDirectory();
   const bin = process.platform === "win32" ? "Recycle Bin" : "Trash";
   const { response } = await dialog.showMessageBox(c.win, {
@@ -320,12 +332,12 @@ async function trashItem(c, rel) {
     cancelId: 0,
   });
   if (response !== 1) return { cancelled: true };
-  try { await shell.trashItem(full); } catch (err) { return { error: `catai could not delete ${basename(full)}: ${err.message}` }; }
+  try { await shell.trashItem(full); } catch (err) { return { error: `CatChat Desktop could not delete ${basename(full)}: ${err.message}` }; }
   return { path: r.split(sep).join("/") };
 }
 ipcMain.handle("file-trash", (e, path) => { const c = ctxOf(e); return c?.project ? trashItem(c, path) : { error: "No project is open." }; });
 
-// The name of "open outside catai": the app for Office files, else the default app of the computer.
+// The name of "open outside CatChat Desktop": the app for Office files, else the default app of the computer.
 const OPEN_IN = { xlsx: "Excel", xls: "Excel", csv: "Excel", docx: "Word", doc: "Word", pptx: "PowerPoint", ppt: "PowerPoint" };
 const openInLabel = (full) => `Open in ${OPEN_IN[full.split(".").pop().toLowerCase()] ?? "Default App"}`;
 
@@ -336,7 +348,7 @@ function openTerminal(dir) {
   if (process.platform === "darwin") child = spawn("open", ["-a", "Terminal", dir], opts);
   else if (process.platform === "win32") child = spawn("cmd.exe", ["/c", "start", "", "powershell.exe", "-NoExit"], opts);
   else child = spawn("x-terminal-emulator", [], opts);
-  child.on("error", (e) => dialog.showErrorBox("catai", `catai could not open a terminal: ${e.message}`));
+  child.on("error", (e) => dialog.showErrorBox("CatChat Desktop", `CatChat Desktop could not open a terminal: ${e.message}`));
   child.unref();
 }
 
@@ -348,7 +360,7 @@ ipcMain.handle("file-new", async (e, dirPath, name, kind) => {
   const relDir = relative(project, dir);
   if (relDir.startsWith("..") || isAbsolute(relDir)) return { error: "The folder is not in the project." };
   const k = newfile.newKind(kind);
-  if (!k) return { error: `catai cannot make a file of the kind "${kind}".` };
+  if (!k) return { error: `CatChat Desktop cannot make a file of the kind "${kind}".` };
   const file = newfile.newFileName(name, k);
   if (!file) return { error: "Type a name." };
   const full = join(dir, file);
@@ -356,7 +368,7 @@ ipcMain.handle("file-new", async (e, dirPath, name, kind) => {
   try {
     if (k.kind === "folder") mkdirSync(full, { recursive: true });
     else { mkdirSync(dir, { recursive: true }); writeFileSync(full, await newfile.newFileContent(k.kind, file), { flag: "wx" }); }
-  } catch (err) { return { error: `catai could not make ${file}: ${err.message}` }; }
+  } catch (err) { return { error: `CatChat Desktop could not make ${file}: ${err.message}` }; }
   return { path: relative(project, full).split("\\").join("/"), folder: k.kind === "folder" };
 });
 
@@ -373,7 +385,7 @@ ipcMain.handle("file-move", (e, from, toDir) => {
   if (dest === src) return { same: true };
   if (dir === src || dir.startsWith(src + sep)) return { error: "A folder cannot move into itself." };
   if (existsSync(dest)) return { error: `${basename(src)} is in that folder already.` };
-  try { renameSync(src, dest); } catch (err) { return { error: `catai could not move ${basename(src)}: ${err.message}` }; }
+  try { renameSync(src, dest); } catch (err) { return { error: `CatChat Desktop could not move ${basename(src)}: ${err.message}` }; }
   const rel = (p) => relative(project, p).split(sep).join("/");
   return { from: rel(src), to: rel(dest) };
 });
@@ -392,7 +404,7 @@ ipcMain.handle("git-init", async (e) => {
     type: "question",
     message: "Initialize Git in this project?",
     detail: "Git keeps versions of your files. Then you can see your changes, commit (save a version), and roll back a file. " +
-      "catai adds a hidden .git folder, and a .gitignore file if there is none. Nothing else changes.",
+      "CatChat Desktop adds a hidden .git folder, and a .gitignore file if there is none. Nothing else changes.",
     buttons: ["Initialize Git", "Cancel"], defaultId: 0, cancelId: 1,
   });
   if (r.response !== 0) return { cancelled: true };
@@ -449,7 +461,7 @@ async function rollBack(c, rel) {
     }
     return true;
   } catch (e) {
-    dialog.showErrorBox("Roll back failed", `catai could not roll back ${rel}: ${e.message}`);
+    dialog.showErrorBox("Roll back failed", `CatChat Desktop could not roll back ${rel}: ${e.message}`);
     return false;
   }
 }
@@ -468,7 +480,7 @@ ipcMain.handle("file-read", async (e, path) => {
   if (mime && data.length <= MAX_IMAGE_BYTES) return { size: data.length, image: `data:${mime};base64,${data.toString("base64")}` };
   if (/\.xlsx$/i.test(full)) {
     try { return { size: data.length, sheets: await excel.excelGrid(full), full }; }
-    catch (err) { return { size: data.length, binary: true, full, error: `catai cannot read this workbook: ${err.message}` }; }
+    catch (err) { return { size: data.length, binary: true, full, error: `CatChat Desktop cannot read this workbook: ${err.message}` }; }
   }
   if (isBinary(data)) return { size: data.length, binary: true, full };
   if (data.length > MAX_SIDE_BYTES) return { size: data.length, big: true, full };
@@ -483,11 +495,11 @@ ipcMain.handle("file-write", (e, path, text, expected) => {
   const full = resolve(project, path);
   const rel = relative(project, full);
   if (!rel || rel.startsWith("..") || isAbsolute(rel)) return { error: "The file is not in the project." };
-  if (typeof text !== "string") return { error: "catai can save only text." };
+  if (typeof text !== "string") return { error: "CatChat Desktop can save only text." };
   const disk = readOrNull(full);
-  if (disk && isBinary(disk)) return { error: "catai cannot save this file as text." };
+  if (disk && isBinary(disk)) return { error: "CatChat Desktop cannot save this file as text." };
   if ((disk?.toString("utf8") ?? "") !== expected) return { conflict: true, text: disk?.toString("utf8") };
-  try { writeFileSync(full, text); } catch (err) { return { error: `catai could not save ${basename(full)}: ${err.message}` }; }
+  try { writeFileSync(full, text); } catch (err) { return { error: `CatChat Desktop could not save ${basename(full)}: ${err.message}` }; }
   return { ok: true };
 });
 
@@ -532,7 +544,7 @@ ipcMain.handle("file-import", (e, full, toDir) => {
   const r = relative(project, full);
   if (r && !r.startsWith("..") && !isAbsolute(r)) return { path: rel(full), inside: true };
   const up = relative(full, project);
-  if (r === "" || (!up.startsWith("..") && !isAbsolute(up))) return { error: `catai cannot copy ${basename(full)}: the project is in it.` };
+  if (r === "" || (!up.startsWith("..") && !isAbsolute(up))) return { error: `CatChat Desktop cannot copy ${basename(full)}: the project is in it.` };
   const dir = resolve(project, toDir ?? "");
   const d = relative(project, dir);
   if (d.startsWith("..") || isAbsolute(d)) return { error: "The folder is not in the project." };
@@ -542,7 +554,7 @@ ipcMain.handle("file-import", (e, full, toDir) => {
   let dest = join(dir, basename(full));
   for (let i = 1; existsSync(dest); i++) dest = join(dir, `${stem} copy${i > 1 ? ` ${i}` : ""}${ext}`);
   try { cpSync(full, dest, { recursive: true, errorOnExist: true, force: false }); }
-  catch (err) { return { error: `catai could not copy ${basename(full)}: ${err.message}` }; }
+  catch (err) { return { error: `CatChat Desktop could not copy ${basename(full)}: ${err.message}` }; }
   return { path: rel(dest), copied: true, folder: statSync(dest).isDirectory() };
 });
 
@@ -595,29 +607,29 @@ ipcMain.handle("changed-files", (e) => {
   return files;
 });
 
-// ---- catatui child process ----
+// ---- CatChat CLI child process ----
 
-// The catatui processes, by folder. catatui cannot change its folder, so each chat and project has its own process.
+// The CatChat CLI processes, by folder. CatChat CLI cannot change its folder, so each chat and project has its own process.
 // Each window has one active process (its `child`). When a window moves to another folder, the old process stays
 // (parked), so a switch back is fast. The app also starts a process in advance for the folder of the one-click
 // switch. At most POOL_PARKED processes are parked. The oldest parked one stops first.
 // Each entry: { folder, proc, changed (the files the agent changed), status (the last setStatus per key),
-// key (the CatChat key at the start), ready (resolves when catatui answers), used (time) }.
+// key (the CatChat key at the start), ready (resolves when CatChat CLI answers), used (time) }.
 const POOL_PARKED = 2;
 const ownerOf = (proc) => [...windows.values()].find((c) => c.child === proc);
 /** @type {Map<string, any>} */
 const pool = new Map();
 
-// Start catatui in a folder. Read stdout as JSONL: split only on LF (see pi docs/rpc.md, Framing).
+// Start CatChat CLI in a folder. Read stdout as JSONL: split only on LF (see pi docs/rpc.md, Framing).
 // Events go to the renderer only from the active process. The setStatus events are kept for each process,
 // so the renderer gets them again when the process becomes active.
 function spawnEntry(folder) {
-  const proc = spawn(process.execPath, [CATATUI_BIN, "--mode", "rpc"], {
+  const proc = spawn(process.execPath, [CATCHAT_BIN, "--mode", "rpc"], {
     cwd: folder,
     env: {
-      ...process.env, ELECTRON_RUN_AS_NODE: "1", CATAI: "1", ...(DEMO ? { CATAI_DEMO: "1" } : {}),
-      ...(isAdvising(folder) ? { CATATUI_ADVISING: "1" } : {}),
-      ...(folder === CLASSES_ROOT ? { CATATUI_CLASSES: "1" } : isClasses(folder) ? { CATATUI_CLASS: basename(folder) } : {}),
+      ...process.env, ELECTRON_RUN_AS_NODE: "1", CATCHAT_DESKTOP: "1", ...(DEMO ? { CATCHAT_DEMO: "1" } : {}),
+      ...(isAdvising(folder) ? { CATCHAT_ADVISING: "1" } : {}),
+      ...(folder === CLASSES_ROOT ? { CATCHAT_CLASSES: "1" } : isClasses(folder) ? { CATCHAT_CLASS: basename(folder) } : {}),
     },
     stdio: ["pipe", "pipe", "pipe"],
   });
@@ -664,7 +676,7 @@ function spawnEntry(folder) {
   });
   proc.on("exit", (code, signal) => {
     for (const [id, resolve] of pending) {
-      if (id.startsWith(`${proc.pid}:`)) { resolve({ type: "response", success: false, error: "catatui stopped." }); pending.delete(id); }
+      if (id.startsWith(`${proc.pid}:`)) { resolve({ type: "response", success: false, error: "The agent stopped." }); pending.delete(id); }
     }
     if (pool.get(folder) === entry) pool.delete(folder);
     const c = ownerOf(proc);
@@ -672,7 +684,7 @@ function spawnEntry(folder) {
     c.child = undefined;
     // A stop that the app asked for (sign-out, new sign-in) is not an error.
     if (entry.stopping) return;
-    c.lastCrash = `catatui stopped (exit code ${code}, signal ${signal ?? "none"}).\n\nThe last lines of the catatui stderr output:\n${stderrTail.join("\n") || "(none)"}`;
+    c.lastCrash = `The agent stopped (exit code ${code}, signal ${signal ?? "none"}).\n\nThe last lines of the agent stderr output:\n${stderrTail.join("\n") || "(none)"}`;
     toRenderer(c, "rpc-exit", { code, signal });
   });
   entry.ready = commandTo(proc, { type: "get_state" });
@@ -691,7 +703,7 @@ function stopEntry(entry) {
   });
 }
 
-// Stop all catatui processes (sign-out).
+// Stop all CatChat CLI processes (sign-out).
 async function stopChild() {
   await Promise.all([...pool.values()].map(stopEntry));
   for (const c of windows.values()) c.child = undefined;
@@ -746,7 +758,7 @@ function write(rec, proc) {
 function commandTo(proc, cmd) {
   const id = `${proc?.pid}:${nextId++}`;
   return new Promise((resolve) => {
-    if (!write({ ...cmd, id }, proc)) return resolve({ type: "response", success: false, error: "catatui is not running." });
+    if (!write({ ...cmd, id }, proc)) return resolve({ type: "response", success: false, error: "The agent is not running." });
     pending.set(id, resolve);
   });
 }
@@ -756,7 +768,7 @@ const command = (c, cmd) => commandTo(c?.child, cmd);
 
 ipcMain.handle("rpc-command", async (e, cmd) => {
   const c = ctxOf(e);
-  // The thinking level: keep it in state.json, so each catatui start gets it (restoreMode).
+  // The thinking level: keep it in state.json, so each CatChat CLI start gets it (restoreMode).
   if (cmd?.type === "set_thinking_level" || cmd?.type === "cycle_thinking_level") {
     const r = await command(c, cmd);
     const level = cmd.type === "set_thinking_level" ? cmd.level : r.data?.level;
@@ -777,7 +789,7 @@ const STDERR_LINES = 100;
 let lastMainError;
 function mainError(label, err) {
   const text = `${label}: ${err?.stack ?? String(err)}`;
-  console.error(`catai: ${text}`);
+  console.error(`CatChat Desktop: ${text}`);
   lastMainError = text;
   toRenderer(focusedCtx(), "app-error", String(err?.message ?? err).split("\n")[0]);
 }
@@ -788,15 +800,15 @@ process.on("unhandledRejection", (err) => mainError("Unhandled rejection in the 
 // feedback-open: the form opens. Take the screenshot first, before the renderer draws the form.
 // The data stays in main.js. The renderer gets a preview, and feedback-send sends only the parts that the student ticked.
 // ts: for a model error, the timestamp of the assistant answer. The conversation stops at that answer.
-// err (kind "error" only): { text } from the renderer, { crash: true } for the last catatui crash, or { main: true }
+// err (kind "error" only): { text } from the renderer, { crash: true } for the last CatChat CLI crash, or { main: true }
 // for the last error in this main process. The cleaned trace (cleanTrace) always goes with an error report.
 ipcMain.handle("feedback-open", async (e, kind, ts, err) => {
   const c = ctxOf(e);
-  if (!c) return { error: "catai cannot find this window. Close the window, then try again." };
+  if (!c) return { error: "CatChat Desktop cannot find this window. Close the window, then try again." };
   let trace;
   if (kind === "error") {
     const raw = err?.crash ? c.lastCrash : err?.main ? lastMainError : String(err?.text ?? "");
-    if (!raw?.trim()) return { error: "catai has no text for this error. Use Help > Send Feedback... and describe the error." };
+    if (!raw?.trim()) return { error: "CatChat Desktop has no text for this error. Use Help > Send Feedback... and describe the error." };
     trace = feedback.cleanTrace(raw);
   }
   let png;
@@ -830,7 +842,7 @@ ipcMain.handle("feedback-send", async (e, form) => {
   let report;
   try {
     report = feedback.buildReport({
-      app: "catai", kind: f.kind, text: String(form?.text ?? ""), model: f.model, error: f.error,
+      app: "catchat-desktop", kind: f.kind, text: String(form?.text ?? ""), model: f.model, error: f.error,
       conversation: form?.conversation && f.conversation ? f.conversation : undefined,
       screenshot: form?.screenshot ? f.screenshot : undefined,
       contact: form?.contact ? f.netid : undefined,
@@ -862,7 +874,7 @@ ipcMain.handle("info", (e) => {
   };
 });
 
-// Start catatui, or start it again so that pi reads a new sign-in. Resolves when catatui answers.
+// Start CatChat CLI, or start it again so that pi reads a new sign-in. Resolves when CatChat CLI answers.
 ipcMain.handle("start", async (e) => {
   const c = ctxOf(e);
   if (!c?.project) return { type: "response", success: false, error: "Open a project folder first." };
@@ -873,11 +885,11 @@ ipcMain.handle("start", async (e) => {
   return command(c, { type: "get_state" });
 });
 
-// catatui keeps the mode (ask, plan, auto, yolo) and ta for one session only. The app starts catatui again for each
+// CatChat CLI keeps the mode (ask, plan, auto, yolo) and ta for one session only. The app starts CatChat CLI again for each
 // chat and project, so it keeps the last mode and ta in state.json and sets them again after each start.
-// Before the restore, catatui sends its start state (ask). The app does not save that.
+// Before the restore, CatChat CLI sends its start state (ask). The app does not save that.
 function rememberMode(c, rec) {
-  if (!c.modeRestored || rec.type !== "extension_ui_request" || rec.method !== "setStatus" || rec.statusKey !== "catatui") return;
+  if (!c.modeRestored || rec.type !== "extension_ui_request" || rec.method !== "setStatus" || rec.statusKey !== "catchat") return;
   try {
     const { mode, ta } = JSON.parse(rec.statusText);
     saveState({ agentMode: { ...(readState().agentMode ?? {}), mode, ta: !!ta } });
@@ -943,7 +955,7 @@ ipcMain.handle("sign-in-key", async (_e, raw) => {
   }
 });
 
-// Sign out: stop all catatui processes and close the other windows.
+// Sign out: stop all CatChat CLI processes and close the other windows.
 ipcMain.handle("sign-out", async (e) => {
   const c = ctxOf(e);
   await stopChild();
@@ -1004,7 +1016,7 @@ ipcMain.on("open-path", (e, path) => {
 
 // ---- projects and sessions ----
 
-// Recent projects: the folders of the catatui sessions, newest first. A folder that does not exist now is not shown.
+// Recent projects: the folders of the CatChat CLI sessions, newest first. A folder that does not exist now is not shown.
 ipcMain.handle("list-projects", () => listProjects());
 async function listProjects() {
   const { SessionManager } = await pi();
@@ -1022,7 +1034,7 @@ async function listProjects() {
   return [...byCwd.values()].filter((p) => isFolder(p.path)).sort((a, b) => b.modified - a.modified);
 }
 
-// All catatui chats (sessions), in all project folders, newest first. Each has its folder.
+// All CatChat CLI chats (sessions), in all project folders, newest first. Each has its folder.
 ipcMain.handle("list-sessions", async (e) => {
   const project = ctxOf(e)?.project;
   const { SessionManager } = await pi();
@@ -1059,8 +1071,8 @@ ipcMain.handle("suggest", async (e, text, context) => {
   return suggestion.fetchSuggestion(text, typeof context === "string" ? context : undefined, key, ac.signal);
 });
 
-// ---- settings (catatui.json, settings.ts) ----
-// The terminal program and the app use the same file. A running catatui process reads it each time.
+// ---- settings (catchat.json, settings.ts) ----
+// The terminal program and the app use the same file. A running CatChat CLI process reads it each time.
 ipcMain.handle("get-settings", () => ({
   suggest: suggestion.suggestOn(),
   idleCompaction: idleCompact.idleSettings(settings.readSettings().idleCompaction),
@@ -1084,7 +1096,7 @@ async function sessionOf(c, path) {
 }
 
 // ---- remove sensitive information from a conversation ----
-// redact.js changes the session file. Then catatui loads the session again (switch_session), so the model does not see the old text.
+// redact.js changes the session file. Then CatChat CLI loads the session again (switch_session), so the model does not see the old text.
 // The text already went to CatChat when the student sent it. This does not remove it there.
 
 // target: { ts } (a message), { toolCallId } (a tool call and its result), or { text } (each copy of the text).
@@ -1096,17 +1108,17 @@ ipcMain.handle("redact-session", async (e, target) => {
   if (st.data?.isStreaming) return { ok: false, error: "Wait until the agent is done." };
   const what = target?.text ? `"${target.text.length > 40 ? `${target.text.slice(0, 40)}...` : target.text}"` : "this message";
   if (target?.text !== undefined && target.text.length < 3) return { ok: false, error: "Select at least 3 characters." };
-  // For tests: CATATUI_DESKTOP_YES=<button index> answers the question.
-  const r = process.env.CATATUI_DESKTOP_YES ? { response: Number(process.env.CATATUI_DESKTOP_YES) } : await dialog.showMessageBox(c.win, {
+  // For tests: CATCHAT_DESKTOP_YES=<button index> answers the question.
+  const r = process.env.CATCHAT_DESKTOP_YES ? { response: Number(process.env.CATCHAT_DESKTOP_YES) } : await dialog.showMessageBox(c.win, {
     type: "warning",
     message: `Remove ${what} from this conversation?`,
-    detail: `catai replaces ${target?.text ? "each copy of the text" : "the message"} with "${REMOVED}" on this computer, and the agent does not see it again. ` +
+    detail: `CatChat Desktop replaces ${target?.text ? "each copy of the text" : "the message"} with "${REMOVED}" on this computer, and the agent does not see it again. ` +
       "CatChat got the text when you sent it. This does not remove it from CatChat.",
     buttons: ["Remove", "Cancel"], defaultId: 1, cancelId: 1,
   });
   if (r.response !== 0) return { ok: false, cancelled: true };
   const { text, count } = redactSession(readFileSync(file, "utf8"), target);
-  if (!count) return { ok: false, error: "catai did not find the text in this conversation." };
+  if (!count) return { ok: false, error: "CatChat Desktop did not find the text in this conversation." };
   const tmp = `${file}.tmp`;
   writeFileSync(tmp, text);
   renameSync(tmp, file);
@@ -1151,7 +1163,7 @@ ipcMain.handle("delete-session", async (e, path) => {
       return { ok: false, error: "This conversation is open in another window. Close it there first." };
     }
   }
-  const r = process.env.CATATUI_DESKTOP_YES ? { response: Number(process.env.CATATUI_DESKTOP_YES) } : await dialog.showMessageBox(c.win, {
+  const r = process.env.CATCHAT_DESKTOP_YES ? { response: Number(process.env.CATCHAT_DESKTOP_YES) } : await dialog.showMessageBox(c.win, {
     type: "warning",
     message: `Delete the conversation "${readTitles()[path] ?? (s.name || s.firstMessage || "").slice(0, 60)}"?`,
     detail: "Move to Trash: you can get it back from the trash. Delete Permanently: the conversation is gone from this computer. " +
@@ -1245,23 +1257,23 @@ async function titleForOpenChat(c) {
 function places() {
   const home = homedir();
   const list = [
-    { name: "catai projects", path: join(home, "Documents", "catai") },
+    { name: "CatChat Desktop projects", path: join(home, "Documents", "CatChat") },
     { name: "Documents", path: join(home, "Documents") },
     { name: "Desktop", path: join(home, "Desktop") },
     { name: "Downloads", path: join(home, "Downloads") },
     { name: "Home", path: home },
   ];
-  return list.filter((p) => isFolder(p.path) || p.name === "catai projects");
+  return list.filter((p) => isFolder(p.path) || p.name === "CatChat Desktop projects");
 }
 
-// The folders in a folder (no hidden folders, no chat folders). The picker starts in Documents/catai.
+// The folders in a folder (no hidden folders, no chat folders). The picker starts in Documents/CatChat.
 ipcMain.handle("list-folders", (_e, path) => {
-  const dir = path && isFolder(path) ? path : join(homedir(), "Documents", "catai");
+  const dir = path && isFolder(path) ? path : join(homedir(), "Documents", "CatChat");
   mkdirSync(dir, { recursive: true });
   let folders = [];
   try {
     folders = readdirSync(dir, { withFileTypes: true })
-      .filter((e) => e.isDirectory() && !e.name.startsWith(".") && !(dir === join(homedir(), "Documents", "catai") && ["Chats", "Advising", "Classes"].includes(e.name)))
+      .filter((e) => e.isDirectory() && !e.name.startsWith(".") && !(dir === join(homedir(), "Documents", "CatChat") && ["Chats", "Advising", "Classes"].includes(e.name)))
       .map((e) => e.name)
       .sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }));
   } catch { /* The folder cannot be read. */ }
@@ -1275,20 +1287,20 @@ ipcMain.handle("make-folder", (_e, parent, name) => {
   if (!clean) return { error: "Type a name for the folder." };
   const path = join(parent, clean);
   if (existsSync(path)) return { error: `A folder named ${clean} is there already.` };
-  try { mkdirSync(path, { recursive: true }); } catch (e) { return { error: `catai could not make the folder: ${e.message}` }; }
+  try { mkdirSync(path, { recursive: true }); } catch (e) { return { error: `CatChat Desktop could not make the folder: ${e.message}` }; }
   return { path };
 });
 
 // Advising: the advising folder. The renderer then calls "start", and "new_session" for a new advising session.
 ipcMain.handle("advising", (e) => {
-  if (!DEMO) return { ok: false, error: "Advising is only in the demo (catai --demo-mode)." };
+  if (!DEMO) return { ok: false, error: "Advising is only in the demo (CatChat Desktop --demo-mode)." };
   mkdirSync(ADVISING_ROOT, { recursive: true });
   return moveTo(ctxOf(e), ADVISING_ROOT);
 });
 
 // Classes: the overview folder, or the folder of one class (only the mock classes in classes.ts).
 ipcMain.handle("classes", (e, code) => {
-  if (!DEMO) return { ok: false, error: "Classes is only in the demo (catai --demo-mode)." };
+  if (!DEMO) return { ok: false, error: "Classes is only in the demo (CatChat Desktop --demo-mode)." };
   const c = code ? classesData.CLASSES.find((x) => x.code === code) : undefined;
   if (code && !c) return { ok: false, error: `There is no class ${code}.` };
   const folder = c ? join(CLASSES_ROOT, c.code) : CLASSES_ROOT;
@@ -1323,7 +1335,7 @@ ipcMain.handle("pick-folder", async (e) => {
   return r.canceled ? undefined : r.filePaths[0];
 });
 
-// Change the project of a window. The renderer then calls "start", which starts catatui in the new folder.
+// Change the project of a window. The renderer then calls "start", which starts CatChat CLI in the new folder.
 // sessionPath: an old chat to open there.
 ipcMain.handle("open-project", async (e, path, sessionPath) => {
   if (!isFolder(path)) return { ok: false, error: `The folder ${path} does not exist.` };
@@ -1409,14 +1421,14 @@ const act = (action) => () => toRenderer(focusedCtx(), "menu", action);
 const SITE = "https://catatui.cs.montana.edu";
 
 // The About window. The standard macOS About panel shows the Electron icon in development, so the app
-// shows its own window with the catai icon.
+// shows its own window with the CatChat Desktop icon.
 function showAbout() {
   let cli = "";
-  try { cli = JSON.parse(readFileSync(join(HERE, "..", "package.json"), "utf8")).version; } catch { /* Not in a package. */ }
+  try { cli = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).version; } catch { /* Not in a package. */ }
   dialog.showMessageBox(focusedCtx()?.win, {
-    title: "About catai",
-    message: "catai",
-    detail: `Version ${app.getVersion()}${cli ? ` (catatui ${cli})` : ""}\nMontana State University\n${SITE}`,
+    title: "About CatChat Desktop",
+    message: "CatChat Desktop",
+    detail: `Version ${app.getVersion()}${cli ? ` (CatChat CLI ${cli})` : ""}\nMontana State University\n${SITE}`,
     icon: nativeImage.createFromPath(ICON),
     buttons: ["OK", "Website"],
     defaultId: 0,
@@ -1434,9 +1446,9 @@ async function buildMenu() {
   const perm = (m, label) => ({ label, type: "radio", checked: st.mode === m, click: act(`mode:${m}`) });
   const template = [
     ...(mac ? [{
-      label: "catai",
+      label: "CatChat Desktop",
       submenu: [
-        { label: "About catai", click: showAbout },
+        { label: "About CatChat Desktop", click: showAbout },
         { type: "separator" },
         { label: "Settings...", accelerator: "Cmd+,", click: act("settings") },
         { type: "separator" },
@@ -1444,9 +1456,9 @@ async function buildMenu() {
         { type: "separator" },
         { role: "services" },
         { type: "separator" },
-        { role: "hide", label: "Hide catai" }, { role: "hideOthers" }, { role: "unhide" },
+        { role: "hide", label: "Hide CatChat Desktop" }, { role: "hideOthers" }, { role: "unhide" },
         { type: "separator" },
-        { role: "quit", label: "Quit catai" },
+        { role: "quit", label: "Quit CatChat Desktop" },
       ],
     }] : []),
     {
@@ -1472,7 +1484,7 @@ async function buildMenu() {
         { label: mac ? "Show Project in Finder" : "Show Project in Explorer", enabled: !!inProject, click: () => shell.openPath(project) },
         { label: "Close Project", accelerator: "CmdOrCtrl+Shift+W", enabled: !st.busy && !!inProject, click: act("close-project") },
         { type: "separator" },
-        // On macOS, Settings is in the catai menu.
+        // On macOS, Settings is in the CatChat Desktop menu.
         ...(mac ? [] : [{ label: "Settings...", accelerator: "Ctrl+,", click: act("settings") }, { type: "separator" }]),
         mac ? { role: "close" } : { role: "quit" },
       ],
@@ -1520,9 +1532,9 @@ async function buildMenu() {
     {
       role: "help",
       submenu: [
-        { label: "What catai Can Do", click: act("help") },
+        { label: "What CatChat Desktop Can Do", click: act("help") },
         { label: "Send Feedback...", click: act("feedback") },
-        { label: "catai Website", click: () => shell.openExternal(SITE) },
+        { label: "CatChat Desktop Website", click: () => shell.openExternal(SITE) },
       ],
     },
   ];
@@ -1591,10 +1603,10 @@ function createWindow(project, { bounds, openSession, cascade } = {}) {
   win.on("move", () => saveWindows());
   win.on("resize", () => saveWindows());
   win.on("focus", () => buildMenu());
-  // The window title is "catai - <folder>" (titleFor), not the page title.
+  // The window title is "CatChat Desktop - <folder>" (titleFor), not the page title.
   win.on("page-title-updated", (e) => e.preventDefault());
   win.on("closed", () => {
-    // The window's catatui process stays parked (a fast start if the folder opens again).
+    // The window's CatChat CLI process stays parked (a fast start if the folder opens again).
     const wasLast = windows.size === 1;
     windows.delete(id);
     if (!wasLast) saveWindows(true);
@@ -1616,42 +1628,59 @@ function createWindow(project, { bounds, openSession, cascade } = {}) {
   return c;
 }
 
-// For tests: CATATUI_DESKTOP_SNAPSHOT=out.png runs with a hidden window, sends CATATUI_DESKTOP_PROMPT,
+// For tests: CATCHAT_DESKTOP_SNAPSHOT=out.png runs with a hidden window, sends CATCHAT_DESKTOP_PROMPT,
 // saves a screenshot when the agent is done or a dialog opens (or after 90 seconds), then quits.
-const SNAPSHOT = process.env.CATATUI_DESKTOP_SNAPSHOT;
+const SNAPSHOT = process.env.CATCHAT_DESKTOP_SNAPSHOT;
 
 // The app icon (build/icon.png, the cat speech bubble on MSU blue, from assets/logo.svg). Packaging (milestone 6) makes .icns and .ico from it.
 // In development, Electron shows its own icon unless the app sets this one.
 const ICON = join(HERE, "build", "icon.png");
-app.setName("catai");
+app.setName("CatChat Desktop");
 
-// HTML widgets (show_widget type "html"): the model's page is served at catai-widget://frame/<id>, with a strict
+// HTML widgets (show_widget type "html"): the model's page is served at catchat-widget://frame/<id>, with a strict
 // Content-Security-Policy: inline scripts and styles only, no network. The renderer shows it in a sandboxed iframe
-// (allow-scripts only), so it cannot reach the app. The page sends its answer with catai.submit(data) (postMessage).
-protocol.registerSchemesAsPrivileged([{ scheme: "catai-widget", privileges: { standard: true, secure: true } }]);
+// (allow-scripts only), so it cannot reach the app. The page sends its answer with catchat.submit(data) (postMessage).
+protocol.registerSchemesAsPrivileged([{ scheme: "catchat-widget", privileges: { standard: true, secure: true } }]);
 const widgetPages = new Map();
 const WIDGET_CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:";
-const WIDGET_BRIDGE = `<script>window.catai = { submit: (data) => parent.postMessage({ cataiWidget: true, data }, "*") };
+const WIDGET_BRIDGE = `<script>window.catchat = { submit: (data) => parent.postMessage({ catchatWidget: true, data }, "*") };
 addEventListener("load", () => {
   // The height of the content (the lowest element), not of the frame. A page with height: 100% would grow without end.
-  const send = () => { let h = 0; for (const e of document.body.querySelectorAll("*")) h = Math.max(h, e.getBoundingClientRect().bottom); parent.postMessage({ cataiWidget: true, height: Math.ceil(h + 12) }, "*"); };
+  const send = () => { let h = 0; for (const e of document.body.querySelectorAll("*")) h = Math.max(h, e.getBoundingClientRect().bottom); parent.postMessage({ catchatWidget: true, height: Math.ceil(h + 12) }, "*"); };
   send(); setTimeout(send, 300); new MutationObserver(send).observe(document.body, { subtree: true, childList: true, attributes: true });
 });</script>`;
 ipcMain.handle("widget-frame", (_e, html) => {
   const id = randomUUID();
   widgetPages.set(id, String(html ?? ""));
   if (widgetPages.size > 200) widgetPages.delete(widgetPages.keys().next().value);
-  return `catai-widget://frame/${id}`;
+  return `catchat-widget://frame/${id}`;
 });
 // For tests: keep the app data (state.json) in a different folder, so tests do not change the real app data.
-if (process.env.CATATUI_DESKTOP_USER_DATA) app.setPath("userData", process.env.CATATUI_DESKTOP_USER_DATA);
+if (process.env.CATCHAT_DESKTOP_USER_DATA) app.setPath("userData", process.env.CATCHAT_DESKTOP_USER_DATA);
+// The first start after catai: copy the old app data (the windows, the chat titles, the settings of the window).
+// The old app was named "catai". Change the old project folder Documents/catai to Documents/CatChat in the JSON files.
+if (!process.env.CATCHAT_DESKTOP_USER_DATA) {
+  const oldData = join(app.getPath("appData"), "catai");
+  const newData = app.getPath("userData");
+  if (isFolder(oldData) && !existsSync(newData)) {
+    try {
+      cpSync(oldData, newData, { recursive: true, filter: (src) => !/(Cache|GPUCache|Code Cache|Crashpad|blob_storage)$/.test(src) });
+      const oldDocs = JSON.stringify(join(homedir(), "Documents", "catai")).slice(1, -1);
+      const newDocs = JSON.stringify(join(homedir(), "Documents", "CatChat")).slice(1, -1);
+      for (const f of ["state.json", "titles.json"]) {
+        const p = join(newData, f);
+        if (existsSync(p)) writeFileSync(p, readFileSync(p, "utf8").split(oldDocs).join(newDocs));
+      }
+    } catch (e) { console.error(`CatChat Desktop could not copy the old catai app data: ${e.message}`); }
+  }
+}
 
 // The web preview (<webview> in the side panel): no preload, no Node, sandboxed, and only http, https, and file
 // pages. Links to other sites and links that open a new window go to the normal browser.
 app.on("web-contents-created", (_e, contents) => {
   // Errors and crashes go to stdout, so a blank window has a cause in the log.
-  contents.on("render-process-gone", (_ev, d) => console.error(`catai: ${contents.getType()} renderer gone: ${d.reason} (exit ${d.exitCode}) ${contents.getURL()}`));
-  contents.on("console-message", (ev) => { if (ev.level === "error") console.error(`catai: ${contents.getType()} console: ${ev.message} (${ev.sourceId}:${ev.lineNumber})`); });
+  contents.on("render-process-gone", (_ev, d) => console.error(`CatChat Desktop: ${contents.getType()} renderer gone: ${d.reason} (exit ${d.exitCode}) ${contents.getURL()}`));
+  contents.on("console-message", (ev) => { if (ev.level === "error") console.error(`CatChat Desktop: ${contents.getType()} console: ${ev.message} (${ev.sourceId}:${ev.lineNumber})`); });
   contents.on("will-attach-webview", (ev, prefs, params) => {
     delete prefs.preload;
     prefs.nodeIntegration = false;
@@ -1672,7 +1701,7 @@ app.on("web-contents-created", (_e, contents) => {
 });
 
 app.whenReady().then(async () => {
-  protocol.handle("catai-widget", (req) => {
+  protocol.handle("catchat-widget", (req) => {
     const id = new URL(req.url).pathname.replace(/^\//, "");
     const html = widgetPages.get(id);
     if (html === undefined) return new Response("Not found", { status: 404 });
@@ -1688,9 +1717,9 @@ app.whenReady().then(async () => {
 async function snapshot(win) {
   snapshotWin = win;
   const { writeFileSync } = await import("node:fs");
-  const prompt = process.env.CATATUI_DESKTOP_PROMPT;
+  const prompt = process.env.CATCHAT_DESKTOP_PROMPT;
   await new Promise((r) => win.webContents.once("did-finish-load", r));
-  await new Promise((r) => setTimeout(r, Number(process.env.CATATUI_DESKTOP_WAIT ?? 3000)));
+  await new Promise((r) => setTimeout(r, Number(process.env.CATCHAT_DESKTOP_WAIT ?? 3000)));
   if (prompt) {
     await win.webContents.executeJavaScript(`(() => {
       const t = document.querySelector(".composer textarea");
@@ -1701,14 +1730,14 @@ async function snapshot(win) {
     const until = Date.now() + 90_000;
     while (Date.now() < until) {
       await new Promise((r) => setTimeout(r, 1000));
-      // CATATUI_DESKTOP_ANSWER=1 clicks the first option of each dialog (for example "Yes").
-      if (process.env.CATATUI_DESKTOP_ANSWER) await win.webContents.executeJavaScript(`document.querySelector(".window-buttons .btn.default")?.click()`);
+      // CATCHAT_DESKTOP_ANSWER=1 clicks the first option of each dialog (for example "Yes").
+      if (process.env.CATCHAT_DESKTOP_ANSWER) await win.webContents.executeJavaScript(`document.querySelector(".window-buttons .btn.default")?.click()`);
       if (await win.webContents.executeJavaScript(`!!document.querySelector(".dialog") || !document.querySelector(".working")`)) break;
     }
   }
-  // CATATUI_DESKTOP_MENU="Agent>Plan ;; File>New Project..." clicks application menu items. It also prints
+  // CATCHAT_DESKTOP_MENU="Agent>Plan ;; File>New Project..." clicks application menu items. It also prints
   // the labels and the states of the Agent menu, so a test can read them.
-  for (const path of (process.env.CATATUI_DESKTOP_MENU ?? "").split(";;").map((x) => x.trim()).filter(Boolean)) {
+  for (const path of (process.env.CATCHAT_DESKTOP_MENU ?? "").split(";;").map((x) => x.trim()).filter(Boolean)) {
     let items = Menu.getApplicationMenu()?.items ?? [];
     let item;
     for (const label of path.split(">")) {
@@ -1716,22 +1745,22 @@ async function snapshot(win) {
       items = item?.submenu?.items ?? [];
     }
     if (item) item.click(); else console.log(`menu item not found: ${path}`);
-    await new Promise((r) => setTimeout(r, Number(process.env.CATATUI_DESKTOP_AFTER ?? 1500)));
+    await new Promise((r) => setTimeout(r, Number(process.env.CATCHAT_DESKTOP_AFTER ?? 1500)));
   }
-  if (process.env.CATATUI_DESKTOP_MENU) {
+  if (process.env.CATCHAT_DESKTOP_MENU) {
     const agent = Menu.getApplicationMenu()?.items.find((i) => i.label === "Agent");
     console.log(`menu Agent: ${agent?.submenu.items.filter((i) => i.type !== "separator").map((i) => `${i.label}${i.checked ? "*" : ""}${i.enabled ? "" : "(off)"}`).join(", ")}`);
   }
-  // CATATUI_DESKTOP_JS runs JavaScript in the page first (for example to type in a field).
-  if (process.env.CATATUI_DESKTOP_JS) await win.webContents.executeJavaScript(process.env.CATATUI_DESKTOP_JS);
-  // CATATUI_DESKTOP_FRAME_JS runs JavaScript in the first widget frame (catai-widget://).
-  if (process.env.CATATUI_DESKTOP_FRAME_JS) {
-    const f = win.webContents.mainFrame.framesInSubtree.find((x) => x.url.startsWith("catai-widget:"));
-    if (f) await f.executeJavaScript(process.env.CATATUI_DESKTOP_FRAME_JS);
-    await new Promise((r) => setTimeout(r, Number(process.env.CATATUI_DESKTOP_AFTER ?? 1000)));
+  // CATCHAT_DESKTOP_JS runs JavaScript in the page first (for example to type in a field).
+  if (process.env.CATCHAT_DESKTOP_JS) await win.webContents.executeJavaScript(process.env.CATCHAT_DESKTOP_JS);
+  // CATCHAT_DESKTOP_FRAME_JS runs JavaScript in the first widget frame (catchat-widget://).
+  if (process.env.CATCHAT_DESKTOP_FRAME_JS) {
+    const f = win.webContents.mainFrame.framesInSubtree.find((x) => x.url.startsWith("catchat-widget:"));
+    if (f) await f.executeJavaScript(process.env.CATCHAT_DESKTOP_FRAME_JS);
+    await new Promise((r) => setTimeout(r, Number(process.env.CATCHAT_DESKTOP_AFTER ?? 1000)));
   }
-  // CATATUI_DESKTOP_CLICK="a ;; b" clicks each element in turn before the screenshot (for example the model chip).
-  for (const sel of (process.env.CATATUI_DESKTOP_CLICK ?? "").split(";;").map((x) => x.trim()).filter(Boolean)) {
+  // CATCHAT_DESKTOP_CLICK="a ;; b" clicks each element in turn before the screenshot (for example the model chip).
+  for (const sel of (process.env.CATCHAT_DESKTOP_CLICK ?? "").split(";;").map((x) => x.trim()).filter(Boolean)) {
     await win.webContents.executeJavaScript(`document.querySelector(${JSON.stringify(sel)})?.click()`);
     await new Promise((r) => setTimeout(r, 2000));
   }

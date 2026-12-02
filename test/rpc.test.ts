@@ -1,4 +1,4 @@
-// Smoke test: start "catatui --mode rpc" with an empty config (no sign-in, no network calls to a model),
+// Smoke test: start "CatChat CLI --mode rpc" with an empty config (no sign-in, no network calls to a model),
 // and send RPC commands. This finds a pi update that breaks the start, the extension, or the RPC protocol.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -7,15 +7,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-const BIN = new URL("../bin/catatui.js", import.meta.url).pathname;
+const BIN = new URL("../bin/catchat.js", import.meta.url).pathname;
 
-test("catatui starts in RPC mode and answers commands", { timeout: 60_000 }, async () => {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "catatui-rpc-")));
+test("CatChat CLI starts in RPC mode and answers commands", { timeout: 60_000 }, async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "catchat-rpc-")));
   const project = join(root, "project");
   mkdirSync(project);
   const child = spawn(process.execPath, [BIN, "--mode", "rpc"], {
     cwd: project,
-    env: { ...process.env, HOME: join(root, "home"), PI_CODING_AGENT_DIR: join(root, "agent"), CATAI: "" },
+    env: { ...process.env, HOME: join(root, "home"), PI_CODING_AGENT_DIR: join(root, "agent"), CATCHAT_DESKTOP: "" },
     stdio: ["pipe", "pipe", "pipe"],
   });
   let stderr = "";

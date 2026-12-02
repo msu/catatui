@@ -1,4 +1,4 @@
-// Inline widgets from the show_widget tool (src/catatui/widget.ts).
+// Inline widgets from the show_widget tool (src/catchat/widget.ts).
 // - While the tool waits, the widget is live: the answer goes back as the value of the input dialog (JSON).
 // - After that, and in an old chat, the widget shows the answer from the tool result, read-only.
 // Built-in types use the app's own components. "html" is the model's page in a sandboxed frame (see main.js).
@@ -8,7 +8,7 @@ import { useEffect, useRef, useState } from "react";
 
 Chart.register(BarController, BarElement, LineController, LineElement, PointElement, PieController, ArcElement, CategoryScale, LinearScale, Legend, Tooltip);
 
-const api = window.catatui;
+const api = window.catchat;
 // MSU colors first, then other colors that are easy to tell apart.
 const COLORS = ["#002f87", "#d4a017", "#1a7f37", "#c62828", "#6f42c1", "#0b7a8f", "#e36209", "#5a5a5a"];
 
@@ -26,7 +26,7 @@ export function Widget({ spec, answer, onSubmit }) {
       case "chart": return <ChartView spec={spec} />;
       case "table": return <Table spec={spec} />;
       case "html": return <HtmlFrame spec={spec} answer={answer} live={live} onSubmit={onSubmit} />;
-      default: return <p className="muted">catai cannot show a widget of type "{spec.type}".</p>;
+      default: return <p className="muted">CatChat Desktop cannot show a widget of type "{spec.type}".</p>;
     }
   })();
   return (
@@ -199,7 +199,7 @@ function Table({ spec }) {
   );
 }
 
-// The model's own page, in a sandboxed frame (no network, no app access). It answers with catai.submit(data).
+// The model's own page, in a sandboxed frame (no network, no app access). It answers with catchat.submit(data).
 function HtmlFrame({ spec, answer, live, onSubmit }) {
   const [url, setUrl] = useState(undefined);
   const [height, setHeight] = useState(240);
@@ -207,7 +207,7 @@ function HtmlFrame({ spec, answer, live, onSubmit }) {
   useEffect(() => { api.widgetFrame(spec.html ?? "").then(setUrl); }, [spec.html]);
   useEffect(() => {
     const onMsg = (e) => {
-      if (e.source !== frame.current?.contentWindow || !e.data?.cataiWidget) return;
+      if (e.source !== frame.current?.contentWindow || !e.data?.catchatWidget) return;
       if (e.data.height) setHeight(Math.min(600, Math.max(80, e.data.height + 4)));
       if ("data" in e.data && live) onSubmit(e.data.data ?? null);
     };
@@ -217,14 +217,14 @@ function HtmlFrame({ spec, answer, live, onSubmit }) {
   return (
     <>
       {url && <iframe ref={frame} className="widget-frame" src={url} sandbox="allow-scripts" title={spec.title} style={{ height }} />}
-      {/* A page that never calls catai.submit (for example a game) must not keep the agent waiting. */}
+      {/* A page that never calls catchat.submit (for example a game) must not keep the agent waiting. */}
       {live && <div className="widget-actions"><button className="btn" onClick={() => onSubmit({ done: true })} title="Tell the agent that you are done with this page">Done</button></div>}
       {answer !== undefined && !answer?.done && <div className="widget-note">Answer: {JSON.stringify(answer)}</div>}
     </>
   );
 }
 
-// The plan card for advising_submit_plan (src/catatui/advising.ts): the plan for each term, the warnings, and the
+// The plan card for advising_submit_plan (src/catchat/advising.ts): the plan for each term, the warnings, and the
 // note to the advisor. While it waits, it has "Send to advisor" and "Not now". After that, it shows the status.
 export function PlanCard({ spec, result, running, onSubmit }) {
   const live = !!onSubmit;
