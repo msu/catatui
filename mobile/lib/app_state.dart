@@ -86,7 +86,8 @@ class AppState extends ChangeNotifier {
 
   // Sign out removes the key, the saved model, and the chats, so the next student starts clean.
   Future<void> signOut() async {
-    stop();
+    // Wait for the save of the chat that was answering, so it cannot be written after the chats are deleted.
+    await stop();
     await _forgetKey();
     await secrets.delete('model');
     await store.clear();
@@ -138,11 +139,33 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  // The chat leaves the list first: _finish saves only a chat that is in the list, so a chat that was
+  // answering is not written again after its file is deleted.
   Future<void> deleteChat(Chat c) async {
-    if (identical(c, chat)) newChat();
     chats.remove(c);
+    Future<void>? stopped;
+    if (identical(c, chat)) {
+      stopped = stop();
+      chat = Chat.create();
+      error = null;
+    }
     notifyListeners();
+    await stopped;
     await store.delete(c.id);
+  }
+
+  // Saves the chat that is open, with the part of the answer that came. The screen calls it when the app
+  // goes to the background: the system can end the app there with no warning.
+  Future<void> saveNow() async {
+    if (chats.contains(chat) && chat.messages.isNotEmpty) await _save(chat);
+  }
+
+  Future<void> _save(Chat c) async {
+    try {
+      await store.save(c);
+    } catch (_) {
+      // A full disk must not stop the chat.
+    }
   }
 
   void send(String text) {
@@ -169,6 +192,8 @@ class AppState extends ChangeNotifier {
     _answerMessage = answer;
     busy = true;
     notifyListeners();
+    // The question is on the phone at once: if the app ends during the answer, the chat is still there.
+    _save(chat);
     _ask(c.key, m, messages, answer, 1);
   }
 
@@ -234,10 +259,10 @@ class AppState extends ChangeNotifier {
   }
 
   // Stop closes the connection. The part of the answer that came stays.
-  void stop() {
+  Future<void> stop() async {
     if (!busy) return;
     _answer?.cancel();
-    _finish(null, stopped: true);
+    await _finish(null, stopped: true);
   }
 
   Future<void> _finish(Object? e, {bool stopped = false}) async {
@@ -259,7 +284,8 @@ class AppState extends ChangeNotifier {
       error = e is ApiError ? e.message : noConnection(e).message;
     }
     notifyListeners();
-    await store.save(finished);
+    // Not a chat that was deleted, and not after Sign Out.
+    if (chats.contains(finished)) await _save(finished);
     chats.sort((a, b) => b.updated.compareTo(a.updated));
     notifyListeners();
   }

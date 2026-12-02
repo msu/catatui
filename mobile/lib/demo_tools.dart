@@ -164,8 +164,16 @@ class DemoTools {
 
   // A copy of the data with "<key>_weekday" after each date ("2026-11-04" gives "Wednesday").
   // The model does not calculate weekdays well: in a test it gave the wrong weekday for each event.
+  // A date inside a sentence gets its weekday too: "opens 2026-11-10" gives "opens Tuesday 2026-11-10".
+  static final _dateInText = RegExp(r'(?<![\w-])(\d{4}-\d{2}-\d{2})(?![\w-])');
+  static String _weekdaysInText(String text) => text.replaceAllMapped(_dateInText, (m) {
+    final date = DateTime.tryParse(m[1]!);
+    return date == null ? m[0]! : '${_weekdays[date.weekday - 1]} ${m[1]}';
+  });
+
   static Object? withWeekdays(Object? data) {
     if (data is List) return [for (final item in data) withWeekdays(item)];
+    if (data is String) return _isoDate.hasMatch(data) ? data : _weekdaysInText(data);
     if (data is! Map) return data;
     final out = <String, dynamic>{};
     for (final MapEntry(:key, :value) in data.entries) {
@@ -446,7 +454,7 @@ class DemoTools {
         'to': plan['advisor'],
         'reply_expected': 'within 2 business days (mock)',
         'warnings': plan['warnings'],
-        'next_step': 'Registration opens November 10, 2026 (mock date). The advisor must release the registration hold after the review (mock).',
+        'next_step': 'Registration opens Tuesday, November 10, 2026 (mock date). The advisor must release the registration hold after the review (mock).',
       }),
     );
   }

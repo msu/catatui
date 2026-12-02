@@ -36,7 +36,15 @@ class Chat {
     return line.length > 50 ? '${line.substring(0, 50)}...' : line;
   }
 
-  String encode() => jsonEncode({'id': id, 'updated': updated.toIso8601String(), 'messages': messages.map((m) => m.toFile()).toList()});
+  // An answer with no text yet (the model has not started) is not in the file.
+  String encode() => jsonEncode({
+    'id': id,
+    'updated': updated.toIso8601String(),
+    'messages': [
+      for (final m in messages)
+        if (m.role != 'assistant' || m.text.isNotEmpty || m.plan != null || m.lookups.isNotEmpty) m.toFile(),
+    ],
+  });
 
   static Chat decode(String text) {
     final j = jsonDecode(text) as Map<String, dynamic>;
@@ -76,18 +84,28 @@ class ChatStore {
     return chats;
   }
 
-  Future<void> save(Chat chat) async {
-    await dir.create(recursive: true);
-    chat.updated = DateTime.now();
-    await _file(chat.id).writeAsString(chat.encode());
+  // One file operation at a time, in the order of the calls: a save that starts before a delete cannot end after it.
+  Future<void> _last = Future.value();
+  Future<void> _inOrder(Future<void> Function() work) {
+    final done = _last.catchError((_) {}).then((_) => work());
+    _last = done;
+    return done;
   }
 
-  Future<void> delete(String id) async {
+  Future<void> save(Chat chat) {
+    chat.updated = DateTime.now();
+    return _inOrder(() async {
+      await dir.create(recursive: true);
+      await _file(chat.id).writeAsString(chat.encode());
+    });
+  }
+
+  Future<void> delete(String id) => _inOrder(() async {
     final f = _file(id);
     if (await f.exists()) await f.delete();
-  }
+  });
 
-  Future<void> clear() async {
+  Future<void> clear() => _inOrder(() async {
     if (await dir.exists()) await dir.delete(recursive: true);
-  }
+  });
 }

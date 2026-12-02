@@ -18,6 +18,9 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.byType(DemoVideoDialog), findsOneWidget);
     expect(find.text('catai demo'), findsOneWidget);
+    // The Close icon has the popup's text colour, not the white of a top bar.
+    final close = tester.widget<Icon>(find.descendant(of: find.byTooltip('Close'), matching: find.byType(Icon)));
+    expect(close.color, Theme.of(tester.element(find.byType(DemoVideoDialog))).colorScheme.onSurface);
     await tester.tap(find.byTooltip('Close'));
     await tester.pumpAndSettle();
     expect(find.byType(DemoVideoDialog), findsNothing);

@@ -179,7 +179,7 @@ void main() {
     expect(find.textContaining('all chats'), findsOneWidget);
     await tester.tap(find.widgetWithText(FilledButton, 'Sign Out'));
     // Sign-out has some file steps. Each step needs real time, then a pump.
-    for (var i = 0; i < 10 && app.credential != null || i < 5; i++) {
+    for (var i = 0; i < 60 && (app.credential != null || app.chats.isNotEmpty) || i < 5; i++) {
       await tester.pump();
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
     }
@@ -244,11 +244,49 @@ void main() {
     await tester.tap(find.byTooltip('Chat menu'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Delete'));
-    await tester.pump();
-    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+    await tester.pumpAndSettle();
+    // The delete asks first. Cancel keeps the chat.
+    expect(find.text('Delete this chat?'), findsOneWidget);
+    await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+    await tester.pumpAndSettle();
+    expect(app.chats, hasLength(1));
+
+    await tester.tap(find.byTooltip('Chat menu'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
+    for (var i = 0; i < 40 && app.chats.isNotEmpty || i < 5; i++) {
+      await tester.pump();
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+    }
     await tester.pumpAndSettle();
     expect(app.chats, isEmpty);
     expect(find.text('No saved chats'), findsOneWidget);
+  });
+
+  testWidgets('Back with the drawer open closes the drawer, not the app', (tester) async {
+    await start(tester);
+    await tester.tap(find.byTooltip('Open navigation menu'));
+    await tester.pumpAndSettle();
+    expect(find.text('Sign Out'), findsOneWidget);
+    // The system asks the app first: with the drawer open the app must not let the route pop.
+    final handled = await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(handled, isTrue);
+    expect(find.text('Sign Out'), findsNothing);
+    expect(find.byTooltip('Open navigation menu'), findsOneWidget);
+  });
+
+  testWidgets('the drawer fits a short screen (landscape) with no overflow', (tester) async {
+    tester.view.physicalSize = const Size(2400, 1080);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+    await start(tester);
+    await tester.tap(find.byTooltip('Open navigation menu'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.text('Sign Out'), findsOneWidget);
   });
 
   testWidgets('a long code line and a wide table scroll to the side', (tester) async {

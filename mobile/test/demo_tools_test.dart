@@ -224,6 +224,9 @@ void main() {
     final mine = data(await tools.run('my_classes', {}));
     expect(mine['overview']['today_weekday'], demoWeekday);
     expect(DemoTools.withWeekdays({'a': 'not a date', 'b': 3}), {'a': 'not a date', 'b': 3});
+    // A date inside a sentence gets its weekday too.
+    expect(DemoTools.withWeekdays({'status': 'next term, registration opens 2026-11-10'}), {'status': 'next term, registration opens Tuesday 2026-11-10'});
+    expect(DemoTools.withWeekdays(['due 2026-11-13 and 2026-12-04']), ['due Friday 2026-11-13 and Friday 2026-12-04']);
     expect(demoSystemPrompt, contains('Tuesday, 2026-11-03'));
     expect(demoSystemPrompt, contains('use they'));
     expect(demoSystemPrompt, contains('Copy course codes'));

@@ -91,7 +91,12 @@ class _DemoVideoDialogState extends State<DemoVideoDialog> {
               child: Row(
                 children: [
                   Expanded(child: Text('catai demo', style: theme.textTheme.titleMedium)),
-                  IconButton(tooltip: 'Close', icon: const Icon(Icons.close), onPressed: () => Navigator.of(context).pop()),
+                  // The colour is set here: a dialog that opens from the top bar gets the bar's white icon colour.
+                  IconButton(
+                    tooltip: 'Close',
+                    icon: Icon(Icons.close, color: theme.colorScheme.onSurface),
+                    onPressed: () => Navigator.of(context).pop(),
+                  ),
                 ],
               ),
             ),
@@ -135,7 +140,11 @@ class _DemoVideoDialogState extends State<DemoVideoDialog> {
             if (_ready) VideoProgressIndicator(_video, allowScrubbing: true, padding: const EdgeInsets.symmetric(vertical: 4)),
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 6, 16, 12),
-              child: Text('Mock student data. Tap the video to pause.', style: theme.textTheme.bodySmall, textAlign: TextAlign.center),
+              child: Text(
+                _ended ? 'Mock student data. Tap the video to play it again.' : 'Mock student data. Tap the video to pause.',
+                style: theme.textTheme.bodySmall,
+                textAlign: TextAlign.center,
+              ),
             ),
           ],
         ),

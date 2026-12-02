@@ -41,8 +41,9 @@ class SignInError implements Exception {
   String toString() => message;
 }
 
+// No exception text: it has the server address and system error numbers, which do not help the student.
 SignInError noConnection(Object e) =>
-    SignInError('Cannot connect to CatChat ($e). Check your network connection, then try again. If the problem continues, connect to the MSU VPN.');
+    SignInError('Cannot connect to CatChat. Check your network connection, then try again. If the problem continues, connect to the MSU VPN.');
 
 // Text copied from a PDF or a web page often has smart quotes, spaces, or zero-width characters.
 String cleanKey(String raw) => raw

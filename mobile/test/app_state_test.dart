@@ -153,6 +153,61 @@ void main() {
     expect(app.chat.messages.map((m) => m.role), ['user']);
   });
 
+  test('the question is on the phone before the answer comes, and the part answer when the app leaves the front', () async {
+    final app = await signedIn();
+    final body = StreamController<List<int>>();
+    chatBody = body.stream;
+    app.send('Hi');
+    await Future<void>.delayed(const Duration(milliseconds: 40));
+    // Only the question: the answer has no text yet.
+    expect((await ChatStore(dir).list()).single.messages.map((m) => m.role), ['user']);
+    body.add(utf8.encode(delta('Par')));
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    await app.saveNow();
+    expect((await ChatStore(dir).list()).single.messages.last.text, 'Par');
+    await app.stop();
+  });
+
+  test('a chat deleted during its answer does not come back', () async {
+    final app = await signedIn();
+    final body = StreamController<List<int>>();
+    chatBody = body.stream;
+    app.send('Hi');
+    body.add(utf8.encode(delta('Par')));
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    final answering = app.chat;
+    await app.deleteChat(answering);
+    await Future<void>.delayed(const Duration(milliseconds: 40));
+    expect(app.busy, isFalse);
+    expect(app.chats, isEmpty);
+    expect(identical(app.chat, answering), isFalse);
+    expect(await ChatStore(dir).list(), isEmpty);
+  });
+
+  test('sign-out during an answer leaves no chat on the phone', () async {
+    final app = await signedIn();
+    final body = StreamController<List<int>>();
+    chatBody = body.stream;
+    app.send('Hi');
+    body.add(utf8.encode(delta('Par')));
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    await app.signOut();
+    await Future<void>.delayed(const Duration(milliseconds: 40));
+    expect(app.credential, isNull);
+    expect(await ChatStore(dir).list(), isEmpty);
+  });
+
+  test('a network error has no exception text or server address', () async {
+    final app = await signedIn();
+    chatBody = Stream.error(const SocketException('Connection failed', osError: OSError('Network is unreachable', 7)));
+    app.send('Hi');
+    await idle(app);
+    expect(app.error, startsWith('Cannot connect to CatChat. Check your network connection'));
+    expect(app.error, isNot(contains('Exception')));
+    expect(app.error, isNot(contains('errno')));
+    expect(app.error, isNot(contains('montana.edu')));
+  });
+
   test('an error shows, and the empty answer goes away', () async {
     final app = await signedIn();
     chatStatus = 500;

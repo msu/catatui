@@ -9,6 +9,7 @@ import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'app_state.dart';
+import 'auth.dart';
 import 'chats.dart';
 import 'classes_screen.dart';
 import 'config.dart';
@@ -34,11 +35,22 @@ class _ChatScreenState extends State<ChatScreen> {
 
   final _input = TextEditingController();
   final _inputFocus = FocusNode();
+  final _scaffold = GlobalKey<ScaffoldState>();
+  bool _drawerOpen = false;
+  // The system can end the app in the background with no warning, so the open chat is saved when the app leaves the front.
+  late final _lifecycle = AppLifecycleListener(onInactive: () => app.saveNow(), onPause: () => app.saveNow());
 
   AppState get app => widget.app;
 
   @override
+  void initState() {
+    super.initState();
+    _lifecycle;
+  }
+
+  @override
   void dispose() {
+    _lifecycle.dispose();
     _input.dispose();
     _inputFocus.dispose();
     super.dispose();
@@ -131,7 +143,20 @@ class _ChatScreenState extends State<ChatScreen> {
     final theme = Theme.of(context);
     final messages = app.chat.messages;
     final credential = app.credential;
+    // Android Back with the drawer open closes the drawer. Without this, the first Back after a start closed the app.
+    return PopScope(
+      canPop: !_drawerOpen,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _scaffold.currentState?.closeDrawer();
+      },
+      child: _screen(context, theme, messages, credential),
+    );
+  }
+
+  Widget _screen(BuildContext context, ThemeData theme, List<Message> messages, Credential? credential) {
     return Scaffold(
+      key: _scaffold,
+      onDrawerChanged: (open) => setState(() => _drawerOpen = open),
       appBar: AppBar(
         title: TextButton.icon(
           onPressed: _modelMenu,
@@ -501,6 +526,22 @@ class ChatDrawer extends StatelessWidget {
     if (yes == true) await app.signOut();
   }
 
+  // A delete cannot be undone, so the student confirms it.
+  Future<bool> _confirmDelete(BuildContext context, Chat c) async {
+    final yes = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('Delete this chat?'),
+        content: Text(c.title, maxLines: 2, overflow: TextOverflow.ellipsis),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(dialog).pop(false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.of(dialog).pop(true), child: const Text('Delete')),
+        ],
+      ),
+    );
+    return yes == true;
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -508,79 +549,86 @@ class ChatDrawer extends StatelessWidget {
       child: SafeArea(
         child: Column(
           children: [
-            ListTile(
-              leading: Image.asset('assets/logo.png', height: 40, semanticLabel: 'catai logo'),
-              title: Text('catai', style: theme.textTheme.titleLarge),
-              subtitle: app.credential?.user == null ? null : Text(app.credential!.user!),
-              trailing: app.demo ? const DemoBadge(playsVideo: true) : null,
-            ),
-            ListTile(
-              leading: const Icon(Icons.add_comment_outlined),
-              title: const Text('New Chat'),
-              onTap: () {
-                app.newChat();
-                Navigator.of(context).pop();
-              },
-            ),
-            if (app.demo)
-              ListTile(
-                leading: const Icon(Icons.menu_book_outlined),
-                title: const Text('Classes'),
-                subtitle: const Text('Grades and work due, mock data'),
-                onTap: () async {
-                  final navigator = Navigator.of(context)..pop();
-                  final course = await navigator.push<String>(MaterialPageRoute(builder: (_) => ClassesScreen(tools: app.demoTools!)));
-                  if (course == null) return;
-                  app.newChat();
-                  onStart?.call('In $course: ');
-                },
-              ),
-            if (app.demo)
-              ListTile(
-                leading: const Icon(Icons.school_outlined),
-                title: const Text('Advising'),
-                subtitle: const Text('Plan your classes with mock data'),
-                onTap: () {
-                  app.newChat();
-                  Navigator.of(context).pop();
-                  onStart?.call('Help me plan my classes for Spring 2027.');
-                },
-              ),
-            const Divider(height: 1),
+            // One list for the head, the menu and the chats: on a short screen (landscape) all of it scrolls.
             Expanded(
-              child: app.chats.isEmpty
-                  ? Center(child: Text('No saved chats', style: theme.textTheme.bodySmall))
-                  : ListView(
-                      padding: EdgeInsets.zero,
-                      children: [
-                        for (final c in app.chats)
-                          Dismissible(
-                            key: ValueKey(c.id),
-                            direction: DismissDirection.endToStart,
-                            background: Container(
-                              color: theme.colorScheme.error,
-                              alignment: Alignment.centerRight,
-                              padding: const EdgeInsets.only(right: 16),
-                              child: Icon(Icons.delete, color: theme.colorScheme.onError, semanticLabel: 'Delete'),
-                            ),
-                            onDismissed: (_) => app.deleteChat(c),
-                            child: ListTile(
-                              title: Text(c.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-                              selected: identical(c, app.chat),
-                              trailing: PopupMenuButton<String>(
-                                tooltip: 'Chat menu',
-                                icon: const Icon(Icons.more_horiz),
-                                onSelected: (_) => app.deleteChat(c),
-                                itemBuilder: (_) => const [PopupMenuItem(value: 'delete', child: Text('Delete'))],
-                              ),
-                              onTap: () {
-                                app.openChat(c);
-                                Navigator.of(context).pop();
-                              },
-                            ),
-                          ),
-                      ],
+              child: ListView(
+                padding: EdgeInsets.zero,
+                children: [
+                  ListTile(
+                    leading: Image.asset('assets/logo.png', height: 40, semanticLabel: 'catai logo'),
+                    title: Text('catai', style: theme.textTheme.titleLarge),
+                    subtitle: app.credential?.user == null ? null : Text(app.credential!.user!),
+                    trailing: app.demo ? const DemoBadge(playsVideo: true) : null,
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.add_comment_outlined),
+                    title: const Text('New Chat'),
+                    onTap: () {
+                      app.newChat();
+                      Navigator.of(context).pop();
+                    },
+                  ),
+                  if (app.demo)
+                    ListTile(
+                      leading: const Icon(Icons.menu_book_outlined),
+                      title: const Text('Classes'),
+                      subtitle: const Text('Grades and work due, mock data'),
+                      onTap: () async {
+                        final navigator = Navigator.of(context)..pop();
+                        final course = await navigator.push<String>(MaterialPageRoute(builder: (_) => ClassesScreen(tools: app.demoTools!)));
+                        if (course == null) return;
+                        app.newChat();
+                        onStart?.call('In $course: ');
+                      },
                     ),
+                  if (app.demo)
+                    ListTile(
+                      leading: const Icon(Icons.school_outlined),
+                      title: const Text('Advising'),
+                      subtitle: const Text('Plan your classes with mock data'),
+                      onTap: () {
+                        app.newChat();
+                        Navigator.of(context).pop();
+                        onStart?.call('Help me plan my classes for Spring 2027.');
+                      },
+                    ),
+                  const Divider(height: 1),
+                  if (app.chats.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Center(child: Text('No saved chats', style: theme.textTheme.bodySmall)),
+                    ),
+                  for (final c in app.chats)
+                    Dismissible(
+                      key: ValueKey(c.id),
+                      direction: DismissDirection.endToStart,
+                      background: Container(
+                        color: theme.colorScheme.error,
+                        alignment: Alignment.centerRight,
+                        padding: const EdgeInsets.only(right: 16),
+                        child: Icon(Icons.delete, color: theme.colorScheme.onError, semanticLabel: 'Delete'),
+                      ),
+                      confirmDismiss: (_) => _confirmDelete(context, c),
+                      onDismissed: (_) => app.deleteChat(c),
+                      child: ListTile(
+                        title: Text(c.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+                        selected: identical(c, app.chat),
+                        trailing: PopupMenuButton<String>(
+                          tooltip: 'Chat menu',
+                          icon: const Icon(Icons.more_horiz),
+                          onSelected: (_) async {
+                            if (await _confirmDelete(context, c)) await app.deleteChat(c);
+                          },
+                          itemBuilder: (_) => const [PopupMenuItem(value: 'delete', child: Text('Delete'))],
+                        ),
+                        onTap: () {
+                          app.openChat(c);
+                          Navigator.of(context).pop();
+                        },
+                      ),
+                    ),
+                ],
+              ),
             ),
             const Divider(height: 1),
             ListTile(leading: const Icon(Icons.logout), title: const Text('Sign Out'), onTap: () => _signOut(context)),
