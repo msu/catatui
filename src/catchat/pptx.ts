@@ -129,52 +129,114 @@ function defineMasters(pptx: Pptx, t: Theme) {
   });
 }
 
+// The body area of a content slide: the full width, and the width of one of two columns.
+const FULL_W = W - 2 * M;
+const HALF_W = (FULL_W - 0.4) / 2;
+const bodyText = (t: Theme) => ({ fontFace: t.font, valign: "top" as const, fit: "shrink" as const });
+
+function addTitleSlide(pptx: Pptx, s: Slide, t: Theme) {
+  const slide = pptx.addSlide({ masterName: "TITLE" });
+  slide.addText(s.title, { x: M, y: 1.8, w: FULL_W, h: 2.1, fontFace: t.font, fontSize: 40, bold: true, color: t.light, valign: "bottom", fit: "shrink" });
+  if (s.subtitle) {
+    slide.addText(s.subtitle, { x: M, y: 4.3, w: FULL_W, h: 1.2, fontFace: t.font, fontSize: 22, color: t.light, valign: "top", fit: "shrink" });
+  }
+  if (s.notes) {
+    slide.addNotes(s.notes);
+  }
+}
+
+// The bullets layout, and the body of a layout with no handler.
+function addBulletsBody(slide: Pptx, s: Slide, t: Theme) {
+  if (s.bullets?.length) {
+    slide.addText(bulletRuns(s.bullets, t, 22), { x: M, y: BODY_Y, w: FULL_W, h: BODY_H, ...bodyText(t) });
+  }
+}
+
+function addTwoColumnsBody(slide: Pptx, s: Slide, t: Theme) {
+  if (s.bullets?.length) {
+    slide.addText(bulletRuns(s.bullets, t, 20), { x: M, y: BODY_Y, w: HALF_W, h: BODY_H, ...bodyText(t) });
+  }
+  if (s.right?.length) {
+    slide.addText(bulletRuns(s.right, t, 20), { x: M + HALF_W + 0.4, y: BODY_Y, w: HALF_W, h: BODY_H, ...bodyText(t) });
+  }
+}
+
+// The image fills the body. The bullets, if there are some, are a caption below it.
+function addImageBody(slide: Pptx, s: Slide, t: Theme, cwd: string) {
+  if (!s.image) {
+    throw new Error(`Slide "${s.title}" has the image layout but no image. Add the image path.`);
+  }
+  const captionH = s.bullets?.length ? 1.1 : 0;
+  const h = BODY_H - captionH;
+  slide.addImage({ path: imagePath(cwd, s.image), x: M, y: BODY_Y, w: FULL_W, h, sizing: { type: "contain", w: FULL_W, h }, altText: s.title });
+  if (captionH) {
+    slide.addText(bulletRuns(s.bullets!, t, 16), { x: M, y: BODY_Y + h + 0.1, w: FULL_W, h: captionH - 0.1, ...bodyText(t) });
+  }
+}
+
+// A table cell: the header row is dark, the other rows have stripes.
+function tableCell(text: string, rowIndex: number, t: Theme) {
+  const isHeader = rowIndex === 0;
+  if (isHeader) {
+    return { text: String(text), options: { bold: true, color: t.light, fill: { color: t.dark } } };
+  }
+  const stripeColor = rowIndex % 2 ? "FFFFFF" : "F2F4F7";
+  return { text: String(text), options: { color: t.text, fill: { color: stripeColor } } };
+}
+
+function addTableBody(slide: Pptx, s: Slide, t: Theme) {
+  if (!s.table?.length) {
+    throw new Error(`Slide "${s.title}" has the table layout but no table rows. Add the rows.`);
+  }
+  const rows = s.table.map((row, rowIndex) => row.map((cell) => tableCell(cell, rowIndex, t)));
+  slide.addTable(rows, { x: M, y: BODY_Y, w: FULL_W, fontFace: t.font, fontSize: 14, border: { type: "solid", color: "BFC5CE", pt: 1 }, autoPage: false });
+}
+
+function addChartBody(slide: Pptx, s: Slide, t: Theme) {
+  const chart = s.chart;
+  if (!chart?.series.length) {
+    throw new Error(`Slide "${s.title}" has the chart layout but no chart data. Add the labels and the series.`);
+  }
+  const isPie = chart.type === "pie";
+  // A pie chart shows only the first series.
+  const series = isPie ? chart.series.slice(0, 1) : chart.series;
+  const data = series.map((x) => ({ name: x.name, labels: chart.labels, values: x.values }));
+  const hasManySeries = chart.series.length > 1;
+  slide.addChart(chart.type, data, {
+    x: M, y: BODY_Y, w: FULL_W, h: BODY_H,
+    chartColors: [t.dark, t.accent, "7A8899", "B5C4D6", "A05A00"],
+    showLegend: hasManySeries || isPie, legendPos: "b",
+    catAxisLabelFontFace: t.font, valAxisLabelFontFace: t.font, legendFontFace: t.font,
+    showValue: isPie,
+  });
+}
+
 function addSlide(pptx: Pptx, s: Slide, t: Theme, cwd: string) {
   if (s.layout === "title") {
-    const slide = pptx.addSlide({ masterName: "TITLE" });
-    slide.addText(s.title, { x: M, y: 1.8, w: W - 2 * M, h: 2.1, fontFace: t.font, fontSize: 40, bold: true, color: t.light, valign: "bottom", fit: "shrink" });
-    if (s.subtitle) slide.addText(s.subtitle, { x: M, y: 4.3, w: W - 2 * M, h: 1.2, fontFace: t.font, fontSize: 22, color: t.light, valign: "top", fit: "shrink" });
-    if (s.notes) slide.addNotes(s.notes);
+    addTitleSlide(pptx, s, t);
     return;
   }
   const slide = pptx.addSlide({ masterName: "CONTENT" });
-  slide.addText(s.title, { x: M, y: 0.3, w: W - 2 * M, h: 0.85, fontFace: t.font, fontSize: 30, bold: true, color: t.dark, valign: "bottom", fit: "shrink" });
-  const body = { fontFace: t.font, valign: "top" as const, fit: "shrink" as const };
-  const fullW = W - 2 * M;
-  const half = (fullW - 0.4) / 2;
-
-  if (s.layout === "bullets" && s.bullets?.length) {
-    slide.addText(bulletRuns(s.bullets, t, 22), { x: M, y: BODY_Y, w: fullW, h: BODY_H, ...body });
-  } else if (s.layout === "two-columns") {
-    if (s.bullets?.length) slide.addText(bulletRuns(s.bullets, t, 20), { x: M, y: BODY_Y, w: half, h: BODY_H, ...body });
-    if (s.right?.length) slide.addText(bulletRuns(s.right, t, 20), { x: M + half + 0.4, y: BODY_Y, w: half, h: BODY_H, ...body });
-  } else if (s.layout === "image") {
-    if (!s.image) throw new Error(`Slide "${s.title}" has the image layout but no image. Add the image path.`);
-    const captionH = s.bullets?.length ? 1.1 : 0;
-    const h = BODY_H - captionH;
-    slide.addImage({ path: imagePath(cwd, s.image), x: M, y: BODY_Y, w: fullW, h, sizing: { type: "contain", w: fullW, h }, altText: s.title });
-    if (captionH) slide.addText(bulletRuns(s.bullets!, t, 16), { x: M, y: BODY_Y + h + 0.1, w: fullW, h: captionH - 0.1, ...body });
-  } else if (s.layout === "table") {
-    if (!s.table?.length) throw new Error(`Slide "${s.title}" has the table layout but no table rows. Add the rows.`);
-    const rows = s.table.map((r, i) => r.map((c) => ({
-      text: String(c),
-      options: i === 0 ? { bold: true, color: t.light, fill: { color: t.dark } } : { color: t.text, fill: { color: i % 2 ? "FFFFFF" : "F2F4F7" } },
-    })));
-    slide.addTable(rows, { x: M, y: BODY_Y, w: fullW, fontFace: t.font, fontSize: 14, border: { type: "solid", color: "BFC5CE", pt: 1 }, autoPage: false });
-  } else if (s.layout === "chart") {
-    if (!s.chart?.series.length) throw new Error(`Slide "${s.title}" has the chart layout but no chart data. Add the labels and the series.`);
-    const data = (s.chart.type === "pie" ? s.chart.series.slice(0, 1) : s.chart.series).map((x) => ({ name: x.name, labels: s.chart!.labels, values: x.values }));
-    slide.addChart(s.chart.type, data, {
-      x: M, y: BODY_Y, w: fullW, h: BODY_H,
-      chartColors: [t.dark, t.accent, "7A8899", "B5C4D6", "A05A00"],
-      showLegend: s.chart.series.length > 1 || s.chart.type === "pie", legendPos: "b",
-      catAxisLabelFontFace: t.font, valAxisLabelFontFace: t.font, legendFontFace: t.font,
-      showValue: s.chart.type === "pie",
-    });
-  } else if (s.bullets?.length) {
-    slide.addText(bulletRuns(s.bullets, t, 22), { x: M, y: BODY_Y, w: fullW, h: BODY_H, ...body });
+  slide.addText(s.title, { x: M, y: 0.3, w: FULL_W, h: 0.85, fontFace: t.font, fontSize: 30, bold: true, color: t.dark, valign: "bottom", fit: "shrink" });
+  switch (s.layout) {
+    case "two-columns":
+      addTwoColumnsBody(slide, s, t);
+      break;
+    case "image":
+      addImageBody(slide, s, t, cwd);
+      break;
+    case "table":
+      addTableBody(slide, s, t);
+      break;
+    case "chart":
+      addChartBody(slide, s, t);
+      break;
+    default:
+      addBulletsBody(slide, s, t);
   }
-  if (s.notes) slide.addNotes(s.notes);
+  if (s.notes) {
+    slide.addNotes(s.notes);
+  }
 }
 
 // Make the deck. Exported for the tests.
