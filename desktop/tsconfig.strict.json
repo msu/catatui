@@ -1,0 +1,6 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "strict": true },
+  "include": [],
+  "files": ["src/bridge.d.ts", "main.ts", "redact.ts", "webapp.ts", "src/chat.ts", "src/editor.tsx", "src/icons.tsx"]
+}
