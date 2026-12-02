@@ -42,7 +42,7 @@ document.addEventListener("submit", (e) => {
 });
 </script>`;
 
-export function openBrowser(url: string) {
+function openBrowser(url: string) {
   const [cmd, args] =
     process.platform === "darwin" ? ["open", [url]]
     : process.platform === "win32" ? ["cmd", ["/c", "start", "", url]]
