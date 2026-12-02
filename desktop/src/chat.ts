@@ -7,7 +7,30 @@
 //   { kind: "tool", id, name, args, result?, isError?, running }
 //   { kind: "notice", level: "info" | "warning" | "error", text }
 
-export const initialState = {
+// pi RPC records and messages: their shapes are in the pi docs. They stay `any` here.
+type Rec = any;
+type Message = any;
+
+interface Block { type: "text" | "thinking"; text: string }
+export type Item =
+  | { kind: "user"; text: string; ts?: number }
+  | { kind: "assistant"; blocks: Block[]; error?: string; ts?: number }
+  | { kind: "tool"; id: string; name: string; args: Record<string, any>; result?: any; isError?: boolean; running: boolean }
+  | { kind: "notice"; level: string; text: string; [extra: string]: any };
+
+export interface ChatState {
+  items: Item[];
+  busy: boolean;
+  dialogs: Rec[];
+  widgets: Rec[];
+  status: Record<string, string>;
+  editorText: string | undefined;
+  queued: string[];
+  editorReqs?: Rec[];
+  preview?: { url: string; at: number };
+}
+
+export const initialState: ChatState = {
   items: [],
   busy: false,
   dialogs: [], // extension_ui_request records that wait for an answer
@@ -19,32 +42,32 @@ export const initialState = {
 
 const DIALOGS = ["select", "confirm", "input", "editor"];
 
-function userText(content) {
+function userText(content: unknown): string {
   if (typeof content === "string") return content;
-  return (content ?? []).filter((c) => c.type === "text").map((c) => c.text).join("\n");
+  return ((content ?? []) as any[]).filter((c) => c.type === "text").map((c) => c.text).join("\n");
 }
 
 // Text and thinking blocks of an assistant message. Tool calls show as tool items from the tool events.
-function blocksOf(message) {
+function blocksOf(message: Message): Block[] {
   return (message.content ?? [])
-    .filter((c) => c.type === "text" || c.type === "thinking")
-    .map((c) => ({ type: c.type, text: c.type === "text" ? c.text : c.thinking ?? c.text ?? "" }));
+    .filter((c: any) => c.type === "text" || c.type === "thinking")
+    .map((c: any) => ({ type: c.type, text: c.type === "text" ? c.text : c.thinking ?? c.text ?? "" }));
 }
 
 // The index of the last assistant item. Updates go to it.
-function lastAssistant(items) {
+function lastAssistant(items: Item[]): number {
   for (let i = items.length - 1; i >= 0; i--) if (items[i].kind === "assistant") return i;
   return -1;
 }
 
-function replaceAt(items, i, item) {
+function replaceAt(items: Item[], i: number, item: Item): Item[] {
   const next = items.slice();
   next[i] = item;
   return next;
 }
 
 // The error text of a finished assistant message, or undefined if it has no error.
-function assistantError(message) {
+function assistantError(message: Message): string | undefined {
   if (message.stopReason === "error") {
     return message.errorMessage ?? "The model returned an error.";
   }
@@ -55,7 +78,8 @@ function assistantError(message) {
 }
 
 // The stream events of an assistant message: the block type that each event changes, and its step.
-const STREAM_EVENTS = new Map([
+interface Stream { blockType: Block["type"]; step: "start" | "delta" | "end" }
+const STREAM_EVENTS = new Map<string, Stream>([
   ["text_start", { blockType: "text", step: "start" }],
   ["text_delta", { blockType: "text", step: "delta" }],
   ["text_end", { blockType: "text", step: "end" }],
@@ -65,7 +89,7 @@ const STREAM_EVENTS = new Map([
 ]);
 
 // The new block after one stream event. "end" carries the full text; without it, the streamed text stays.
-function streamedBlock(oldBlock, event, stream) {
+function streamedBlock(oldBlock: Block | undefined, event: Rec, stream: Stream): Block {
   const type = stream.blockType;
   if (stream.step === "start") {
     return { type, text: "" };
@@ -79,31 +103,31 @@ function streamedBlock(oldBlock, event, stream) {
   return { type, text };
 }
 
-function onMessageStart(state, message) {
+function onMessageStart(state: ChatState, message: Message): ChatState {
   // ts: the message timestamp. "Remove" uses it to find the message in the session file.
   if (message.role === "user") {
     return onUserMessageStart(state, message);
   }
   if (message.role === "assistant") {
-    const item = { kind: "assistant", blocks: [], ts: message.timestamp };
+    const item: Item = { kind: "assistant", blocks: [], ts: message.timestamp };
     return { ...state, items: [...state.items, item] };
   }
   return state;
 }
 
 // A queued message starts now: take it out of the queue.
-function onUserMessageStart(state, message) {
+function onUserMessageStart(state: ChatState, message: Message): ChatState {
   const text = userText(message.content);
   const queuedIndex = state.queued.indexOf(text);
   let queued = state.queued;
   if (queuedIndex >= 0) {
     queued = state.queued.filter((_q, k) => k !== queuedIndex);
   }
-  const item = { kind: "user", text, ts: message.timestamp };
+  const item: Item = { kind: "user", text, ts: message.timestamp };
   return { ...state, queued, items: [...state.items, item] };
 }
 
-function onMessageUpdate(state, event) {
+function onMessageUpdate(state: ChatState, event: Rec): ChatState {
   const i = lastAssistant(state.items);
   if (i < 0 || !event) {
     return state;
@@ -112,14 +136,14 @@ function onMessageUpdate(state, event) {
   if (stream === undefined) {
     return state;
   }
-  const item = state.items[i];
+  const item = state.items[i] as Extract<Item, { kind: "assistant" }>;
   const blocks = item.blocks.slice();
   const at = event.contentIndex ?? 0;
   blocks[at] = streamedBlock(blocks[at], event, stream);
   return { ...state, items: replaceAt(state.items, i, { ...item, blocks }) };
 }
 
-function onMessageEnd(state, message) {
+function onMessageEnd(state: ChatState, message: Message): ChatState {
   if (message.role !== "assistant") {
     return state;
   }
@@ -127,25 +151,25 @@ function onMessageEnd(state, message) {
   if (i < 0) {
     return state;
   }
-  const item = { kind: "assistant", blocks: blocksOf(message), error: assistantError(message), ts: message.timestamp };
+  const item: Item = { kind: "assistant", blocks: blocksOf(message), error: assistantError(message), ts: message.timestamp };
   return { ...state, items: replaceAt(state.items, i, item) };
 }
 
-function onToolStart(state, rec) {
-  const item = { kind: "tool", id: rec.toolCallId, name: rec.toolName, args: rec.args ?? {}, running: true };
+function onToolStart(state: ChatState, rec: Rec): ChatState {
+  const item: Item = { kind: "tool", id: rec.toolCallId, name: rec.toolName, args: rec.args ?? {}, running: true };
   return { ...state, items: [...state.items, item] };
 }
 
-function onToolEnd(state, rec) {
+function onToolEnd(state: ChatState, rec: Rec): ChatState {
   const i = state.items.findIndex((it) => it.kind === "tool" && it.id === rec.toolCallId);
   if (i < 0) {
     return state;
   }
-  const item = { ...state.items[i], result: rec.result, isError: rec.isError, running: false };
+  const item = { ...(state.items[i] as Extract<Item, { kind: "tool" }>), result: rec.result, isError: rec.isError, running: false };
   return { ...state, items: replaceAt(state.items, i, item) };
 }
 
-function onUiRequest(state, request) {
+function onUiRequest(state: ChatState, request: Rec): ChatState {
   switch (request.method) {
     case "input":
       return onInputRequest(state, request);
@@ -163,7 +187,7 @@ function onUiRequest(state, request) {
   }
 }
 
-function onInputRequest(state, request) {
+function onInputRequest(state: ChatState, request: Rec): ChatState {
   const title = String(request.title ?? "");
   // A widget: the chat draws it inline from the show_widget tool item, not as a dialog or a notice.
   if (title.startsWith(WIDGET_PREFIX)) {
@@ -176,7 +200,7 @@ function onInputRequest(state, request) {
   return addDialog(state, request);
 }
 
-function onNotifyRequest(state, request) {
+function onNotifyRequest(state: ChatState, request: Rec): ChatState {
   const message = String(request.message ?? "");
   if (message.startsWith(WIDGET_PREFIX)) {
     return state;
@@ -190,7 +214,7 @@ function onNotifyRequest(state, request) {
 }
 
 // An empty status text removes the entry.
-function onSetStatus(state, request) {
+function onSetStatus(state: ChatState, request: Rec): ChatState {
   const status = { ...state.status };
   if (request.statusText) {
     status[request.statusKey] = request.statusText;
@@ -200,12 +224,12 @@ function onSetStatus(state, request) {
   return { ...state, status };
 }
 
-function addDialog(state, request) {
+function addDialog(state: ChatState, request: Rec): ChatState {
   return { ...state, dialogs: [...state.dialogs, request] };
 }
 
 // The switch only picks the handler for the event type.
-export function reduce(state, rec) {
+export function reduce(state: ChatState, rec: Rec): ChatState {
   switch (rec.type) {
     case "agent_start":
       return { ...state, busy: true };
@@ -231,9 +255,9 @@ export function reduce(state, rec) {
 }
 
 // extra: more fields for the item, for example report ({ crash: true }) for "Report this error".
-export const notice = (state, level, text, extra) => ({ ...state, items: [...state.items, { kind: "notice", level, text, ...extra }] });
+export const notice = (state: ChatState, level: string, text: string, extra?: Record<string, any>): ChatState => ({ ...state, items: [...state.items, { kind: "notice", level, text, ...extra }] });
 
-export const closeDialog = (state, id) => ({ ...state, dialogs: state.dialogs.filter((d) => d.id !== id), widgets: state.widgets.filter((w) => w.id !== id) });
+export const closeDialog = (state: ChatState, id: string): ChatState => ({ ...state, dialogs: state.dialogs.filter((d) => d.id !== id), widgets: state.widgets.filter((w) => w.id !== id) });
 
 // The same prefix as WIDGET_PREFIX in src/catchat/widget.ts.
 export const WIDGET_PREFIX = "[widget] ";
@@ -243,7 +267,7 @@ export const EDITOR_PREFIX = "[editor] ";
 const PREVIEW_PREFIX = "[preview] ";
 
 // The answer in a show_widget tool result: "The student answered: <JSON>".
-export function widgetAnswer(result) {
+export function widgetAnswer(result: any): unknown {
   const t = resultText(result);
   const m = /^The student answered: ([\s\S]*)$/.exec(t);
   if (!m) return undefined;
@@ -251,11 +275,11 @@ export function widgetAnswer(result) {
 }
 
 // Remove ANSI color codes. CatChat CLI notices use the terminal theme colors.
-export const plain = (s) => String(s ?? "").replace(/\x1b\[[0-9;]*m/g, "");
+export const plain = (s: unknown): string => String(s ?? "").replace(/\x1b\[[0-9;]*m/g, "");
 
 // One line that says what a tool call does, for the tool card title. Paths in the project show without the project folder.
-export function toolSummary(name, args, project = "") {
-  const a = { ...(args ?? {}) };
+export function toolSummary(name: string, args: Record<string, any> | undefined, project = ""): string {
+  const a: Record<string, any> = { ...(args ?? {}) };
   if (project && typeof a.path === "string" && a.path.startsWith(`${project}/`)) a.path = a.path.slice(project.length + 1);
   if (a.command) return a.action ? `${a.action}: ${a.command}` : a.command;
   if (a.url) return `${a.method ?? "GET"} ${a.url}`;
@@ -267,15 +291,15 @@ export function toolSummary(name, args, project = "") {
 }
 
 // The text of a tool result.
-export function resultText(result) {
-  return (result?.content ?? []).filter((c) => c.type === "text").map((c) => c.text).join("\n");
+export function resultText(result: any): string {
+  return (result?.content ?? []).filter((c: any) => c.type === "text").map((c: any) => c.text).join("\n");
 }
 
 // Chat items from saved messages (get_messages), when the student opens an old chat.
 // Tool calls are in the assistant messages. Their results are in later "toolResult" messages.
-export function itemsFromMessages(messages) {
-  const items = [];
-  const toolsById = new Map();
+export function itemsFromMessages(messages: Message[] | undefined): Item[] {
+  const items: Item[] = [];
+  const toolsById = new Map<string, Item>();
   for (const message of messages ?? []) {
     if (message.role === "user") {
       items.push({ kind: "user", text: userText(message.content), ts: message.timestamp });
@@ -289,22 +313,22 @@ export function itemsFromMessages(messages) {
 }
 
 // An assistant item, if it has text or an error, then one tool item for each tool call.
-function addSavedAssistant(items, toolsById, message) {
+function addSavedAssistant(items: Item[], toolsById: Map<string, Item>, message: Message): void {
   const blocks = blocksOf(message);
   const error = assistantError(message);
   if (blocks.length || error) {
     items.push({ kind: "assistant", blocks, error, ts: message.timestamp });
   }
-  const toolCalls = (message.content ?? []).filter((c) => c.type === "toolCall");
+  const toolCalls = (message.content ?? []).filter((c: any) => c.type === "toolCall");
   for (const call of toolCalls) {
-    const item = { kind: "tool", id: call.id, name: call.name, args: call.arguments ?? {}, running: false };
+    const item: Item = { kind: "tool", id: call.id, name: call.name, args: call.arguments ?? {}, running: false };
     toolsById.set(call.id, item);
     items.push(item);
   }
 }
 
 // The result goes on the tool item of the same call. A result without a call is ignored.
-function addSavedToolResult(toolsById, message) {
+function addSavedToolResult(toolsById: Map<string, Item>, message: Message): void {
   const item = toolsById.get(message.toolCallId);
   if (item) {
     Object.assign(item, { result: { content: message.content, details: message.details }, isError: message.isError });

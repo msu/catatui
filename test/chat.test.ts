@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 // @ts-ignore: plain JavaScript module of the desktop app
-import { closeDialog, initialState, itemsFromMessages, plain, reduce, toolSummary, widgetAnswer } from "../desktop/src/chat.js";
+import { closeDialog, initialState, itemsFromMessages, plain, reduce, toolSummary, widgetAnswer } from "../desktop/src/chat.ts";
 
 const run = (records: any[], state: any = initialState) => records.reduce(reduce, state);
 

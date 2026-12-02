@@ -10,7 +10,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { resolve } from "node:path";
 import { Type } from "typebox";
 
-// The same prefix as EDITOR_PREFIX in desktop/src/chat.js.
+// The same prefix as EDITOR_PREFIX in desktop/src/chat.ts.
 const EDITOR_PREFIX = "[editor] ";
 const MAX_SELECTION = 2000;
 
