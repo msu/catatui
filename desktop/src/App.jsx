@@ -695,6 +695,121 @@ function buildTree(paths, emptyDirs = []) {
   return root;
 }
 
+// The set of open folders, with the parent folders of path added.
+function withParents(open, path) {
+  const next = new Set(open);
+  const parts = path.split("/");
+  for (let i = 1; i < parts.length; i++) {
+    next.add(`${parts.slice(0, i).join("/")}/`);
+  }
+  return next;
+}
+
+// The CSS class for a git status mark: green new, red deleted, blue modified.
+function gitClass(mark) {
+  if (mark === "?" || mark === "A") {
+    return "git-new";
+  }
+  if (mark === "D") {
+    return "git-D";
+  }
+  return "git-M";
+}
+
+const TREE_WIDTH_KEY = "treeWidth";
+const TREE_MIN_WIDTH_PX = 160;
+const TREE_DEFAULT_WIDTH_PX = 240;
+const TREE_KEY_STEP_PX = 16;
+
+// The width of the tree: drag the right edge, or use the arrow keys on it (160 px to 50% of the window).
+// width undefined: the width from the CSS.
+function useTreeWidth() {
+  const [width, setWidth] = useState(() => { try { return Number(localStorage.getItem(TREE_WIDTH_KEY)) || undefined; } catch { return undefined; } });
+  const treeRef = useRef(null);
+  const clampW = (w) => Math.round(Math.max(TREE_MIN_WIDTH_PX, Math.min(window.innerWidth * 0.5, w)));
+  const keepW = (w) => { try { localStorage.setItem(TREE_WIDTH_KEY, String(w)); } catch { /* No storage. */ } };
+  const dragWidth = (e) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startW = treeRef.current?.offsetWidth ?? TREE_DEFAULT_WIDTH_PX;
+    let w = startW;
+    const move = (ev) => { w = clampW(startW + ev.clientX - startX); setWidth(w); };
+    const up = () => {
+      window.removeEventListener("mousemove", move);
+      window.removeEventListener("mouseup", up);
+      document.body.classList.remove("resizing");
+      keepW(w);
+    };
+    document.body.classList.add("resizing");
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", up);
+  };
+  const keyWidth = (e) => {
+    let step = 0;
+    if (e.key === "ArrowRight") {
+      step = TREE_KEY_STEP_PX;
+    } else if (e.key === "ArrowLeft") {
+      step = -TREE_KEY_STEP_PX;
+    }
+    if (!step) return;
+    e.preventDefault();
+    const w = clampW((treeRef.current?.offsetWidth ?? TREE_DEFAULT_WIDTH_PX) + step);
+    setWidth(w);
+    keepW(w);
+  };
+  const resetWidth = () => {
+    setWidth(undefined);
+    try { localStorage.removeItem(TREE_WIDTH_KEY); } catch { /* No storage. */ }
+  };
+  return { width, treeRef, dragWidth, keyWidth, resetWidth };
+}
+
+// The drag data type for a move inside the tree.
+const TREE_MOVE_TYPE = "text/x-catchat-move";
+
+// Drag and drop in the tree moves a file or a folder. Files from outside the app are imported.
+// dropDir: the folder under the mouse ("" is the project folder).
+function useTreeDrop(onMove, onImport) {
+  const [dropDir, setDropDir] = useState(undefined);
+  const dragProps = (path) => ({ draggable: true, onDragStart: (e) => { e.dataTransfer.setData(TREE_MOVE_TYPE, path); e.dataTransfer.effectAllowed = "copyMove"; } });
+  const dropProps = (dir) => ({
+    onDragOver: (e) => {
+      const isMove = e.dataTransfer.types.includes(TREE_MOVE_TYPE);
+      const outside = !isMove && e.dataTransfer.types.includes("Files");
+      if (!isMove && !outside) return;
+      e.preventDefault();
+      e.stopPropagation();
+      e.dataTransfer.dropEffect = outside ? "copy" : "move";
+      if (dropDir !== dir) setDropDir(dir);
+    },
+    onDragLeave: (e) => { if (!e.currentTarget.contains(e.relatedTarget)) setDropDir(undefined); },
+    onDrop: (e) => {
+      const from = e.dataTransfer.getData(TREE_MOVE_TYPE);
+      setDropDir(undefined);
+      e.preventDefault();
+      e.stopPropagation();
+      if (from) return onMove(from, dir);
+      const files = [...e.dataTransfer.files].map((f) => api.pathForFile(f)).filter(Boolean);
+      if (files.length) onImport(files, dir);
+    },
+  });
+  return { dropDir, dragProps, dropProps };
+}
+
+// The text in a tree with no rows, or undefined for a new, empty project.
+function emptyTreeText(words, changedOnly, emptyDirs) {
+  if (words.length) {
+    return "No files match the search.";
+  }
+  if (changedOnly) {
+    return "No changed files.";
+  }
+  if (emptyDirs?.length) {
+    return "No files.";
+  }
+  return undefined;
+}
+
 // The files of the project, with the git status. A click shows the file, a double click asks the agent about it.
 function FileTree({ tree, selected, onSelect, onOpen, onAdd, onTrash, onDiff, onRefresh, onCollapse, onEscape, onPin, onPreview, onMove, onImport, reveal }) {
   const [changedOnly, setChangedOnly] = useState(false);
@@ -736,36 +851,7 @@ function FileTree({ tree, selected, onSelect, onOpen, onAdd, onTrash, onDiff, on
   const [committing, setCommitting] = useState(false);
   const changedCount = Object.keys(tree.status ?? {}).length;
   const initGit = async () => { const r = await api.gitInit(); if (r.ok) onRefresh(); };
-  // The width of the tree: drag the right edge, or use the arrow keys on it (160 px to 50% of the window).
-  // undefined: the width from the CSS.
-  const [width, setWidth] = useState(() => { try { return Number(localStorage.getItem("treeWidth")) || undefined; } catch { return undefined; } });
-  const treeRef = useRef(null);
-  const clampW = (w) => Math.round(Math.max(160, Math.min(window.innerWidth * 0.5, w)));
-  const keepW = (w) => { try { localStorage.setItem("treeWidth", String(w)); } catch { /* No storage. */ } };
-  const dragWidth = (e) => {
-    e.preventDefault();
-    const startX = e.clientX;
-    const startW = treeRef.current?.offsetWidth ?? 240;
-    let w = startW;
-    const move = (ev) => { w = clampW(startW + ev.clientX - startX); setWidth(w); };
-    const up = () => {
-      window.removeEventListener("mousemove", move);
-      window.removeEventListener("mouseup", up);
-      document.body.classList.remove("resizing");
-      keepW(w);
-    };
-    document.body.classList.add("resizing");
-    window.addEventListener("mousemove", move);
-    window.addEventListener("mouseup", up);
-  };
-  const keyWidth = (e) => {
-    const step = e.key === "ArrowRight" ? 16 : e.key === "ArrowLeft" ? -16 : 0;
-    if (!step) return;
-    e.preventDefault();
-    const w = clampW((treeRef.current?.offsetWidth ?? 240) + step);
-    setWidth(w);
-    keepW(w);
-  };
+  const { width, treeRef, dragWidth, keyWidth, resetWidth } = useTreeWidth();
   // AGENTS.md has a fixed name, in the project folder: no name dialog. If it is there already, show it.
   const startNew = async (kind, dir) => {
     if (kind !== "agents") return setCreating({ kind, dir });
@@ -780,8 +866,7 @@ function FileTree({ tree, selected, onSelect, onOpen, onAdd, onTrash, onDiff, on
     if (!reveal) return;
     setQuery("");
     setChangedOnly(false);
-    const parts = reveal.path.split("/");
-    setOpen((o) => { const n = new Set(o); for (let i = 1; i < parts.length; i++) n.add(`${parts.slice(0, i).join("/")}/`); return n; });
+    setOpen((o) => withParents(o, reveal.path));
     setFlash(reveal.path);
     const t1 = setTimeout(() => {
       const row = [...(body.current?.querySelectorAll(".tree-row") ?? [])].find((r) => r.dataset.path === reveal.path);
@@ -791,38 +876,14 @@ function FileTree({ tree, selected, onSelect, onOpen, onAdd, onTrash, onDiff, on
     const t2 = setTimeout(() => setFlash(undefined), 1600);
     return () => { clearTimeout(t1); clearTimeout(t2); };
   }, [reveal?.at]);
-  // Drag and drop in the tree moves a file or a folder. dropDir: the folder under the mouse ("" is the project folder).
-  const MOVE = "text/x-catchat-move";
-  const [dropDir, setDropDir] = useState(undefined);
-  const dragProps = (path) => ({ draggable: true, onDragStart: (e) => { e.dataTransfer.setData(MOVE, path); e.dataTransfer.effectAllowed = "copyMove"; } });
-  const dropProps = (dir) => ({
-    onDragOver: (e) => {
-      const outside = !e.dataTransfer.types.includes(MOVE) && e.dataTransfer.types.includes("Files");
-      if (!e.dataTransfer.types.includes(MOVE) && !outside) return;
-      e.preventDefault();
-      e.stopPropagation();
-      e.dataTransfer.dropEffect = outside ? "copy" : "move";
-      if (dropDir !== dir) setDropDir(dir);
-    },
-    onDragLeave: (e) => { if (!e.currentTarget.contains(e.relatedTarget)) setDropDir(undefined); },
-    onDrop: (e) => {
-      const from = e.dataTransfer.getData(MOVE);
-      setDropDir(undefined);
-      e.preventDefault();
-      e.stopPropagation();
-      if (from) return onMove(from, dir);
-      const files = [...e.dataTransfer.files].map((f) => api.pathForFile(f)).filter(Boolean);
-      if (files.length) onImport(files, dir);
-    },
-  });
+  const { dropDir, dragProps, dropProps } = useTreeDrop(onMove, onImport);
   const created = (r) => {
     setCreating(undefined);
     onRefresh();
     if (r.folder) setOpen((o) => new Set(o).add(`${r.path}/`));
     else { onSelect(r.path); onPin(r.path); }
     // Show the parent folders of the new item.
-    const parts = r.path.split("/");
-    setOpen((o) => { const n = new Set(o); for (let i = 1; i < parts.length; i++) n.add(`${parts.slice(0, i).join("/")}/`); return n; });
+    setOpen((o) => withParents(o, r.path));
   };
   const hasChange = (prefix) => paths.some((p) => p.startsWith(prefix) && mark(p));
   const toggle = (dir) => setOpen((o) => { const n = new Set(o); n.has(dir) ? n.delete(dir) : n.add(dir); return n; });
@@ -879,21 +940,22 @@ function FileTree({ tree, selected, onSelect, onOpen, onAdd, onTrash, onDiff, on
         return (
           <button key={p} data-path={p} className={`tree-row ${p === selected ? "current" : ""} ${p === flash ? "flash" : ""}`} style={{ paddingLeft: `${1.4 + depth * 1.1}rem` }}
             title={`${p}\nDouble-click to open the file in CatChat Desktop. Drag it into the chat to add it to the chat.`}
-            draggable onDragStart={(e) => { e.dataTransfer.setData("text/x-catchat-path", p); e.dataTransfer.setData(MOVE, p); e.dataTransfer.effectAllowed = "copyMove"; }}
+            draggable onDragStart={(e) => { e.dataTransfer.setData("text/x-catchat-path", p); e.dataTransfer.setData(TREE_MOVE_TYPE, p); e.dataTransfer.effectAllowed = "copyMove"; }}
             {...dropProps(prefix.replace(/\/$/, ""))}
             onClick={() => onSelect(p)} onDoubleClick={() => onOpen(p)} onContextMenu={(e) => menu(e, p, false)}>
             <FileIcon name={p.slice(prefix.length)} />
-            <span className={`tree-name ${m ? `git-${m === "?" || m === "A" ? "new" : m === "D" ? "D" : "M"}` : ""}`} title={m ? STATUS_NAMES[m] ?? m : undefined}>{p.slice(prefix.length)}</span>
+            <span className={`tree-name ${m ? gitClass(m) : ""}`} title={m ? STATUS_NAMES[m] ?? m : undefined}>{p.slice(prefix.length)}</span>
           </button>
         );
       })}
     </>
   );
 
+  const emptyText = emptyTreeText(words, changedOnly, tree.emptyDirs);
   return (
     <aside className="tree" ref={treeRef} style={width ? { width } : undefined}>
       <div className="tree-resize" role="separator" aria-orientation="vertical" aria-label="Width of the files" tabIndex={0}
-        onMouseDown={dragWidth} onKeyDown={keyWidth} onDoubleClick={() => { setWidth(undefined); try { localStorage.removeItem("treeWidth"); } catch { /* No storage. */ } }}
+        onMouseDown={dragWidth} onKeyDown={keyWidth} onDoubleClick={resetWidth}
         title="Drag to change the width. Double-click for the default width." />
       <div className="tree-head">
         {tree.git
@@ -920,8 +982,8 @@ function FileTree({ tree, selected, onSelect, onOpen, onAdd, onTrash, onDiff, on
       </div>
       {/* A right click on the empty part of the tree: the menu of the project folder. */}
       <div ref={body} className={`tree-body ${dropDir === "" ? "drop" : ""}`} onKeyDown={onTreeKeys} onContextMenu={(e) => { if (!e.defaultPrevented) menu(e, "", true); }} {...dropProps("")}>
-        {paths.length === 0 && (words.length || changedOnly || tree.emptyDirs?.length
-          ? <p className="muted small pad">{words.length ? "No files match the search." : changedOnly ? "No changed files." : "No files."}</p>
+        {paths.length === 0 && (emptyText
+          ? <p className="muted small pad">{emptyText}</p>
           : (
             // A new, empty project: a button to make the first file, not an empty tree.
             <div className="tree-empty">
@@ -1292,7 +1354,7 @@ function SidePanel({ side, width, setWidth, onActivate, onClose, onOpenWeb, file
               {/* A changed file: the same colors as the tree (green new, blue modified), and a dot. */}
               {(() => {
                 const m = t.type === "file" ? markOf?.(t.path) : undefined;
-                const cls = m ? `git-${m === "?" || m === "A" ? "new" : m === "D" ? "D" : "M"}` : "";
+                const cls = m ? gitClass(m) : "";
                 return <span className={`side-tab-name ${cls}`} title={m ? STATUS_NAMES[m] ?? "Changed" : undefined}>{t.type === "web" ? "Preview" : t.path.split("/").pop()}{m && <span className="tab-dot" aria-label=" (changed)"> &bull;</span>}</span>;
               })()}
             </button>
