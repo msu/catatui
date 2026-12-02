@@ -7,7 +7,7 @@ import { CATCHAT_API } from "./config.ts";
 import { readSettings } from "./settings.ts";
 
 // gemma4 answers in about 0.5 s. Qwen and gpt-oss think first, so they are too slow for this.
-export const SUGGEST_MODEL = "gemma4-31B-it";
+const SUGGEST_MODEL = "gemma4-31B-it";
 // The pause in typing before a request.
 export const SUGGEST_DELAY_MS = 450;
 
