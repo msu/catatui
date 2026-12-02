@@ -9,13 +9,13 @@ import { Type } from "typebox";
 import { fullPath } from "./documents.ts";
 import { badLinkText } from "./markdown.ts";
 
-export interface Finding { level: "error" | "warning"; text: string }
+interface Finding { level: "error" | "warning"; text: string }
 export interface Report { kind: string; summary: string; findings: Finding[]; passed: string[] }
 
 const MAX_PAGES = 200;
 const MAX_LISTED = 5;
 // A folder audit checks at most this number of documents.
-export const MAX_FILES = 100;
+const MAX_FILES = 100;
 const DOCUMENT = /\.(pdf|docx|html?)$/i;
 const LIMITS = "Limits: this check finds common problems only. A person must still check that the alt text is correct, that the reading order is logical, " +
   "that color is not the only way to show meaning, and that the language is clear. For PDF/UA conformance, use a validator such as veraPDF or PAC.";
@@ -502,7 +502,7 @@ function fileLines(path: string, r: Report): string[] {
   ].filter(Boolean);
 }
 
-export function formatReport(path: string, r: Report): string {
+function formatReport(path: string, r: Report): string {
   return [...fileLines(path, r), LIMITS].join("\n");
 }
 
