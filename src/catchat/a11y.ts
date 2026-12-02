@@ -65,6 +65,167 @@ function headingOrder(levels: { level: number; text: string }[], findings: Findi
 
 interface StructNode { role?: string; alt?: string; lang?: string; children?: StructNode[]; type?: string }
 
+type PdfDocument = Awaited<ReturnType<(typeof import("unpdf"))["getDocumentProxy"]>>;
+type PdfPage = Awaited<ReturnType<PdfDocument["getPage"]>>;
+
+// What the scan of the PDF pages finds.
+interface PdfScan {
+  pages: number;
+  chars: number;
+  structPages: number;
+  // The number of structure nodes of each role.
+  roles: Map<string, number>;
+  headings: { level: number; text: string }[];
+  // The pages of the figures that have no alt text.
+  figures: string[];
+  // The number of header cells (TH) in each table.
+  tables: number[];
+  unembedded: Set<string>;
+}
+
+// A PDF dictionary can come as a Map or as a plain object.
+function pdfField(dictionary: unknown, key: string): unknown {
+  if (dictionary instanceof Map) {
+    return dictionary.get(key);
+  }
+  return (dictionary as Record<string, unknown> | null)?.[key];
+}
+
+// If the PDF has a title, the window must show it.
+async function checkPdfTitle(pdf: PdfDocument, info: Record<string, unknown>, findings: Finding[], passed: string[]) {
+  const title = typeof info.Title === "string" ? info.Title.trim() : "";
+  if (!title) {
+    findings.push({ level: "error", text: "The PDF has no title. Set the document title (Title in the document properties)." });
+    return;
+  }
+  passed.push(`title "${title}"`);
+  const showsTitle = pdfField(await pdf.getViewerPreferences(), "DisplayDocTitle") === true;
+  if (!showsTitle) {
+    findings.push({ level: "warning", text: "The window shows the file name, not the title. Set DisplayDocTitle to true (\"Show document title\" in the PDF settings)." });
+  }
+}
+
+function checkPdfLanguage(info: Record<string, unknown>, findings: Finding[], passed: string[]) {
+  const lang = typeof info.Language === "string" ? info.Language : "";
+  if (!lang) {
+    findings.push({ level: "error", text: "The PDF has no language. Set the document language, so that screen readers use the correct voice." });
+  } else {
+    passed.push(`language ${lang}`);
+  }
+}
+
+// Returns true if the PDF says that it is tagged.
+async function checkPdfTagged(pdf: PdfDocument, findings: Finding[]): Promise<boolean> {
+  const tagged = pdfField(await pdf.getMarkInfo(), "Marked") === true;
+  if (!tagged) {
+    findings.push({ level: "error", text: "The PDF is not tagged. Screen readers cannot find headings, lists, tables, or the reading order. Make the PDF again with tags (for example with pdf_write)." });
+  }
+  return tagged;
+}
+
+// Count the roles, headings, figures without alt text, and table header cells in one structure tree.
+function walkPdfStructure(node: StructNode, inTable: boolean, pageNumber: number, scan: PdfScan) {
+  const role = node.role;
+  if (role) {
+    scan.roles.set(role, (scan.roles.get(role) ?? 0) + 1);
+  }
+  const heading = role ? /^H([1-6])$/.exec(role) : null;
+  if (heading) {
+    scan.headings.push({ level: Number(heading[1]), text: `page ${pageNumber}` });
+  }
+  if (role === "Figure" && !node.alt?.trim()) {
+    scan.figures.push(`page ${pageNumber}`);
+  }
+  const isTable = role === "Table";
+  if (isTable) {
+    scan.tables.push(0);
+  }
+  if (role === "TH" && inTable) {
+    scan.tables[scan.tables.length - 1]++;
+  }
+  for (const child of node.children ?? []) {
+    walkPdfStructure(child, inTable || isTable, pageNumber, scan);
+  }
+}
+
+// Add the names of the fonts that the page uses but that are not embedded.
+async function findUnembeddedFonts(page: PdfPage, setFontOperator: number, unembedded: Set<string>) {
+  const ops = await page.getOperatorList();
+  ops.fnArray.forEach((fn: number, i: number) => {
+    if (fn !== setFontOperator) {
+      return;
+    }
+    const id = ops.argsArray[i][0];
+    try {
+      const font = page.commonObjs.get(id) as { name?: string; missingFile?: boolean };
+      if (font?.missingFile) {
+        unembedded.add(font.name ?? id);
+      }
+    } catch { /* The font did not load. */ }
+  });
+}
+
+async function scanPdfPages(pdf: PdfDocument, setFontOperator: number): Promise<PdfScan> {
+  const pages = Math.min(pdf.numPages, MAX_PAGES);
+  const scan: PdfScan = { pages, chars: 0, structPages: 0, roles: new Map(), headings: [], figures: [], tables: [], unembedded: new Set() };
+  for (let pageNumber = 1; pageNumber <= pages; pageNumber++) {
+    const page = await pdf.getPage(pageNumber);
+    const text = await page.getTextContent();
+    scan.chars += text.items.reduce((n: number, it: { str?: string }) => n + (it.str?.trim().length ?? 0), 0);
+    const tree = (await page.getStructTree()) as StructNode | null;
+    if (tree?.children?.length) {
+      scan.structPages++;
+    }
+    if (tree) {
+      walkPdfStructure(tree, false, pageNumber, scan);
+    }
+    await findUnembeddedFonts(page, setFontOperator, scan.unembedded);
+  }
+  return scan;
+}
+
+function checkPdfText(scan: PdfScan, findings: Finding[], passed: string[]) {
+  if (scan.chars === 0) {
+    findings.push({ level: "error", text: "The PDF has no text. It can be scanned images. Screen readers cannot read it. Run OCR (text recognition), or make the PDF from the source document." });
+  } else {
+    passed.push("the PDF has text");
+  }
+}
+
+// The checks of the structure tree. Use them only if some pages have a structure tree.
+function checkPdfStructure(scan: PdfScan, findings: Finding[], passed: string[]) {
+  passed.push(`tagged (structure on ${scan.structPages} of ${scan.pages} pages)`);
+  if (scan.structPages < scan.pages) {
+    findings.push({ level: "warning", text: `${scan.pages - scan.structPages} pages have no tags. Their content is not in the reading order.` });
+  }
+  // A heading of type H (not H1 to H6) has no level. Count it as present.
+  const typeHCount = scan.roles.get("H");
+  if (!scan.headings.length && typeHCount) {
+    passed.push(`${typeHCount} headings (type H)`);
+  } else {
+    headingOrder(scan.headings, findings, passed);
+  }
+  group(findings, "error", "figures have no alt text", scan.figures, "Add alt text that says what each image shows. If an image is only decoration, mark it as an artifact.");
+  const figureCount = scan.roles.get("Figure") ?? 0;
+  if (figureCount > 0 && !scan.figures.length) {
+    passed.push(`${figureCount} figures with alt text`);
+  }
+  const noHeader = scan.tables.filter((n) => n === 0).length;
+  if (noHeader) {
+    findings.push({ level: "error", text: `${noHeader} of ${scan.tables.length} tables have no header cells (TH). Mark the header row, so that screen readers can say the column of each cell.` });
+  } else if (scan.tables.length) {
+    passed.push(`${scan.tables.length} tables with header cells`);
+  }
+}
+
+function checkPdfFonts(scan: PdfScan, findings: Finding[], passed: string[]) {
+  if (scan.unembedded.size) {
+    group(findings, "error", "fonts are not embedded", [...scan.unembedded], "Embed all fonts (PDF/UA requires this). Text in a font that is not embedded can show or read incorrectly.");
+  } else if (scan.chars) {
+    passed.push("all fonts are embedded");
+  }
+}
+
 export async function checkPdf(data: Uint8Array): Promise<Report> {
   const { getDocumentProxy, getResolvedPDFJS } = await import("unpdf");
   const { OPS } = await getResolvedPDFJS();
@@ -72,78 +233,26 @@ export async function checkPdf(data: Uint8Array): Promise<Report> {
   const pdf = await getDocumentProxy(new Uint8Array(data));
   const findings: Finding[] = [];
   const passed: string[] = [];
-  const get = (m: unknown, k: string) => (m instanceof Map ? m.get(k) : (m as Record<string, unknown> | null)?.[k]);
 
   const { info } = (await pdf.getMetadata()) as { info: Record<string, unknown> };
-  const title = typeof info.Title === "string" ? info.Title.trim() : "";
-  if (!title) findings.push({ level: "error", text: "The PDF has no title. Set the document title (Title in the document properties)." });
-  else passed.push(`title "${title}"`);
-  if (title && get(await pdf.getViewerPreferences(), "DisplayDocTitle") !== true) {
-    findings.push({ level: "warning", text: "The window shows the file name, not the title. Set DisplayDocTitle to true (\"Show document title\" in the PDF settings)." });
-  }
-  const lang = typeof info.Language === "string" ? info.Language : "";
-  if (!lang) findings.push({ level: "error", text: "The PDF has no language. Set the document language, so that screen readers use the correct voice." });
-  else passed.push(`language ${lang}`);
+  await checkPdfTitle(pdf, info, findings, passed);
+  checkPdfLanguage(info, findings, passed);
+  const tagged = await checkPdfTagged(pdf, findings);
 
-  const tagged = get(await pdf.getMarkInfo(), "Marked") === true;
-  if (!tagged) findings.push({ level: "error", text: "The PDF is not tagged. Screen readers cannot find headings, lists, tables, or the reading order. Make the PDF again with tags (for example with pdf_write)." });
-
-  const pages = Math.min(pdf.numPages, MAX_PAGES);
-  let chars = 0;
-  let structPages = 0;
-  const roles = new Map<string, number>();
-  const headings: { level: number; text: string }[] = [];
-  const figures: string[] = [];
-  const tables: number[] = [];
-  const unembedded = new Set<string>();
-  for (let p = 1; p <= pages; p++) {
-    const page = await pdf.getPage(p);
-    const text = await page.getTextContent();
-    chars += text.items.reduce((n: number, it: { str?: string }) => n + (it.str?.trim().length ?? 0), 0);
-    const tree = (await page.getStructTree()) as StructNode | null;
-    if (tree?.children?.length) structPages++;
-    const walk = (n: StructNode, inTable: number[] | null) => {
-      if (n.role) roles.set(n.role, (roles.get(n.role) ?? 0) + 1);
-      const h = n.role && /^H([1-6])$/.exec(n.role);
-      if (h) headings.push({ level: Number(h[1]), text: `page ${p}` });
-      if (n.role === "Figure" && !n.alt?.trim()) figures.push(`page ${p}`);
-      let t = inTable;
-      if (n.role === "Table") { t = [0]; tables.push(0); }
-      if (n.role === "TH" && inTable) tables[tables.length - 1]++;
-      for (const c of n.children ?? []) walk(c, t);
-    };
-    if (tree) walk(tree, null);
-    const ops = await page.getOperatorList();
-    ops.fnArray.forEach((fn: number, i: number) => {
-      if (fn !== OPS.setFont) return;
-      const id = ops.argsArray[i][0];
-      try {
-        const font = page.commonObjs.get(id) as { name?: string; missingFile?: boolean };
-        if (font?.missingFile) unembedded.add(font.name ?? id);
-      } catch { /* The font did not load. */ }
-    });
+  const scan = await scanPdfPages(pdf, OPS.setFont);
+  checkPdfText(scan, findings, passed);
+  if (tagged && scan.structPages === 0) {
+    findings.push({ level: "error", text: "The PDF says that it is tagged, but it has no structure tree. Make the PDF again with tags." });
   }
+  if (scan.structPages > 0) {
+    checkPdfStructure(scan, findings, passed);
+  }
+  checkPdfFonts(scan, findings, passed);
+  if (/pdfuaid:part/.test(raw)) {
+    passed.push("the PDF says that it conforms to PDF/UA");
+  }
+
   const scope = pdf.numPages > MAX_PAGES ? ` (checked the first ${MAX_PAGES} pages)` : "";
-
-  if (chars === 0) findings.push({ level: "error", text: "The PDF has no text. It can be scanned images. Screen readers cannot read it. Run OCR (text recognition), or make the PDF from the source document." });
-  else passed.push("the PDF has text");
-  if (tagged && structPages === 0) findings.push({ level: "error", text: "The PDF says that it is tagged, but it has no structure tree. Make the PDF again with tags." });
-  if (structPages > 0) {
-    passed.push(`tagged (structure on ${structPages} of ${pages} pages)`);
-    if (structPages < pages) findings.push({ level: "warning", text: `${pages - structPages} pages have no tags. Their content is not in the reading order.` });
-    // A heading of type H (not H1 to H6) has no level. Count it as present.
-    if (!headings.length && roles.get("H")) passed.push(`${roles.get("H")} headings (type H)`);
-    else headingOrder(headings, findings, passed);
-    group(findings, "error", "figures have no alt text", figures, "Add alt text that says what each image shows. If an image is only decoration, mark it as an artifact.");
-    if ((roles.get("Figure") ?? 0) > 0 && !figures.length) passed.push(`${roles.get("Figure")} figures with alt text`);
-    const noHeader = tables.filter((n) => n === 0).length;
-    if (noHeader) findings.push({ level: "error", text: `${noHeader} of ${tables.length} tables have no header cells (TH). Mark the header row, so that screen readers can say the column of each cell.` });
-    else if (tables.length) passed.push(`${tables.length} tables with header cells`);
-  }
-  if (unembedded.size) group(findings, "error", "fonts are not embedded", [...unembedded], "Embed all fonts (PDF/UA requires this). Text in a font that is not embedded can show or read incorrectly.");
-  else if (chars) passed.push("all fonts are embedded");
-  if (/pdfuaid:part/.test(raw)) passed.push("the PDF says that it conforms to PDF/UA");
-
   return { kind: "PDF", summary: `${pdf.numPages} pages${scope}`, findings, passed };
 }
 

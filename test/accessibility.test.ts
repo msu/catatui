@@ -151,6 +151,46 @@ test("a11y_check: a scanned PDF (no text) is an error", async () => {
   assert.ok(r.findings.some((f) => /no text. It can be scanned/.test(f.text)));
 });
 
+test("a11y_check: a tagged PDF with type H headings, an untagged page, a figure without alt text, and a table without TH", async () => {
+  const PDFDocument = (await import("pdfkit")).default;
+  const make = async (draw: (doc: any) => void) => {
+    const doc = new PDFDocument({ info: { Title: "T" }, tagged: true, lang: "en" });
+    const chunks: Buffer[] = [];
+    doc.on("data", (c: Buffer) => chunks.push(c));
+    const done = new Promise((ok) => doc.on("end", ok));
+    draw(doc);
+    doc.end();
+    await done;
+    return checkPdf(new Uint8Array(Buffer.concat(chunks)));
+  };
+  const r = await make((doc) => {
+    const root = doc.struct("Document");
+    doc.addStructure(root);
+    const h = doc.struct("H");
+    root.add(h);
+    h.add(doc.struct("Span", () => doc.text("Heading")));
+    const fig = doc.struct("Figure");
+    root.add(fig);
+    fig.add(doc.struct("Span", () => doc.image(png(5, 5), 72, 200)));
+    const table = doc.struct("Table");
+    root.add(table);
+    const row = doc.struct("TR");
+    table.add(row);
+    row.add(doc.struct("TD", () => doc.text("cell")));
+    doc.addPage();
+    doc.text("Page two");
+    root.end();
+  });
+  const text = r.findings.map((f) => `${f.level}: ${f.text}`).join("\n");
+  assert.match(text, /warning: The window shows the file name, not the title/);
+  assert.match(text, /warning: 1 pages have no tags/);
+  assert.match(text, /error: 1 figures have no alt text: "page 1"/);
+  assert.match(text, /error: 1 of 1 tables have no header cells/);
+  assert.match(r.passed.join(";"), /tagged \(structure on 1 of 2 pages\);1 headings \(type H\)/);
+  const noTree = await make((doc) => doc.text("No structure"));
+  assert.ok(noTree.findings.some((f) => /says that it is tagged, but it has no structure tree/.test(f.text)));
+});
+
 test("docx_write: title, language, real lists, header row, alt text; a11y_check passes", async () => {
   const cwd = dir();
   writeFileSync(join(cwd, "box.png"), png(40, 20));
