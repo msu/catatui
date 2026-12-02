@@ -11,7 +11,7 @@ import { resolve } from "node:path";
 import { Type } from "typebox";
 
 // The same prefix as EDITOR_PREFIX in desktop/src/chat.js.
-export const EDITOR_PREFIX = "[editor] ";
+const EDITOR_PREFIX = "[editor] ";
 const MAX_SELECTION = 2000;
 
 export interface OpenFile { path: string; line?: number; selection?: string; readOnly?: boolean }
