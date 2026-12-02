@@ -2,12 +2,14 @@
 // Run pi with the MSU extension and theme.
 // CatChat CLI keeps its own config in ~/.catchat, so it does not mix with a plain pi install.
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { printVersion, update } from "./update.js";
 import { migrate } from "./migrate.js";
+import { agentCommand, appFolder, osSandboxSupported, SANDBOX_EXEC } from "./os-sandbox.js";
 
 const root = (p) => fileURLToPath(new URL(`../${p}`, import.meta.url));
 const args = process.argv.slice(2);
@@ -30,6 +32,35 @@ process.env.PI_CODING_AGENT_DIR ??= join(homedir(), ".catchat");
 // pi shows "Update Available ... Run pi update" for new pi versions. Students cannot update pi, because
 // CatChat CLI sets the pi version. CatChat CLI --version checks for CatChat CLI updates instead.
 process.env.PI_SKIP_VERSION_CHECK ??= "1";
+
+// macOS: start CatChat CLI again in the OS sandbox (os-sandbox.js), after the update and the move above
+// (they need files outside the sandbox), and before pi loads. The desktop app starts CatChat CLI in the
+// sandbox itself, and sets CATCHAT_OS_SANDBOX. --no-sandbox or CATCHAT_OS_SANDBOX=off turns it off.
+if (osSandboxSupported() && !process.env.CATCHAT_OS_SANDBOX) {
+  if (args.includes("--no-sandbox")) process.env.CATCHAT_OS_SANDBOX = "off";
+  else await runInSandbox();
+}
+
+async function runInSandbox() {
+  const [cmd, cmdArgs, env] = agentCommand(process.execPath, [...process.execArgv, fileURLToPath(import.meta.url), ...args], {
+    project: process.cwd(), catchat: process.env.PI_CODING_AGENT_DIR, app: appFolder(), node: dirname(dirname(realpathSync(process.execPath))),
+  });
+  if (cmd !== SANDBOX_EXEC) {
+    console.error(`CatChat CLI: the OS sandbox is off. sandbox-exec did not start: ${env.CATCHAT_OS_SANDBOX_ERROR}`);
+    Object.assign(process.env, env);
+    return;
+  }
+  const child = spawn(cmd, cmdArgs, { stdio: "inherit", env: { ...process.env, ...env } });
+  // The terminal sends Ctrl+C to both processes. Other signals (kill) go to this process only, so send them on.
+  process.on("SIGINT", () => {});
+  for (const sig of ["SIGTERM", "SIGHUP"]) process.on(sig, () => child.kill(sig));
+  const [code, signal] = await new Promise((done) => child.on("exit", (c, s) => done([c, s])));
+  if (signal) {
+    process.removeAllListeners(signal);
+    process.kill(process.pid, signal);
+  }
+  process.exit(code ?? 1);
+}
 
 const extra = ["-e", root("src/catchat/index.ts"), "--theme", root("themes"), "--skill", root("skills")];
 // pi picks msu-light on a light terminal and msu on a dark terminal.
