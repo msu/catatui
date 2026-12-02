@@ -72,6 +72,33 @@ test("extension UI: widgets, previews, dialogs, notices, status, editor text", (
   assert.equal(closed.dialogs.length + closed.widgets.length, 0);
 });
 
+test("stream end events keep or replace the streamed text", () => {
+  const s = run([
+    { type: "message_start", message: { role: "assistant", content: [] } },
+    { type: "message_update", assistantMessageEvent: { type: "text_start", contentIndex: 0 } },
+    { type: "message_update", assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "ab" } },
+    { type: "message_update", assistantMessageEvent: { type: "text_end", contentIndex: 0 } },
+    { type: "message_update", assistantMessageEvent: { type: "thinking_end", contentIndex: 1, content: "full" } },
+    { type: "message_update", assistantMessageEvent: { type: "toolcall_delta", contentIndex: 2 } },
+  ]);
+  assert.deepEqual(s.items[0].blocks, [{ type: "text", text: "ab" }, { type: "thinking", text: "full" }]);
+  const err = run([{ type: "message_end", message: { role: "assistant", content: [], stopReason: "error" } }], s);
+  assert.equal(err.items[0].error, "The model returned an error.");
+});
+
+test("extension UI: editor requests, input dialogs, extension errors, unknown methods", () => {
+  const s = run([
+    { type: "extension_ui_request", id: "ed", method: "input", title: "[editor] {}" },
+    { type: "extension_ui_request", id: "in", method: "input", title: "Name?" },
+    { type: "extension_ui_request", id: "c", method: "confirm", title: "Sure?" },
+    { type: "extension_ui_request", id: "x", method: "unknown" },
+    { type: "extension_error", event: "tool_call", error: "boom" },
+  ]);
+  assert.deepEqual(s.editorReqs.map((r: any) => r.id), ["ed"]);
+  assert.deepEqual(s.dialogs.map((d: any) => d.id), ["in", "c"]);
+  assert.deepEqual(s.items, [{ kind: "notice", level: "error", text: "Extension error (tool_call): boom" }]);
+});
+
 test("itemsFromMessages joins tool calls and their results", () => {
   const items = itemsFromMessages([
     { role: "user", content: "go", timestamp: 1 },

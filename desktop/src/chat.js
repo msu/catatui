@@ -43,90 +43,188 @@ function replaceAt(items, i, item) {
   return next;
 }
 
+// The error text of a finished assistant message, or undefined if it has no error.
+function assistantError(message) {
+  if (message.stopReason === "error") {
+    return message.errorMessage ?? "The model returned an error.";
+  }
+  if (message.stopReason === "aborted") {
+    return "Stopped.";
+  }
+  return undefined;
+}
+
+// The stream events of an assistant message: the block type that each event changes, and its step.
+const STREAM_EVENTS = new Map([
+  ["text_start", { blockType: "text", step: "start" }],
+  ["text_delta", { blockType: "text", step: "delta" }],
+  ["text_end", { blockType: "text", step: "end" }],
+  ["thinking_start", { blockType: "thinking", step: "start" }],
+  ["thinking_delta", { blockType: "thinking", step: "delta" }],
+  ["thinking_end", { blockType: "thinking", step: "end" }],
+]);
+
+// The new block after one stream event. "end" carries the full text; without it, the streamed text stays.
+function streamedBlock(oldBlock, event, stream) {
+  const type = stream.blockType;
+  if (stream.step === "start") {
+    return { type, text: "" };
+  }
+  if (stream.step === "delta") {
+    const base = oldBlock ?? { type, text: "" };
+    return { ...base, text: base.text + event.delta };
+  }
+  const hasFinalText = typeof event.content === "string";
+  const text = hasFinalText ? event.content : oldBlock?.text ?? "";
+  return { type, text };
+}
+
+function onMessageStart(state, message) {
+  // ts: the message timestamp. "Remove" uses it to find the message in the session file.
+  if (message.role === "user") {
+    return onUserMessageStart(state, message);
+  }
+  if (message.role === "assistant") {
+    const item = { kind: "assistant", blocks: [], ts: message.timestamp };
+    return { ...state, items: [...state.items, item] };
+  }
+  return state;
+}
+
+// A queued message starts now: take it out of the queue.
+function onUserMessageStart(state, message) {
+  const text = userText(message.content);
+  const queuedIndex = state.queued.indexOf(text);
+  let queued = state.queued;
+  if (queuedIndex >= 0) {
+    queued = state.queued.filter((_q, k) => k !== queuedIndex);
+  }
+  const item = { kind: "user", text, ts: message.timestamp };
+  return { ...state, queued, items: [...state.items, item] };
+}
+
+function onMessageUpdate(state, event) {
+  const i = lastAssistant(state.items);
+  if (i < 0 || !event) {
+    return state;
+  }
+  const stream = STREAM_EVENTS.get(event.type);
+  if (stream === undefined) {
+    return state;
+  }
+  const item = state.items[i];
+  const blocks = item.blocks.slice();
+  const at = event.contentIndex ?? 0;
+  blocks[at] = streamedBlock(blocks[at], event, stream);
+  return { ...state, items: replaceAt(state.items, i, { ...item, blocks }) };
+}
+
+function onMessageEnd(state, message) {
+  if (message.role !== "assistant") {
+    return state;
+  }
+  const i = lastAssistant(state.items);
+  if (i < 0) {
+    return state;
+  }
+  const item = { kind: "assistant", blocks: blocksOf(message), error: assistantError(message), ts: message.timestamp };
+  return { ...state, items: replaceAt(state.items, i, item) };
+}
+
+function onToolStart(state, rec) {
+  const item = { kind: "tool", id: rec.toolCallId, name: rec.toolName, args: rec.args ?? {}, running: true };
+  return { ...state, items: [...state.items, item] };
+}
+
+function onToolEnd(state, rec) {
+  const i = state.items.findIndex((it) => it.kind === "tool" && it.id === rec.toolCallId);
+  if (i < 0) {
+    return state;
+  }
+  const item = { ...state.items[i], result: rec.result, isError: rec.isError, running: false };
+  return { ...state, items: replaceAt(state.items, i, item) };
+}
+
+function onUiRequest(state, request) {
+  switch (request.method) {
+    case "input":
+      return onInputRequest(state, request);
+    case "notify":
+      return onNotifyRequest(state, request);
+    case "setStatus":
+      return onSetStatus(state, request);
+    case "set_editor_text":
+      return { ...state, editorText: request.text ?? "" };
+    default:
+      if (DIALOGS.includes(request.method)) {
+        return addDialog(state, request);
+      }
+      return state;
+  }
+}
+
+function onInputRequest(state, request) {
+  const title = String(request.title ?? "");
+  // A widget: the chat draws it inline from the show_widget tool item, not as a dialog or a notice.
+  if (title.startsWith(WIDGET_PREFIX)) {
+    return { ...state, widgets: [...state.widgets, request] };
+  }
+  // editor_edit (src/catchat/editor.ts): App gives it to the open editor and answers.
+  if (title.startsWith(EDITOR_PREFIX)) {
+    return { ...state, editorReqs: [...(state.editorReqs ?? []), request] };
+  }
+  return addDialog(state, request);
+}
+
+function onNotifyRequest(state, request) {
+  const message = String(request.message ?? "");
+  if (message.startsWith(WIDGET_PREFIX)) {
+    return state;
+  }
+  // show_preview (preview.ts): the side panel opens the page. No notice in the chat.
+  if (message.startsWith(PREVIEW_PREFIX)) {
+    const url = message.slice(PREVIEW_PREFIX.length);
+    return { ...state, preview: { url, at: Date.now() } };
+  }
+  return notice(state, request.notifyType ?? "info", request.message ?? "");
+}
+
+// An empty status text removes the entry.
+function onSetStatus(state, request) {
+  const status = { ...state.status };
+  if (request.statusText) {
+    status[request.statusKey] = request.statusText;
+  } else {
+    delete status[request.statusKey];
+  }
+  return { ...state, status };
+}
+
+function addDialog(state, request) {
+  return { ...state, dialogs: [...state.dialogs, request] };
+}
+
+// The switch only picks the handler for the event type.
 export function reduce(state, rec) {
   switch (rec.type) {
     case "agent_start":
       return { ...state, busy: true };
     case "agent_settled":
       return { ...state, busy: false };
-
-    case "message_start": {
-      const m = rec.message;
-      // ts: the message timestamp. "Remove" uses it to find the message in the session file.
-      if (m.role === "user") {
-        // A queued message starts now: take it out of the queue.
-        const text = userText(m.content);
-        const i = state.queued.indexOf(text);
-        const queued = i >= 0 ? state.queued.filter((_q, k) => k !== i) : state.queued;
-        return { ...state, queued, items: [...state.items, { kind: "user", text, ts: m.timestamp }] };
-      }
-      if (m.role === "assistant") return { ...state, items: [...state.items, { kind: "assistant", blocks: [], ts: m.timestamp }] };
-      return state;
-    }
-
-    case "message_update": {
-      const ev = rec.assistantMessageEvent;
-      const i = lastAssistant(state.items);
-      if (i < 0 || !ev) return state;
-      const item = state.items[i];
-      const blocks = item.blocks.slice();
-      const at = ev.contentIndex ?? 0;
-      if (ev.type === "text_start" || ev.type === "thinking_start") {
-        blocks[at] = { type: ev.type === "text_start" ? "text" : "thinking", text: "" };
-      } else if (ev.type === "text_delta" || ev.type === "thinking_delta") {
-        const type = ev.type === "text_delta" ? "text" : "thinking";
-        const old = blocks[at] ?? { type, text: "" };
-        blocks[at] = { ...old, text: old.text + ev.delta };
-      } else if (ev.type === "text_end" || ev.type === "thinking_end") {
-        const type = ev.type === "text_end" ? "text" : "thinking";
-        blocks[at] = { type, text: typeof ev.content === "string" ? ev.content : blocks[at]?.text ?? "" };
-      } else {
-        return state;
-      }
-      return { ...state, items: replaceAt(state.items, i, { ...item, blocks }) };
-    }
-
-    case "message_end": {
-      const m = rec.message;
-      if (m.role !== "assistant") return state;
-      const i = lastAssistant(state.items);
-      if (i < 0) return state;
-      const error = m.stopReason === "error" ? m.errorMessage ?? "The model returned an error." : m.stopReason === "aborted" ? "Stopped." : undefined;
-      return { ...state, items: replaceAt(state.items, i, { kind: "assistant", blocks: blocksOf(m), error, ts: m.timestamp }) };
-    }
-
+    case "message_start":
+      return onMessageStart(state, rec.message);
+    case "message_update":
+      return onMessageUpdate(state, rec.assistantMessageEvent);
+    case "message_end":
+      return onMessageEnd(state, rec.message);
     case "tool_execution_start":
-      return { ...state, items: [...state.items, { kind: "tool", id: rec.toolCallId, name: rec.toolName, args: rec.args ?? {}, running: true }] };
-
-    case "tool_execution_end": {
-      const i = state.items.findIndex((it) => it.kind === "tool" && it.id === rec.toolCallId);
-      if (i < 0) return state;
-      return { ...state, items: replaceAt(state.items, i, { ...state.items[i], result: rec.result, isError: rec.isError, running: false }) };
-    }
-
+      return onToolStart(state, rec);
+    case "tool_execution_end":
+      return onToolEnd(state, rec);
     case "extension_error":
       return notice(state, "error", `Extension error (${rec.event}): ${rec.error}`);
-
-    case "extension_ui_request": {
-      // A widget: the chat draws it inline from the show_widget tool item, not as a dialog or a notice.
-      if (rec.method === "input" && String(rec.title ?? "").startsWith(WIDGET_PREFIX)) return { ...state, widgets: [...state.widgets, rec] };
-      // editor_edit (src/catchat/editor.ts): App gives it to the open editor and answers.
-      if (rec.method === "input" && String(rec.title ?? "").startsWith(EDITOR_PREFIX)) return { ...state, editorReqs: [...(state.editorReqs ?? []), rec] };
-      if (rec.method === "notify" && String(rec.message ?? "").startsWith(WIDGET_PREFIX)) return state;
-      // show_preview (preview.ts): the side panel opens the page. No notice in the chat.
-      if (rec.method === "notify" && String(rec.message ?? "").startsWith(PREVIEW_PREFIX)) return { ...state, preview: { url: String(rec.message).slice(PREVIEW_PREFIX.length), at: Date.now() } };
-      if (DIALOGS.includes(rec.method)) return { ...state, dialogs: [...state.dialogs, rec] };
-      if (rec.method === "notify") return notice(state, rec.notifyType ?? "info", rec.message ?? "");
-      if (rec.method === "setStatus") {
-        const status = { ...state.status };
-        if (rec.statusText) status[rec.statusKey] = rec.statusText;
-        else delete status[rec.statusKey];
-        return { ...state, status };
-      }
-      if (rec.method === "set_editor_text") return { ...state, editorText: rec.text ?? "" };
-      return state;
-    }
-
+    case "extension_ui_request":
+      return onUiRequest(state, rec);
     default:
       return state;
   }
