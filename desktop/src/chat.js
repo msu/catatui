@@ -240,7 +240,7 @@ export const WIDGET_PREFIX = "[widget] ";
 // The same prefix as EDITOR_PREFIX in src/catchat/editor.ts.
 export const EDITOR_PREFIX = "[editor] ";
 // The same prefix as PREVIEW_PREFIX in src/catchat/preview.ts.
-export const PREVIEW_PREFIX = "[preview] ";
+const PREVIEW_PREFIX = "[preview] ";
 
 // The answer in a show_widget tool result: "The student answered: <JSON>".
 export function widgetAnswer(result) {
