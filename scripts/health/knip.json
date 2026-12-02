@@ -1,0 +1,21 @@
+{
+	"include": ["files", "exports", "types", "nsExports", "nsTypes", "dependencies"],
+	"workspaces": {
+		".": {
+			"entry": ["src/catchat/index.ts", "bin/*.js", "test/**/*.test.ts", "scripts/auto-eval.ts"],
+			"project": ["src/catchat/**/*.ts", "bin/**/*.js", "test/**/*.ts", "scripts/*.ts"]
+		},
+		"desktop": {
+			"entry": ["main.js", "preload.cjs", "src/main.jsx", "build.mjs", "after-pack.cjs", "vite.config.js"],
+			"project": ["*.{js,cjs,mjs}", "src/**/*.{js,jsx}"]
+		},
+		"feedback": {
+			"entry": ["src/index.ts", "test/**/*.test.ts"],
+			"project": ["src/**/*.ts", "test/**/*.ts"]
+		},
+		"scripts/health": {
+			"entry": ["report.mjs", "eslint.config.mjs"],
+			"project": ["*.mjs"]
+		}
+	}
+}

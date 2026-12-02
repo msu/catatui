@@ -7,7 +7,8 @@
     "pi-package"
   ],
   "scripts": {
-    "test": "node --test \"test/*.test.ts\" \"feedback/test/*.test.ts\""
+    "test": "node --test \"test/*.test.ts\" \"feedback/test/*.test.ts\"",
+    "health": "node scripts/health/report.mjs"
   },
   "bin": {
     "catchat": "bin/catchat.js",
