@@ -5,10 +5,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import ExcelJS from "exceljs";
-import { excelGrid } from "../src/catatui/excel.ts";
+import { excelGrid } from "../src/catchat/excel.ts";
 
 test("excelGrid gives the values, the formulas, and the sheets", async () => {
-  const path = join(realpathSync(mkdtempSync(join(tmpdir(), "catatui-excel-"))), "budget.xlsx");
+  const path = join(realpathSync(mkdtempSync(join(tmpdir(), "catchat-excel-"))), "budget.xlsx");
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet("Budget");
   ws.addRow(["Item", "Cost"]);

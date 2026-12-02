@@ -4,12 +4,12 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFi
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { registerFileTools } from "../src/catatui/files.ts";
-import { blockedReason, programName, registerRun } from "../src/catatui/run.ts";
-import { registerUndo } from "../src/catatui/undo.ts";
+import { registerFileTools } from "../src/catchat/files.ts";
+import { blockedReason, programName, registerRun } from "../src/catchat/run.ts";
+import { registerUndo } from "../src/catchat/undo.ts";
 import { fakeCtx, fakePi } from "./fake-pi.ts";
 
-const tmp = () => realpathSync(mkdtempSync(join(tmpdir(), "catatui-rf-")));
+const tmp = () => realpathSync(mkdtempSync(join(tmpdir(), "catchat-rf-")));
 const NODE = process.execPath;
 
 function runTool(cwd: string) {
@@ -31,7 +31,7 @@ test("run: output, exit code, stdin, and no shell", async () => {
 
 test("run: a missing program, a timeout, and a stop", async () => {
   const run = runTool(tmp());
-  assert.match(await run({ program: "no-such-program-catatui" }), /not installed/);
+  assert.match(await run({ program: "no-such-program-catchat" }), /not installed/);
   assert.match(await run({ program: NODE, args: ["-e", "setTimeout(()=>{}, 60000)"], timeout: 1 }), /Stopped after 1 seconds/);
   const ac = new AbortController();
   setTimeout(() => ac.abort(), 300);
@@ -91,7 +91,7 @@ test("undo: puts back a deleted folder and a moved file, and removes a new folde
   await call("move", { from: "a.txt", to: "b.txt" });
   await call("mkdir", { path: "new/deep" });
   await fire("agent_end", {}, c.ctx);
-  assert.equal(c.status["catatui-undo"], "1");
+  assert.equal(c.status["catchat-undo"], "1");
   await commands.get("undo").handler("", c.ctx);
   assert.equal(readFileSync(join(dir, "docs/sub/x.md"), "utf8"), "x");
   assert.equal(readFileSync(join(dir, "a.txt"), "utf8"), "a");

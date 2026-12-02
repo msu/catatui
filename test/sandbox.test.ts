@@ -3,11 +3,11 @@ import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { registerSandbox, sandboxOn, setSandbox } from "../src/catatui/sandbox.ts";
+import { registerSandbox, sandboxOn, setSandbox, uncheckable } from "../src/catchat/sandbox.ts";
 import { fakeCtx, fakePi } from "./fake-pi.ts";
 
 // The real path, like process.cwd() in pi. On macOS, tmpdir() is a symbolic link (/var -> /private/var).
-const root = realpathSync(mkdtempSync(join(tmpdir(), "catatui-sandbox-")));
+const root = realpathSync(mkdtempSync(join(tmpdir(), "catchat-sandbox-")));
 const project = join(root, "project");
 mkdirSync(project);
 writeFileSync(join(root, "secret.txt"), "x");
@@ -103,4 +103,41 @@ test("run: the program and each argument are checked", async () => {
   assert.equal(await blocked("run", { program: "node", args: ["--out=../x"] }), true);
   assert.equal(await blocked("run", { program: "/usr/bin/python3", args: [] }), true);
   assert.equal(await blocked("run", { program: "curl", args: ["https://example.com/a/b"] }), false);
+});
+
+// The bypasses from the security audit (tmp/security-audit.md, F1).
+test("shell: path forms that got around the check are blocked", async () => {
+  const commands = [
+    "cat ~someone/.ssh/id_rsa", "cd && cat .ssh/id_rsa", "cd; cat x", "cd -; cat x", "cat $OLDPWD/x", "popd",
+    "cat src/../../x", "cat x/../../../etc/passwd", "cat \"${HOME:-}/.ssh/id_rsa\"", "cat ${HOME}/x",
+    "cat \\/etc/passwd", "cat {/etc,x}/passwd", "cat $TMPDIR/x", "cp a $HOME", "X=/etc; cat x",
+  ];
+  const saved = process.env.TMPDIR;
+  process.env.TMPDIR = "/tmp";
+  try {
+    for (const command of commands) assert.equal(await blocked("bash", { command }), true, command);
+  } finally {
+    if (saved === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = saved;
+  }
+});
+
+test("shell: normal commands in the project still pass", async () => {
+  const commands = [
+    "ls", "cat src/a.ts", "npm test", "git status", "python3 main.py", "node app.js", "cd src && ls",
+    "echo hi > out.txt", "cat a/../b.txt", "sed -i 's/a/b/' x.txt", "curl https://example.com/a/b", "grep -r \"\\1\" src",
+    "cd src", "echo $USER",
+  ];
+  for (const command of commands) assert.equal(await blocked("bash", { command }), false, command);
+});
+
+test("uncheckable: commands that the text check cannot judge", () => {
+  for (const command of [
+    "cat $(printf '\\57etc\\57passwd')", "cat `echo /etc/passwd`", "eval \"$X\"", "printf '\\057etc'",
+    "cat $'\\x2fetc'", "python3 -c \"print(open(chr(47)+'etc/passwd').read())\"", "node -e \"require('fs')\"",
+    "ls && perl -e 'print 1'", "cat${IFS}/etc/passwd", "ruby -e 'x'", "osascript -e 'x'", "node -pe 1", "deno eval 'x'",
+  ]) assert.ok(uncheckable(command), command);
+  for (const command of ["python3 main.py", "node app.js", "npm test", "sed 's/\\(a\\)/\\1/' x", "ls -la", "python3 -m pytest"]) {
+    assert.equal(uncheckable(command), undefined, command);
+  }
 });

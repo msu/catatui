@@ -722,7 +722,7 @@ button.project:hover { color: var(--blue); text-decoration: underline; }
 @media (prefers-color-scheme: dark) { .recent-chip.kind-advising { background: #3a3014; } .history-icon.is-advising { background: #4a3c14; } }
 .row-with-action .new-window-btn[data-tip] { position: absolute; }
 
-/* The start screen of a chat or a project: the catai brand. */
+/* The start screen of a chat or a project: the CatChat Desktop brand. */
 .empty.brand { gap: .2rem; }
 .empty.brand img { width: 7rem; height: auto; margin-bottom: .2rem; }
 .brand-name { font-family: ui-monospace, Menlo, Consolas, monospace; font-weight: 800; font-size: 3rem; color: var(--blue); letter-spacing: .02em; line-height: 1; }
@@ -966,7 +966,7 @@ body.resizing webview { pointer-events: none; }
   .settings-grid section + section { border-left: 0; border-top: 1px solid var(--line); }
 }
 
-/* The error screen (main.jsx): shows a render error instead of a blank window. */
+/* The error screen (main.tsx): shows a render error instead of a blank window. */
 .error-screen { padding: 2rem; display: flex; flex-direction: column; gap: 1rem; align-items: flex-start; }
 .error-screen pre { white-space: pre-wrap; font-size: .8rem; background: var(--field); border: 1px solid var(--btn-border); padding: .8rem; max-width: 100%; overflow: auto; }
 
@@ -1057,7 +1057,7 @@ body.resizing webview { pointer-events: none; }
 .tree-empty { display: flex; flex-direction: column; align-items: center; gap: .5rem; padding: 2rem 1rem; text-align: center; }
 .tree-empty p { margin: 0; }
 
-/* The text editor in the side panel (editor.jsx, CodeMirror). */
+/* The text editor in the side panel (editor.tsx, CodeMirror). */
 .editor { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .editor-bar { display: flex; align-items: center; gap: .5rem; min-height: 1.6rem; padding: .15rem .6rem; font-size: .75rem; color: var(--muted); border-bottom: 1px solid var(--line); }
 .editor-lock { color: var(--blue); font-weight: 600; }

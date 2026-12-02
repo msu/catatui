@@ -3,11 +3,11 @@ import { existsSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } fr
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { registerUndo } from "../src/catatui/undo.ts";
+import { registerUndo } from "../src/catchat/undo.ts";
 import { fakeCtx, fakePi } from "./fake-pi.ts";
 
 function setup(answers: string[] = []) {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), "catatui-undo-")));
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "catchat-undo-")));
   const { pi, fire, commands } = fakePi();
   registerUndo(pi);
   const c = fakeCtx(dir, { answers, mode: "rpc" });
@@ -26,11 +26,11 @@ test("undo puts back a changed file and deletes a new file", async () => {
   const s = setup(["Yes"]);
   writeFileSync(join(s.dir, "a.txt"), "old");
   await s.run("change a, add b", { "a.txt": "new", "b.txt": "b" });
-  assert.equal(s.status["catatui-undo"], "1");
+  assert.equal(s.status["catchat-undo"], "1");
   await s.undo();
   assert.equal(readFileSync(join(s.dir, "a.txt"), "utf8"), "old");
   assert.equal(existsSync(join(s.dir, "b.txt")), false);
-  assert.equal(s.status["catatui-undo"], "0");
+  assert.equal(s.status["catchat-undo"], "0");
   assert.match(s.asked[0].title, /delete \(new\): b.txt/);
 });
 

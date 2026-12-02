@@ -1,11 +1,11 @@
 # Feature: Excel Files
 
-The `excel_read` and `excel_write` tools read and write `.xlsx` files. The code is in `src/catatui/excel.ts`.
+The `excel_read` and `excel_write` tools read and write `.xlsx` files. The code is in `src/catchat/excel.ts`.
 
 ## Decisions
 
 - Many students (for example business students) do not have Python. Without these tools, the model uses Python and openpyxl to write Excel files, and this fails.
-- The tools use exceljs, a Node library. Node is already in the catatui install, so the student installs nothing more.
+- The tools use exceljs, a Node library. Node is already in the CatChat CLI install, so the student installs nothing more.
 - `excel_read` returns each sheet as tab-separated rows, with the row number first. The model can then name cells (A1, B2). A formula shows as `=FORMULA -> last result`. The limit is 500 rows per sheet and 50,000 characters.
 - `excel_write` writes a full workbook: sheets of rows of values. A string that starts with `=` is a formula. The first row is bold and frozen by default. The column width comes from the longest value.
 - Models often send numbers as strings (`"1.50"`). Excel keeps a string as text, and SUM skips text. So `excel_write` makes a number from a string that is a number. A string with a leading zero (a zip code, `007`) stays text.
@@ -18,12 +18,12 @@ The `excel_read` and `excel_write` tools read and write `.xlsx` files. The code 
 
 - `excel_write` replaces the file. Formatting, charts, and pivot tables in the old file are lost. The tool description tells the model this.
 - After `excel_write`, `excel_read` shows formulas with no result, because no program calculated them yet.
-- exceljs 4.4.0 brings 9 moderate `npm audit` findings (uuid, minimatch, from archiver). catatui does not give student input to the affected functions.
+- exceljs 4.4.0 brings 9 moderate `npm audit` findings (uuid, minimatch, from archiver). CatChat CLI does not give student input to the affected functions.
 
 ## Grid view in the desktop app
 
-- "View" on an `.xlsx` file opens a grid in the side panel (`ExcelGrid` in `desktop/src/App.jsx`). It has sheet tabs, column letters, and row numbers, and the headers stay in place when the grid scrolls.
-- main.js reads the workbook with `excelGrid` (`excel.ts`): the shown value, the formula, number (right aligned), and bold for each cell. At most 500 rows and 52 columns for each sheet.
+- "View" on an `.xlsx` file opens a grid in the side panel (`ExcelGrid` in `desktop/src/App.tsx`). It has sheet tabs, column letters, and row numbers, and the headers stay in place when the grid scrolls.
+- main.ts reads the workbook with `excelGrid` (`excel.ts`): the shown value, the formula, number (right aligned), and bold for each cell. At most 500 rows and 52 columns for each sheet.
 - Like Excel, the grid shows empty cells after the data: at least 12 columns and 40 rows. So an empty sheet shows empty cells.
 - The grid reads the file again after each tool, so it shows the changes of `excel_write`.
 - exceljs does not calculate formulas. A formula with no saved result (for example from `excel_write`) shows the formula in gray, with a note. Excel calculates it when the student opens the file.

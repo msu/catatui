@@ -1,15 +1,63 @@
 {
-  "name": "catatui-desktop",
+  "name": "catchat-desktop",
+  "productName": "CatChat Desktop",
   "private": true,
   "version": "0.0.1",
-  "description": "catatui desktop app",
+  "description": "CatChat Desktop: the MSU CatChat agent app",
+  "author": {
+    "name": "Montana State University"
+  },
   "type": "module",
-  "main": "main.js",
+  "main": "main.ts",
   "scripts": {
     "dev": "vite build && electron .",
-    "build": "vite build"
+    "typecheck": "tsc -p .",
+    "build": "vite build",
+    "dist:mac": "node build.ts mac",
+    "dist:win": "node build.ts win"
   },
-  "dependencies": {
+  "build": {
+    "appId": "edu.montana.catchat.desktop",
+    "productName": "CatChat Desktop",
+    "executableName": "CatChat Desktop",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.ts",
+      "preload.cjs",
+      "redact.ts",
+      "webapp.ts",
+      "dist/**",
+      "build/icon.png",
+      "package.json"
+    ],
+    "asar": true,
+    "mac": {
+      "target": [
+        "dmg",
+        "zip"
+      ],
+      "category": "public.app-category.education",
+      "icon": "build/icon.png",
+      "artifactName": "${productName}-${version}-${arch}.${ext}"
+    },
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "icon": "build/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "shortcutName": "CatChat Desktop"
+    },
+    "afterPack": "./after-pack.cts"
+  },
+  "devDependencies": {
     "@codemirror/autocomplete": "6.20.4",
     "@codemirror/commands": "6.11.1",
     "@codemirror/lang-css": "6.3.1",
@@ -24,15 +72,18 @@
     "@codemirror/state": "6.7.6",
     "@codemirror/view": "6.43.15",
     "@fontsource/atkinson-hyperlegible": "5.3.0",
+    "@types/node": "24.19.2",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.1.2",
     "chart.js": "4.5.1",
     "codemirror": "6.0.2",
+    "electron": "44.9.2",
+    "electron-builder": "26.18.0",
     "marked": "18.1.1",
     "react": "19.3.1",
-    "react-dom": "19.3.1"
-  },
-  "devDependencies": {
-    "@vitejs/plugin-react": "6.1.2",
-    "electron": "44.9.2",
+    "react-dom": "19.3.1",
+    "typescript": "7.0.2",
     "vite": "8.3.4"
   }
 }

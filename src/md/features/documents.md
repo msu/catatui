@@ -1,6 +1,6 @@
 # Feature: PDF and Word Files
 
-The `pdf_read`, `pdf_write`, `docx_read`, and `docx_write` tools read and write PDF and Word files. The code is in `src/catatui/documents.ts` and `src/catatui/pdfwrite.ts`. The writers share the Markdown parser in `src/catatui/markdown.ts`. For the accessibility behavior of the writers, see [accessibility.md](accessibility.md).
+The `pdf_read`, `pdf_write`, `docx_read`, and `docx_write` tools read and write PDF and Word files. The code is in `src/catchat/documents.ts` and `src/catchat/pdfwrite.ts`. The writers share the Markdown parser in `src/catchat/markdown.ts`. For the accessibility behavior of the writers, see [accessibility.md](accessibility.md).
 
 ## Decisions
 
@@ -8,7 +8,7 @@ The `pdf_read`, `pdf_write`, `docx_read`, and `docx_write` tools read and write 
 - The libraries are Node libraries, so the student installs nothing more: `unpdf` (PDF text, from pdf.js), `mammoth` (Word to HTML), `docx` (write Word), `pdfkit` (write PDF), and `jszip` (read the Word XML for `a11y_check`).
 - Each version is exact in `package.json` and is at least two weeks old at the time of the change. This gives time for the npm community to find a bad release.
 - `pdf_read` returns the text page by page. `first` and `last` select pages. The limit is 50,000 characters.
-- `docx_read` returns Markdown: headings, lists, tables, bold, and italic. mammoth gives HTML, and catatui changes it to Markdown.
+- `docx_read` returns Markdown: headings, lists, tables, bold, and italic. mammoth gives HTML, and CatChat CLI changes it to Markdown.
 - `docx_write` and `pdf_write` take simple Markdown, because models write Markdown well. They support `#` to `######` headings, paragraphs, `-` bullets, numbered items, tables, bold, italic, inline code, code blocks, links, and `![alt](image.png)` images.
 - Numbered items use Word numbering, so screen readers find the list. Each list starts at 1.
 - `pdf_write` uses pdfkit, with the DejaVu fonts embedded. The page is Letter with 1 inch margins.

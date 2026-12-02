@@ -1,11 +1,11 @@
 # Feature: Teaching Assistant
 
-When `ta` is on, the agent explains and gives hints. It does not write the solution. The code is in `src/catatui/permissions.ts`.
+When `ta` is on, the agent explains and gives hints. It does not write the solution. The code is in `src/catchat/permissions.ts`.
 
 ## Behavior
 
-- catatui adds a teaching-assistant section to the system prompt.
-- catatui blocks `edit`, `write`, and http requests other than GET, in all modes, also in `yolo`.
+- CatChat CLI adds a teaching-assistant section to the system prompt.
+- CatChat CLI blocks `edit`, `write`, and http requests other than GET, in all modes, also in `yolo`.
 - The agent can show short general examples, but not the solution to the student's task.
 - The agent can read files and run commands, for example tests.
 

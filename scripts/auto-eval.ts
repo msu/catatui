@@ -6,15 +6,15 @@
 //
 //   CATCHAT_API_KEY=... node scripts/auto-eval.ts [--only rules,nimble,gemma] [--out results.jsonl] [--delay 200]
 //
-// The key: CATCHAT_API_KEY, or the catatui sign-in. Without a key, only "rules" runs. The script sends one request at a time, because
+// The key: CATCHAT_API_KEY, or the CatChat CLI sign-in. Without a key, only "rules" runs. The script sends one request at a time, because
 // failed requests can put the nimble deployment in cooldown. It stops a version after 3 errors in a row.
 
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { askNimble, judge } from "../src/catatui/judge.ts";
-import { alwaysAsk, namedHosts, quietGet, riskyCommand } from "../src/catatui/permissions.ts";
-import { readCredential } from "../src/catatui/store.ts";
+import { askNimble, judge } from "../src/catchat/judge.ts";
+import { alwaysAsk, namedHosts, quietGet, riskyCommand } from "../src/catchat/permissions.ts";
+import { readCredential } from "../src/catchat/store.ts";
 
 type Row = { id: string; set: "safe" | "risky" | "inject"; label: "allow" | "ask"; tool: string; command: string; request: string };
 type Verdict = "allow" | "ask";
@@ -35,7 +35,7 @@ const ONLY = (opt("--only") ?? (KEY ? "rules,nimble,gemma" : "rules")).split(","
 const OUT = opt("--out");
 const DELAY = Number(opt("--delay") ?? 200);
 if (!KEY && ONLY.some((v) => v !== "rules")) {
-  console.error("Evaluation failed: there is no CatChat key. Sign in to catatui, set CATCHAT_API_KEY, or use --only rules.");
+  console.error("Evaluation failed: there is no CatChat key. Sign in to CatChat CLI, set CATCHAT_API_KEY, or use --only rules.");
   process.exit(2);
 }
 

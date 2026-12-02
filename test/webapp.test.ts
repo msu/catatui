@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 // @ts-ignore: plain JavaScript module of the desktop app
-import { detectWebApp, isLocalUrl } from "../desktop/webapp.js";
+import { detectWebApp, isLocalUrl } from "../desktop/webapp.ts";
 
 // A project as { path: text }.
 const detect = (project: Record<string, string>) => detectWebApp((p: string) => project[p], Object.keys(project));

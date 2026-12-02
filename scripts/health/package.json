@@ -1,0 +1,12 @@
+{
+	"name": "catchat-health",
+	"private": true,
+	"type": "module",
+	"devDependencies": {
+		"eslint": "10.16.0",
+		"eslint-plugin-sonarjs": "4.2.3",
+		"knip": "6.49.0",
+		"typescript": "6.0.3",
+		"typescript-eslint": "8.74.0"
+	}
+}

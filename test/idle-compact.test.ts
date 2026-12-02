@@ -4,8 +4,8 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { mock, test } from "node:test";
-import { writeSetting } from "../src/catatui/settings.ts";
-import { IDLE_DEFAULTS, IDLE_STATUS, idleSettings, registerIdleCompact } from "../src/catatui/idle-compact.ts";
+import { writeSetting } from "../src/catchat/settings.ts";
+import { IDLE_DEFAULTS, IDLE_STATUS, idleSettings, registerIdleCompact } from "../src/catchat/idle-compact.ts";
 import { fakeCtx, fakePi } from "./fake-pi.ts";
 
 test("idleSettings: defaults, false, and bad values", () => {
@@ -17,8 +17,8 @@ test("idleSettings: defaults, false, and bad values", () => {
   assert.deepEqual(idleSettings("yes"), IDLE_DEFAULTS);
 });
 
-// The setting is in catatui.json in the agent folder. Use a temporary folder.
-process.env.PI_CODING_AGENT_DIR = mkdtempSync(join(tmpdir(), "catatui-idle-"));
+// The setting is in catchat.json in the agent folder. Use a temporary folder.
+process.env.PI_CODING_AGENT_DIR = mkdtempSync(join(tmpdir(), "catchat-idle-"));
 
 function setup(settings: unknown, percent: number | null, opts: { idle?: boolean; error?: string } = {}) {
   const { pi, fire } = fakePi();

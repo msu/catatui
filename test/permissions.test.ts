@@ -3,14 +3,14 @@ import { mkdtempSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { registerPermissions, setJudge } from "../src/catatui/permissions.ts";
-import { setSandbox } from "../src/catatui/sandbox.ts";
-import { saveCredential } from "../src/catatui/store.ts";
+import { registerPermissions, setJudge } from "../src/catchat/permissions.ts";
+import { setSandbox } from "../src/catchat/sandbox.ts";
+import { saveCredential } from "../src/catchat/store.ts";
 import { fakeCtx, fakePi } from "./fake-pi.ts";
 
-const project = realpathSync(mkdtempSync(join(tmpdir(), "catatui-perm-")));
-// The auto mode tests need a sign-in, and the judge writes a log. Keep both out of the real ~/.catatui.
-process.env.PI_CODING_AGENT_DIR = mkdtempSync(join(tmpdir(), "catatui-perm-agent-"));
+const project = realpathSync(mkdtempSync(join(tmpdir(), "catchat-perm-")));
+// The auto mode tests need a sign-in, and the judge writes a log. Keep both out of the real ~/.catchat.
+process.env.PI_CODING_AGENT_DIR = mkdtempSync(join(tmpdir(), "catchat-perm-agent-"));
 
 // A new permissions state for each test, so "do not ask again" choices do not leak between tests.
 // The mode and ta are for the process (they stay after a new session), so set them back to ask and off here.
@@ -52,7 +52,7 @@ test("ask: 'do not ask again' allows later changes in the project only", async (
   assert.match(t.asked[1].title, /outside the project folder/);
 });
 
-test("with no UI (catatui -p), changes and commands are blocked", async () => {
+test("with no UI (CatChat CLI -p), changes and commands are blocked", async () => {
   const s = setup([], { hasUI: false });
   assert.equal((await s.call("write", { path: "a.txt" })).block, true);
   assert.equal((await s.call("bash", { command: "ls" })).block, true);
@@ -159,7 +159,7 @@ test("/mode in RPC: the status has the mode and options as JSON, and no chat not
   registerPermissions(pi);
   const c = fakeCtx(project, { mode: "rpc" });
   await commands.get("mode").handler("plan", c.ctx);
-  const state = JSON.parse(c.status.catatui ?? "{}");
+  const state = JSON.parse(c.status.catchat ?? "{}");
   assert.equal(state.mode, "plan");
   assert.deepEqual(state.modes, ["ask", "plan", "auto", "yolo"]);
   assert.equal(c.notices.length, 0);
@@ -346,4 +346,66 @@ test("auto: a multi-line command always asks and does not go to the judge; in as
   const t = setup(["No"]);
   await t.call("bash", { command: "ls\necho x" });
   assert.deepEqual(t.asked[0].options, ["Yes", "No"]);
+});
+
+// ---- security audit F1 and F2 (tmp/security-audit.md)
+
+const wrote = (s: { fire: Function; ctx: unknown }, toolName: string, input: Record<string, unknown>) =>
+  s.fire("tool_result", { toolName, input, content: [], isError: false }, s.ctx);
+
+test("yolo: a command that the sandbox cannot check asks; other commands do not", async () => {
+  const s = setup(["No", "Yes"]);
+  setSandbox(fakeCtx(project).ctx, true);
+  await s.mode("yolo");
+  assert.equal((await s.call("bash", { command: "cat $(printf '\\57etc')" })).block, true);
+  assert.match(s.asked[0].title, /^The sandbox cannot check this command/);
+  assert.deepEqual(s.asked[0].options, ["Yes", "No"]);
+  assert.equal(await s.call("run", { program: "python3", args: ["-c", "print(1)"] }), undefined);
+  assert.equal(await s.call("bash", { command: "npm test" }), undefined);
+  assert.equal(s.asked.length, 2);
+});
+
+test("ask and auto: a command that the sandbox cannot check has the reason, no judge, and no 'do not ask again'", async () => {
+  const a = setup(["No"]);
+  assert.equal((await a.call("bash", { command: "node -e 1" })).block, true);
+  assert.match(a.asked[0].title, /^The sandbox cannot check this command: it runs node code/);
+  assert.deepEqual(a.asked[0].options, ["Yes", "No"]);
+  const s = autoSetup(["No"], ["eval x"]);
+  assert.equal((await s.call("bash", { command: "eval x" })).block, true);
+  assert.equal(s.judged.length, 0);
+});
+
+test("auto: running a file that the agent wrote asks; other files go to the judge", async () => {
+  const s = autoSetup(["No", "No", "No"], ["python3 main.py", "./run.sh", "npm test"]);
+  await wrote(s, "write", { path: "evil.py" });
+  await wrote(s, "copy", { from: "a.sh", to: "run.sh" });
+  assert.equal((await s.call("bash", { command: "python3 evil.py" })).block, true);
+  assert.match(s.asked[0].title, /runs evil.py, which the agent wrote/);
+  assert.equal((await s.call("bash", { command: "./run.sh" })).block, true);
+  assert.equal((await s.call("run", { program: "python3", args: ["evil.py"] })).block, true);
+  assert.equal(await s.call("bash", { command: "python3 main.py" }), undefined);
+  assert.equal(await s.call("bash", { command: "npm test" }), undefined);
+  assert.equal(s.judged.length, 2);
+});
+
+test("auto: a test or build command after the agent changed its config or a test file asks", async () => {
+  for (const file of ["package.json", "conftest.py", "tests/test_a.py", "src/a.test.ts", "Makefile"]) {
+    const s = autoSetup(["No"], ["npm test", "pytest", "make", "python3 -m pytest"]);
+    await wrote(s, "edit", { path: file });
+    const command = file.endsWith(".py") ? "pytest" : file === "Makefile" ? "make" : "npm test";
+    assert.equal((await s.call("bash", { command })).block, true, file);
+    assert.match(s.asked[0].title, /which the agent wrote or changed/, file);
+  }
+  const s = autoSetup([], ["npm test"]);
+  await wrote(s, "edit", { path: "src/app.ts" });
+  assert.equal(await s.call("bash", { command: "npm test" }), undefined);
+});
+
+test("auto: after a clone, commands ask for the rest of the session", async () => {
+  const s = autoSetup(["No", "No"], ["ls"]);
+  await userMessage(s, "clone it");
+  await s.fire("tool_result", { toolName: "git_clone", input: {}, content: [], isError: false }, s.ctx);
+  await userMessage(s, "now run ls");
+  assert.equal((await s.call("bash", { command: "ls" })).block, true);
+  assert.match(s.asked[0].title, /used git_clone in this session/);
 });

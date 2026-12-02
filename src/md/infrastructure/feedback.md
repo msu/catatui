@@ -1,6 +1,6 @@
 # Feedback Worker
 
-Students send feedback from catai (desktop) and catatui (terminal) to one Cloudflare Worker. The reports are for the course staff only. There is no dashboard page and no Discord message. To read the reports, use `wrangler d1 execute --remote`.
+Students send feedback from CatChat Desktop (desktop) and CatChat CLI (terminal) to one Cloudflare Worker. The reports are for the course staff only. There is no dashboard page and no Discord message. To read the reports, use `wrangler d1 execute --remote`.
 
 The code is in `feedback/`. It has its own `package.json` and `wrangler.toml`. It is not in `scripts/release-files.txt`, so it stays private.
 
@@ -9,7 +9,7 @@ The code is in `feedback/`. It has its own `package.json` and `wrangler.toml`. I
 `POST /v1/report` with a JSON body:
 
 ```
-{ v: 1, app: "catai" | "catatui", version: string, os: string, model?: string,
+{ v: 1, app: "catchat-desktop" | "catchat", version: string, os: string, model?: string,
   kind: "feedback" | "thumbs-down" | "error", text: string (<= 5000 chars),
   error?: string (<= 64 KB, UTF-8 bytes),
   conversation?: string (markdown, <= 1 MB), contact?: string (NetID, <= 64, [A-Za-z0-9._-]),
@@ -19,7 +19,7 @@ The code is in `feedback/`. It has its own `package.json` and `wrangler.toml`. I
 - `version`, `os`, and `model` have at most 128 characters.
 - The body has at most 7 MB.
 - `text` must not be empty, but for the kind `error` it can be empty.
-- `error` has the message, the stack trace, and the last lines of the catatui stderr output. For the kind `error`, it is necessary (400 if it is missing or empty).
+- `error` has the message, the stack trace, and the last lines of the CatChat CLI stderr output. For the kind `error`, it is necessary (400 if it is missing or empty).
 - The client sends an error report only when the student asks for it. Nothing goes out automatically.
 - `conversation`, `contact`, and `screenshot` are opt-in. The client sends them only if the student agrees.
 
@@ -64,7 +64,7 @@ The steps are for the course staff, in `feedback/`:
 4. Run `npx wrangler r2 bucket create catai-feedback-shots`.
 5. Run `npx wrangler d1 execute catai-feedback --remote --file schema.sql`.
 6. Run `npx wrangler secret put IP_SALT`. Use a long random value.
-7. Run `npx wrangler deploy`. Put the URL in `src/catatui/feedback.ts`.
+7. Run `npx wrangler deploy`. Put the URL in `src/catchat/feedback.ts`.
 
 For a database that exists, run each new migration before you deploy the Worker that uses it:
 

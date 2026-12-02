@@ -1,7 +1,7 @@
 // "Get a project from GitHub": what the student types -> the clone address.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { repoUrl } from "../src/catatui/github.ts";
+import { repoUrl } from "../src/catchat/github.ts";
 
 test("repoUrl accepts the usual GitHub forms", () => {
   for (const t of ["msu/catatui", "github.com/msu/catatui", "https://github.com/msu/catatui", "https://github.com/msu/catatui.git",
@@ -14,7 +14,7 @@ test("repoUrl accepts the usual GitHub forms", () => {
 });
 
 test("cloneProgress gives a percent for the whole clone", async () => {
-  const { cloneProgress } = await import("../src/catatui/github.ts");
+  const { cloneProgress } = await import("../src/catchat/github.ts");
   assert.equal(cloneProgress("Cloning into 'x'..."), undefined);
   assert.deepEqual(cloneProgress("remote: Counting objects: 100% (10/10), done.\rReceiving objects:  50% (5/10)\r"), { percent: 45, label: "Downloading" });
   assert.deepEqual(cloneProgress("Resolving deltas: 100% (3/3), done."), { percent: 95, label: "Unpacking" });

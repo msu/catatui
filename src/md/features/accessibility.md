@@ -1,12 +1,12 @@
 # Feature: accessible documents
 
-catatui helps students make documents that people with disabilities can use. There are 3 parts:
+CatChat CLI helps students make documents that people with disabilities can use. There are 3 parts:
 
 1. The writers (`pdf_write`, `docx_write`) make accessible files by default.
 2. The `a11y_check` tool finds common problems in PDF, Word, and HTML files.
 3. The `accessible-documents` skill gives the rules and the workflow (write, check, fix, check again).
 
-The code is in `src/catatui/pdfwrite.ts`, `src/catatui/documents.ts`, `src/catatui/markdown.ts`, and `src/catatui/a11y.ts`. The skill is in `skills/accessible-documents/SKILL.md`.
+The code is in `src/catchat/pdfwrite.ts`, `src/catchat/documents.ts`, `src/catchat/markdown.ts`, and `src/catchat/a11y.ts`. The skill is in `skills/accessible-documents/SKILL.md`.
 
 ## Writers
 
@@ -45,7 +45,7 @@ The code is in `src/catatui/pdfwrite.ts`, `src/catatui/documents.ts`, `src/catat
 - A tool for the checks, not only the model. A model cannot read the tags of a PDF reliably, and the same file must give the same result each time.
 - A skill, not a mode. Modes control permissions. Accessibility applies to one kind of task. pi loads the skill when the task matches its description. A later option (like `ste`) can load it all the time.
 - The writers refuse the errors that a person cannot fix later in the file (no alt text). Other problems are warnings, so the model can fix them and write again.
-- pdfkit because it makes tagged PDF in Node, with no installed program, also in the terminal catatui. A browser print to PDF (for example Electron `printToPDF`) needs the desktop app, and its tag output is not tested.
+- pdfkit because it makes tagged PDF in Node, with no installed program, also in the terminal CatChat CLI. A browser print to PDF (for example Electron `printToPDF`) needs the desktop app, and its tag output is not tested.
 - jszip is a direct dependency, at the same version that docx, mammoth, and exceljs use.
 
 ## Subtleties

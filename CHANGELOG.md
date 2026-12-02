@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased (branch catchat)
+
+### Changed
+
+- New names: catatui is now CatChat CLI, and catai is now CatChat Desktop.
+- The CLI command is `catchat`. The command `catatui` stays as an alias. The desktop app starts from its icon.
+- The settings folder is `~/.catchat`, and the project folder is `Documents/CatChat`.
+- At the first start, the app copies `~/.catatui` to `~/.catchat` and renames `Documents/catai` to `Documents/CatChat`.
+
+### Added
+
+- Build scripts for a macOS app and a Windows app (`npm run dist:mac`, `npm run dist:win` in `desktop/`).
+
 ## 0.9.1 - 2026-11-19
 
 ### Changed

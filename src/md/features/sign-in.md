@@ -1,22 +1,22 @@
 # Feature: Sign-in
 
-The sign-in menu has two options. The code is in `src/catatui/auth.ts`.
+The sign-in menu has two options. The code is in `src/catchat/auth.ts`.
 
-1. MSU SSO in a browser (CatChat App Connect). This is the default. catatui gets the key with no copy and paste.
-2. The student makes a key at catchat access and pastes it. catatui shows the key steps only for this option.
+1. MSU SSO in a browser (CatChat App Connect). This is the default. CatChat CLI gets the key with no copy and paste.
+2. The student makes a key at catchat access and pastes it. CatChat CLI shows the key steps only for this option.
 
 ## Decisions
 
 - SSO uses CatChat App Connect on catchat-access: `GET /connect` in the browser, a loopback redirect to `127.0.0.1` with a code, then `POST /connect/token` with the code and the PKCE S256 verifier. The reply is a normal free key.
-- The App Connect key expires after 180 days and has no refresh token. catatui saves `expires_at` as the expiry. After that, the student signs in again.
-- Each App Connect sign-in makes a new key named `<username>_catatui` (then `-2`, `-3`). The student signs in with Microsoft and MFA each time.
-- catatui does not send `team`, so the approval page preselects the Student team. Student is the correct team for students.
-- catatui no longer uses the LiteLLM SSO flow (`/.well-known/litellm-cli-auth`). Students do not have access to that CatChat app in Azure (error AADSTS50105).
-- At the first start, catatui opens the sign-in at once. The student does not type `/login`.
+- The App Connect key expires after 180 days and has no refresh token. CatChat CLI saves `expires_at` as the expiry. After that, the student signs in again.
+- Each App Connect sign-in makes a new key named `<username>_catchat` (then `-2`, `-3`). The student signs in with Microsoft and MFA each time.
+- CatChat CLI does not send `team`, so the approval page preselects the Student team. Student is the correct team for students.
+- CatChat CLI no longer uses the LiteLLM SSO flow (`/.well-known/litellm-cli-auth`). Students do not have access to that CatChat app in Azure (error AADSTS50105).
+- At the first start, CatChat CLI opens the sign-in at once. The student does not type `/login`.
 - The browser opens only after the student presses Enter, so the student can read the steps first.
 - The paste steps tell the student to select the team "Student".
-- catatui sends the key to `/v1/models` before it saves the key. A bad key gives an error at sign-in, not at the first prompt.
-- A pasted key has no refresh token. catatui treats it as valid for 180 days, the catchat-access maximum.
+- CatChat CLI sends the key to `/v1/models` before it saves the key. A bad key gives an error at sign-in, not at the first prompt.
+- A pasted key has no refresh token. CatChat CLI treats it as valid for 180 days, the catchat-access maximum.
 
 ## Subtleties
 
@@ -27,6 +27,6 @@ The sign-in menu has two options. The code is in `src/catatui/auth.ts`.
 - If the student types a prompt before the sign-in, an `input` handler shows "Sign in to CatChat first" and puts `/login catchat` in the editor. pi shows an error with links to the pi docs in this case. The handler replaces the text that the student typed.
 - After the sign-in, a `model_select` handler removes `/login catchat` from the editor.
 - `store.ts` reads and writes the sign-in in `auth.json` (mode 0600). It does not import pi, so the desktop app uses it too.
-- `/catchat logout` removes the key, the model list, and the saved CatChat model, then stops catatui. pi keeps these values in memory, so a restart is necessary. pi's `/logout` removes only the key. `/catchat reset` is the old name, and it still works.
+- `/catchat logout` removes the key, the model list, and the saved CatChat model, then stops CatChat CLI. pi keeps these values in memory, so a restart is necessary. pi's `/logout` removes only the key. `/catchat reset` is the old name, and it still works.
 - `/catchat login` types `/login catchat` in the editor, and the student presses Enter. pi has no public API to open the sign-in from an extension.
-- At start, if the CatChat key expires in 14 days or less, catatui shows a warning that tells the student to run `/catchat login`. catatui reads `expires` from `auth.json`. App Connect keys and pasted keys have no refresh token.
+- At start, if the CatChat key expires in 14 days or less, CatChat CLI shows a warning that tells the student to run `/catchat login`. CatChat CLI reads `expires` from `auth.json`. App Connect keys and pasted keys have no refresh token.
