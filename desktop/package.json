@@ -12,6 +12,7 @@
   "scripts": {
     "dev": "vite build && electron .",
     "typecheck": "tsc -p .",
+    "typecheck:strict": "tsc -p tsconfig.strict.json",
     "build": "vite build",
     "dist:mac": "node build.ts mac",
     "dist:win": "node build.ts win"
