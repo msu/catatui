@@ -75,6 +75,12 @@ type FocusInfo = object | null;
 // A feedback form (feedback-open).
 interface FeedbackData { kind: string; conversation?: string; screenshot?: string; netid?: string; trace?: string }
 type Preview = "error" | "conversation" | "screenshot";
+// openProject: an error text, MOVED (another window has the folder), or undefined (it is open here).
+type OpenResult = string | typeof MOVED | undefined;
+type OnRemove = (target: RemoveTarget) => void;
+type OnReport = (err: AppErr, ts?: number) => void;
+type OnWidgetAnswer = (req: Rec, data: unknown) => void;
+type OnOpenView = (view: string, course?: string) => unknown;
 // file-view: the changes of a file. before: the text before the changes.
 interface FileDiff { error?: string; status?: string; base?: string; before?: string; binary?: boolean; big?: boolean }
 // An .xlsx sheet (excel.ts excelGrid). A cell: the value, the formula, a number, bold.
@@ -380,7 +386,7 @@ export function App() {
   useEffect(() => { if (!state.busy && phase === "chat") refreshNames(); }, [state.busy]);
 
   // Open a folder in this window. If another window has it, that window comes to the front (MOVED).
-  async function openProject(path: string, sessionPath?: string) {
+  async function openProject(path: string, sessionPath?: string): Promise<OpenResult> {
     const r = await api.openProject(path, sessionPath);
     if (r.moved) return MOVED;
     if (!r.ok) return r.error;
@@ -482,7 +488,7 @@ export function App() {
         const { path, goal } = JSON.parse(switchTo);
         const from = info.project;
         const err = await openProject(path);
-        if (err) return local((s) => notice(s, "error", err));
+        if (err) return local((s) => notice(s, "error", err as string));
         await send(`I moved here from ${from} to start a new project. The goal: ${goal}\nRead README.md, then help me start.`);
       } finally {
         switching.current = false;
@@ -677,7 +683,7 @@ export function App() {
       case "settings": return setSettingsOpen(true);
       case "preview": return tree.webApp && openSide({ type: "web" });
       case "all-projects": return setPhase("projects");
-      case "open": return openProject(arg).then((err) => err && local((s) => notice(s, "error", err)));
+      case "open": return openProject(arg).then((err) => err && local((s) => notice(s, "error", err as string)));
       case "close-project": return goChat();
       case "toggle-tree": return setShowTree((v) => !v);
       case "stop": return stop();
@@ -818,7 +824,7 @@ export function App() {
       {history && <HistoryWindow info={info} onClose={() => setHistory(false)} onOpen={(s) => { setHistory(false); openAnySession(s); }} onDeleted={afterDelete} />}
       {linking && <LinkProject code={info.project?.split(/[\\/]/).pop()} onCancel={() => setLinking(false)}
         onPick={async (p) => { setLinking(false); await api.linkClassProject(p); setLinkTick((t) => t + 1); }} />}
-      {picking && <FolderPicker onCancel={() => setPicking(false)} onPick={async (p) => { setPicking(false); const err = await openProject(p); if (err) local((st) => notice(st, "error", err)); }} />}
+      {picking && <FolderPicker onCancel={() => setPicking(false)} onPick={async (p) => { setPicking(false); const err = await openProject(p); if (err) local((st) => notice(st, "error", err as string)); }} />}
 
       {state.dialogs[0] && (
         <Dialog req={state.dialogs[0]} onAnswer={(resp) => { api.respond(resp); local((s) => closeDialog(s, state.dialogs[0].id)); }} />
@@ -972,7 +978,13 @@ function emptyTreeText(words: string[], changedOnly: boolean, emptyDirs?: string
 }
 
 // The files of the project, with the git status. A click shows the file, a double click asks the agent about it.
-function FileTree({ tree, selected, onSelect, onOpen, onAdd, onTrash, onDiff, onRefresh, onCollapse, onEscape, onPin, onPreview, onMove, onImport, reveal }) {
+interface FileTreeProps {
+  tree: Tree; selected?: string; reveal?: { path: string; at: number };
+  onSelect: (p: string) => void; onOpen: (p: string) => void; onAdd: (p: string) => void; onTrash: (p: string) => unknown;
+  onDiff: (p: string) => void; onRefresh: () => void; onCollapse: () => void; onEscape: () => void; onPin: (p: string) => void;
+  onPreview: (p: string) => unknown; onMove: (from: string, toDir: string) => unknown; onImport: (paths: string[], toDir: string) => unknown;
+}
+function FileTree({ tree, selected, onSelect, onOpen, onAdd, onTrash, onDiff, onRefresh, onCollapse, onEscape, onPin, onPreview, onMove, onImport, reveal }: FileTreeProps) {
   const [changedOnly, setChangedOnly] = useState(false);
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(() => new Set<string>());
@@ -1165,7 +1177,7 @@ function FileTree({ tree, selected, onSelect, onOpen, onAdd, onTrash, onDiff, on
 }
 
 // "Commit All Changes...": a message, then git add --all and git commit (main.ts "git-commit").
-function CommitDialog({ count, onDone, onCancel }) {
+function CommitDialog({ count, onDone, onCancel }: { count: number; onDone: () => void; onCancel: () => void }) {
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -1202,7 +1214,7 @@ const NEW_LABELS: Record<string, string> = { folder: "Folder", md: "Markdown fil
 const NEW_EXT: Record<string, string> = { md: ".md", txt: ".txt", html: ".html", css: ".css", js: ".js", py: ".py", json: ".json", xlsx: ".xlsx", csv: ".csv", docx: ".docx" };
 
 // The name dialog of "New". main.ts adds the extension and makes the file with its start content.
-function NewFileDialog({ kind, dir, onDone, onCancel }) {
+function NewFileDialog({ kind, dir, onDone, onCancel }: { kind: string; dir: string; onDone: (r: { path: string; folder?: boolean }) => void; onCancel: () => void }) {
   const [name, setName] = useState("");
   const [error, setError] = useState("");
   const what = NEW_LABELS[kind] ?? "File";
@@ -1239,7 +1251,7 @@ const STATUS_NAMES: Record<string, string> = { M: "Modified", A: "Added", D: "De
 
 // The project screen: a traditional list of recent projects (from the CatChat CLI sessions), and buttons to open one.
 // Click selects a row, double-click or Open opens it.
-function Projects({ onOpen, onCancel }) {
+function Projects({ onOpen, onCancel }: { onOpen: (path: string) => Promise<OpenResult>; onCancel?: () => void }) {
   const [projects, setProjects] = useState<Project[] | undefined>(undefined);
   const [selected, setSelected] = useState<string | undefined>(undefined);
   const [error, setError] = useState("");
@@ -1259,7 +1271,7 @@ function Projects({ onOpen, onCancel }) {
     if (!path) return;
     setError("");
     const err = await onOpen(path);
-    if (err) setError(err);
+    if (err) setError(err as string);
   };
   // Escape goes back to the open project, the same as Cancel. The folder picker has its own Escape.
   useEffect(() => {
@@ -1396,7 +1408,7 @@ function useMenuKeys(open: boolean, setOpen: (open: boolean) => void) {
 
 // The conversations of a project (right side of the project bar). The button shows the open conversation.
 // The menu: New Conversation, and each conversation of the project with Rename and Delete.
-function ConversationMenu({ project, busy, tick, onNew, onOpen }) {
+function ConversationMenu({ project, busy, tick, onNew, onOpen }: { project: string; busy: boolean; tick: number; onNew: () => unknown; onOpen: (path: string) => unknown }) {
   const [open, setOpen] = useState(false);
   const [list, setList] = useState<Session[]>([]);
   const [current, setCurrent] = useState<string | undefined>(undefined);
@@ -1484,7 +1496,13 @@ function MaximizeIcon() {
   );
 }
 
-function SidePanel({ side, width, setWidth, onActivate, onClose, onOpenWeb, fileTick, reloadTick, files, webApp, onReveal, onStartServer, busy, onEdited, onEditorFocus, markOf }) {
+interface SidePanelProps {
+  side: SideState; width: number; setWidth: (w: number) => void; onActivate: (id: string) => void; onClose: (id: string) => void;
+  onOpenWeb: (url: string) => void; fileTick: string; reloadTick: number; files: string[]; webApp?: WebApp; onReveal: (p: string) => void;
+  onStartServer: (sv: Server) => void; busy: boolean; onEdited: (p: string) => void; onEditorFocus: (info: FocusInfo) => void;
+  markOf: (p: string) => string | undefined;
+}
+function SidePanel({ side, width, setWidth, onActivate, onClose, onOpenWeb, fileTick, reloadTick, files, webApp, onReveal, onStartServer, busy, onEdited, onEditorFocus, markOf }: SidePanelProps) {
   // Drag the left edge to change the width (240 px to 75% of the window).
   const drag = (e: React.MouseEvent) => {
     e.preventDefault();
@@ -1575,7 +1593,10 @@ function diffNote({ diff, since, original, rollBack }: { diff: FileDiff; since: 
 }
 
 // A pinned file: the whole text with line numbers, or the image. It reads the file again after each change.
-function FilePane({ path, changesAt, tick, onReveal, onPreview, busy, onEdited, onEditorFocus }) {
+function FilePane({ path, changesAt, tick, onReveal, onPreview, busy, onEdited, onEditorFocus }: {
+  path: string; changesAt?: number; tick: string; onReveal: (p: string) => void; onPreview: (url: string) => void; busy: boolean;
+  onEdited: (p: string) => void; onEditorFocus?: (info: FocusInfo) => void;
+}) {
   const [f, setF] = useState<FileData | undefined>(undefined);
   useEffect(() => { api.fileRead(path).then(setF); }, [path, tick]);
   // The changes of the file (git: since the last commit; else since the agent first changed it in this chat).
@@ -1630,7 +1651,7 @@ function FilePane({ path, changesAt, tick, onReveal, onPreview, busy, onEdited, 
 // An .xlsx file in the side panel: sheet tabs and a grid with column letters and row numbers.
 // A formula with no saved result (excel_write does not calculate) shows the formula in gray. Excel calculates it on open.
 const colName = (i: number): string => (i >= 26 ? colName(Math.floor(i / 26) - 1) : "") + String.fromCharCode(65 + (i % 26));
-function ExcelGrid({ sheets }) {
+function ExcelGrid({ sheets }: { sheets: Sheet[] }) {
   const [tab, setTab] = useState(0);
   // Like Excel, empty cells fill the pane to the right and to the bottom. fill: the number of columns and rows
   // that the pane can show, from the size of a cell. It changes when the pane changes size.
@@ -1718,7 +1739,9 @@ function projectFileOf(url?: string) {
 }
 
 // The web preview: an embedded browser for a local server or a project HTML file. It reloads after each agent turn.
-function WebPane({ hidden, tab, reloadTick, webApp, onOpen, onStartServer }) {
+function WebPane({ hidden, tab, reloadTick, webApp, onOpen, onStartServer }: {
+  hidden: boolean; tab?: Extract<SideTab, { type: "web" }>; reloadTick: number; webApp?: WebApp; onOpen: (url: string) => void; onStartServer?: (sv: Server) => void;
+}) {
   const view = useRef<Webview>(null);
   const [address, setAddress] = useState(tab?.url ?? "");
   const [failed, setFailed] = useState<string | undefined>(undefined);
@@ -1796,7 +1819,7 @@ function WebPane({ hidden, tab, reloadTick, webApp, onOpen, onStartServer }) {
 }
 
 // The small button that opens a recent item in a new window.
-function NewWindowButton({ onClick }) {
+function NewWindowButton({ onClick }: { onClick: () => void }) {
   return (
     <button className="icon-btn new-window-btn" onClick={onClick} aria-label="Open in a new window" data-tip="Open in a new window">
       <WindowIcon />
@@ -1816,7 +1839,7 @@ function WindowIcon() {
   );
 }
 
-function HistoryRow({ icon, title, sub, current, onClick, hint }) {
+function HistoryRow({ icon, title, sub, current, onClick, hint }: { icon: string; title: string; sub: string; current: boolean; onClick: (e: React.MouseEvent) => void; hint: string }) {
   return (
     <button className={`history-row ${current ? "current" : ""}`} onClick={onClick} title={hint}>
       <span className={`history-icon is-${icon}`}><KindIcon kind={icon} open={false} /></span>
@@ -1832,7 +1855,7 @@ function HistoryRow({ icon, title, sub, current, onClick, hint }) {
 // The menu: New Chat, New Project..., Advising, the five last chats and projects, and all of the history.
 const KIND_NAMES: Record<string, string> = { chat: "Chat", project: "Project", advising: "Advising", classes: "Classes", class: "Class" };
 
-function KindIcon({ kind, open }) {
+function KindIcon({ kind, open }: { kind: string; open?: boolean }) {
   if (kind === "chat") return <ChatIcon />;
   if (kind === "advising") return <AdvisingIcon />;
   if (kind === "classes" || kind === "class") return <ClassIcon />;
@@ -1863,7 +1886,7 @@ function AdvisingIcon() {
 // Keyboard shortcuts as the menu bar shows them (main.ts buildMenu).
 const MAC = navigator.userAgent.includes("Mac");
 const keyText = (k: string) => (MAC ? k.replace("Ctrl+", "\u2303").replace("Alt+", "\u2325").replace("Shift+", "\u21e7").replace("Cmd+", "\u2318") : k.replace("Cmd+", "Ctrl+"));
-const Shortcut = ({ k }) => <kbd className="shortcut">{keyText(k)}</kbd>;
+const Shortcut = ({ k }: { k: string }) => <kbd className="shortcut">{keyText(k)}</kbd>;
 
 // ---- Classes (classes.ts): the overview session and the class chats ----
 
@@ -1885,7 +1908,9 @@ const dueText = (d: number) => (d === 0 ? "today" : d === 1 ? "tomorrow" : d > 1
 
 // The left panel. Overview: the classes (a click opens the class chat) and tasks. Class chat: the class,
 // its tasks, the linked project, and a link back to all classes.
-function ClassesPanel({ kind, busy, onAsk, onClass, onOpenProject, onLink, tick }) {
+function ClassesPanel({ kind, busy, onAsk, onClass, onOpenProject, onLink, tick }: {
+  kind: string; busy: boolean; onAsk: (q: string) => unknown; onClass: (code?: string) => unknown; onOpenProject: (path: string) => unknown; onLink: () => void; tick: number;
+}) {
   const [data, setData] = useState<ClassData | undefined>(undefined);
   useEffect(() => { api.classInfo().then(setData); }, [kind, tick]);
   if (!data) return <aside className="tree advising-tasks" />;
@@ -1929,7 +1954,7 @@ function ClassesPanel({ kind, busy, onAsk, onClass, onOpenProject, onLink, tick 
           <div className="small muted">Project for this class</div>
           {data.link ? (
             <>
-              <button className="btn small class-project-open" onClick={() => onOpenProject(data.link)} title={data.link}>
+              <button className="btn small class-project-open" onClick={() => onOpenProject(data.link!)} title={data.link}>
                 <FolderIcon open={false} /> <span className="split-label">{data.link.split(/[\\/]/).pop()}</span>
               </button>
               <span className="class-project-actions">
@@ -1949,7 +1974,7 @@ function ClassesPanel({ kind, busy, onAsk, onClass, onOpenProject, onLink, tick 
 }
 
 // The start screen of Classes and of a class chat. Overview: the work due soon and the next term date.
-function ClassesIntro({ kind, code }) {
+function ClassesIntro({ kind, code }: { kind: string; code?: string }) {
   const [data, setData] = useState<ClassData | undefined>(undefined);
   useEffect(() => { api.classInfo().then(setData); }, [kind, code]);
   const me = data?.classes.find((c) => c.code === code);
@@ -1990,7 +2015,7 @@ const ADVISING_EXAMPLES = [
 ];
 
 // The left panel of the advising view: the advising tasks. A click sends the task. It is always there.
-function AdvisingTasks({ busy, onAsk }) {
+function AdvisingTasks({ busy, onAsk }: { busy: boolean; onAsk: (q: string) => unknown }) {
   return (
     <aside className="tree advising-tasks">
       <div className="tree-head"><span className="small muted">Advising tasks</span></div>
@@ -2022,7 +2047,7 @@ function AdvisingIntro() {
 
 // A new chat: the eight last chats, projects, and the advising session as buttons at the top. A click opens one
 // (Cmd+click: in a new window). When the chat starts, the buttons fade away.
-function RecentStrip({ hide, current, onOpen, onOpenNew }) {
+function RecentStrip({ hide, current, onOpen, onOpenNew }: { hide: boolean; current: string; onOpen: (s: Session) => unknown; onOpenNew: (s: Session) => unknown }) {
   const [list, setList] = useState<Session[]>([]);
   const [gone, setGone] = useState(hide);
   useEffect(() => { api.listSessions().then((all) => setList(recentItems((all ?? []).filter((s: Session) => s.cwd !== current && s.exists), 8))); }, [current]);
@@ -2053,7 +2078,11 @@ function RecentStrip({ hide, current, onOpen, onOpenNew }) {
 }
 
 // The session menu: the new items (with their shortcuts) on the left, the five last chats and projects on the right.
-function SessionMenu({ info, name, busy, onNewChat, onNewProject, onNewChatHere, onAdvising, onClasses, onOpen, onAllProjects, onHistory }) {
+interface SessionMenuProps {
+  info: AppInfo; name?: string; busy: boolean; onNewChat: () => void; onNewProject: () => void; onNewChatHere: () => void;
+  onAdvising: () => void; onClasses: () => void; onOpen: (s: Session) => void; onAllProjects: () => void; onHistory: () => void;
+}
+function SessionMenu({ info, name, busy, onNewChat, onNewProject, onNewChatHere, onAdvising, onClasses, onOpen, onAllProjects, onHistory }: SessionMenuProps) {
   const [open, setOpen] = useState(false);
   const [sessions, setSessions] = useState<Session[]>([]);
   // Qwen makes the titles in the background. Read the list again when new titles are there.
@@ -2130,7 +2159,7 @@ const sessionSub = (s: Session) => `${s.kind === "project" ? `Project ${s.projec
 // Up and Down move, Enter opens, Escape closes.
 // Settings (catchat.json, settings.ts). The terminal program uses the same file. A change saves at once, and a
 // running CatChat CLI process reads it the next time it needs it.
-function SettingsWindow({ onClose }) {
+function SettingsWindow({ onClose }: { onClose: () => void }) {
   const [s, setS] = useState<Settings | undefined>(undefined);
   useEffect(() => { api.getSettings().then(setS); }, []);
   const save = async (key: string, value: unknown) => {
@@ -2185,7 +2214,7 @@ function SettingsWindow({ onClose }) {
   );
 }
 
-function HistoryWindow({ info, onClose, onOpen, onDeleted }) {
+function HistoryWindow({ info, onClose, onOpen, onDeleted }: { info: AppInfo; onClose: () => void; onOpen: (s: Session) => void; onDeleted: (path: string) => void }) {
   const [sessions, setSessions] = useState<Session[] | undefined>(undefined);
   const [err, setErr] = useState("");
   const [query, setQuery] = useState("");
@@ -2264,7 +2293,7 @@ function HistoryWindow({ info, onClose, onOpen, onDeleted }) {
 
 // "Link a project to <class>": a search over the existing projects, and "Browse..." for any folder.
 // Up and Down move, Enter links, Escape closes.
-function LinkProject({ code, onPick, onCancel }) {
+function LinkProject({ code, onPick, onCancel }: { code?: string; onPick: (path: string) => void; onCancel: () => void }) {
   const [projects, setProjects] = useState<Project[] | undefined>(undefined);
   const [query, setQuery] = useState("");
   const [sel, setSel] = useState(0);
@@ -2318,7 +2347,9 @@ function LinkProject({ code, onPick, onCancel }) {
 // "Start or open a project": a folder picker in the app. Places on the left, folders on the right. It starts in
 // Documents/CatChat. A new student has no folders there, so the middle asks for a project name: "Create Project"
 // makes the folder and opens it in one step. With folders, the first row of the list ("New project") does the same.
-function FolderPicker({ onPick, onCancel, title = "Start Or Open A Project", action = "Open Project", createLabel = "Create Project" }) {
+function FolderPicker({ onPick, onCancel, title = "Start Or Open A Project", action = "Open Project", createLabel = "Create Project" }: {
+  onPick: (path: string) => void; onCancel: () => void; title?: string; action?: string; createLabel?: string;
+}) {
   const [dir, setDir] = useState<FolderList | undefined>(undefined);
   const [selected, setSelected] = useState<string | undefined>(undefined);
   const [naming, setNaming] = useState(false);
@@ -2414,7 +2445,7 @@ const GitHubMark = () => (
 
 // "Get a project from GitHub": paste an address (or user/repo), or pick one of your repositories (if you are signed
 // in to GitHub). main.ts clones it into a new folder in parent, then the project opens.
-function GitHubClone({ parent, onCancel, onDone }) {
+function GitHubClone({ parent, onCancel, onDone }: { parent: string; onCancel: () => void; onDone: (path: string) => void }) {
   const [input, setInput] = useState("");
   const [name, setName] = useState("");
   const [nameEdited, setNameEdited] = useState(false);
@@ -2529,7 +2560,7 @@ function parseState(json?: string): AgentState | undefined {
 const OPTION_NAMES: Record<string, string> = { ta: "Teaching assistant", sandbox: "Sandbox", ste: "Simple English" };
 
 // The mode and options, like the /mode panel in the terminal. Changes go to CatChat CLI as /mode commands.
-function ModeMenu({ state, onCommand }) {
+function ModeMenu({ state, onCommand }: { state?: AgentState; onCommand: (cmd: string) => void }) {
   const [open, setOpen] = useState(false);
   if (!state) return null;
   const on = state.flags.filter((f) => state[f]);
@@ -2572,7 +2603,9 @@ const THINKING_NOTES: Record<string, string> = {
   max: "The most thinking.",
 };
 
-function AgentMenu({ model, busy, onPick, state, onCommand, thinking, onThinking }) {
+function AgentMenu({ model, busy, onPick, state, onCommand, thinking, onThinking }: {
+  model?: Model; busy: boolean; onPick: (m: Model) => void; state?: AgentState; onCommand: (cmd: string) => void; thinking: Thinking; onThinking: (level: string) => void;
+}) {
   const [open, setOpen] = useState(false);
   const [models, setModels] = useState<Model[]>([]);
   async function toggle() {
@@ -2632,7 +2665,7 @@ function AgentMenu({ model, busy, onPick, state, onCommand, thinking, onThinking
                     {/* A slider: one stop for each level that the model supports. */}
                     <div className="thinking-slider">
                       <input type="range" min={0} max={thinking.levels.length - 1} step={1}
-                        value={Math.max(0, thinking.levels.indexOf(thinking.level))}
+                        value={Math.max(0, thinking.levels.indexOf(thinking.level!))}
                         aria-label="Thinking level" aria-valuetext={thinking.level}
                         onChange={(e) => onThinking(thinking.levels[Number(e.target.value)])} />
                       <div className="thinking-stops">
@@ -2641,7 +2674,7 @@ function AgentMenu({ model, busy, onPick, state, onCommand, thinking, onThinking
                             title={THINKING_NOTES[l] ?? l} onClick={() => onThinking(l)}>{l}</button>
                         ))}
                       </div>
-                      <div className="menu-note">{THINKING_NOTES[thinking.level] ?? ""}</div>
+                      <div className="menu-note">{THINKING_NOTES[thinking.level!] ?? ""}</div>
                     </div>
               </div>
             )}
@@ -2663,7 +2696,7 @@ function sortModels(models: Model[]) {
 }
 
 // The first screen when there is no sign-in, and the screen to get a new key.
-function SignIn({ info, onDone }) {
+function SignIn({ info, onDone }: { info: AppInfo; onDone: () => void }) {
   // "start", "waiting" (for the browser), or "key" (paste a key)
   const [step, setStep] = useState("start");
   const [error, setError] = useState("");
@@ -2755,7 +2788,7 @@ function SignIn({ info, onDone }) {
 }
 
 // The model chip. A click shows the CatChat models with their notes.
-function ModelMenu({ model, busy, onPick }) {
+function ModelMenu({ model, busy, onPick }: { model?: Model; busy: boolean; onPick: (m: Model) => void }) {
   const [open, setOpen] = useState(false);
   const [models, setModels] = useState<Model[]>([]);
   async function toggle() {
@@ -2793,7 +2826,7 @@ const money = (n: number) => n.toLocaleString("en-US", { style: "currency", curr
 
 // The mock student profile (profile.ts), only in the demo. A 2 by 2 grid, so the panel stays short:
 // the contacts and the student (with the sign-ins, in children) on top, the events and the balance below.
-function ProfilePanel({ profile, children }) {
+function ProfilePanel({ profile, children }: { profile: Profile; children: ReactNode }) {
   const total = profile.balance.reduce((n, c) => n + c.amount, 0);
   return (
     <div className="profile">
@@ -2837,7 +2870,7 @@ function ProfilePanel({ profile, children }) {
   );
 }
 
-function AccountMenu({ user, expiryDays, profile, onSignOut }) {
+function AccountMenu({ user, expiryDays, profile, onSignOut }: { user?: string; expiryDays?: number; profile?: Profile; onSignOut: () => void }) {
   const [open, setOpen] = useState(false);
   const id = netId(user);
   const keys = useMenuKeys(open, setOpen);
@@ -2889,7 +2922,7 @@ function AccountMenu({ user, expiryDays, profile, onSignOut }) {
 }
 
 // The GitHub sign-in: the student makes a token on GitHub (the form is filled in) and pastes it here.
-function GitHubSignIn({ onDone }) {
+function GitHubSignIn({ onDone }: { onDone: (state: GitHubState | null | undefined) => void }) {
   const [token, setToken] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -2927,7 +2960,14 @@ function GitHubSignIn({ onDone }) {
   );
 }
 
-function Chat({ items, busy, onShowChanges, changed, scrollTick, fileTick, resume, onResume, widgets, onWidgetAnswer, advising, onAsk, kind, project, onOpenSession, onRemove, onPin, onOpenWeb, onOpenView, onFixA11y, onReport, model, queued, onUnqueue }) {
+interface ChatProps {
+  items: ChatItem[]; busy: boolean; onShowChanges: (p: string) => void; changed: Tree; scrollTick: number; fileTick: string;
+  resume?: string; onResume: (path: string) => unknown; widgets: Rec[]; onWidgetAnswer: OnWidgetAnswer; advising: boolean;
+  onAsk: (q: string) => unknown; kind?: string; project: string; onOpenSession: (s: Session) => unknown; onRemove: OnRemove;
+  onPin: (p: string) => void; onOpenWeb: (url: string) => void; onOpenView: OnOpenView; onFixA11y: (paths: string[]) => unknown;
+  onReport: OnReport; model?: string; queued: string[]; onUnqueue: () => void;
+}
+function Chat({ items, busy, onShowChanges, changed, scrollTick, fileTick, resume, onResume, widgets, onWidgetAnswer, advising, onAsk, kind, project, onOpenSession, onRemove, onPin, onOpenWeb, onOpenView, onFixA11y, onReport, model, queued, onUnqueue }: ChatProps) {
   const end = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLElement>(null);
   // Keep the newest text in view, unless the student scrolled up to read.
@@ -3005,7 +3045,13 @@ function a11yStatus(f: A11yFile) {
   return f.findings.length ? "warning" : "ok";
 }
 function plural(n: number, word: string) { return `${n} ${word}${n === 1 ? "" : "s"}`; }
-function A11yCard({ it, onFix }) {
+// The props of a chat item (Item) and of its cards. The on... actions are undefined while the agent works.
+interface ItemProps {
+  it: ChatItem; onShowChanges: (p: string) => void; changed: Tree; fileTick: string; widgets: Rec[]; onWidgetAnswer: OnWidgetAnswer;
+  onPin: (p: string) => void; onRemove?: OnRemove; onOpenWeb: (url: string) => void; onOpenView?: OnOpenView;
+  onFixA11y?: (paths: string[]) => unknown; onReport: OnReport; model?: string; live: boolean;
+}
+function A11yCard({ it, onFix }: { it: ToolItem; onFix?: (paths: string[]) => unknown }) {
   if (it.running) return <div className="a11y-card"><div className="a11y-head"><strong>Accessibility audit</strong><span className="a11y-sub">Checking the documents<Dots /></span></div></div>;
   const files: A11yFile[] = [...(it.result?.details?.files ?? [])].sort((a: A11yFile, b: A11yFile) => A11Y_ORDER[a11yStatus(a)] - A11Y_ORDER[a11yStatus(b)] || a.path.localeCompare(b.path));
   const count = (st: string) => files.filter((f) => a11yStatus(f) === st).length;
@@ -3065,7 +3111,7 @@ function A11yCard({ it, onFix }) {
 }
 
 // advising_submit_plan: the plan card. It is live while its request waits. After that, the result has the plan and the status.
-function planCard(it, widgets, onWidgetAnswer) {
+function planCard(it: ToolItem, widgets: Rec[], onWidgetAnswer: OnWidgetAnswer) {
   const req = it.running ? widgets.find((w) => w.title.startsWith(`${WIDGET_PREFIX}{"type":"plan"`)) : undefined;
   let spec: PlanSpec | undefined;
   let result: { submitted?: boolean; plan?: PlanSpec } | undefined;
@@ -3075,7 +3121,7 @@ function planCard(it, widgets, onWidgetAnswer) {
   spec ??= result?.plan;
   // A call that stopped early (for example the app closed) has no plan in the result. Use the arguments.
   if (!spec && Array.isArray(it.args?.terms)) {
-    spec = planFromArgs(it.args);
+    spec = planFromArgs(it.args as PlanArgs);
     if (!it.running) {
       result ??= { submitted: false };
     }
@@ -3088,7 +3134,9 @@ function planCard(it, widgets, onWidgetAnswer) {
 }
 
 // The plan spec from the tool arguments. Each course counts as 3 credits.
-function planFromArgs(args: { terms: { term: string; courses?: string[] }[]; message?: string }): PlanSpec {
+// The advising_submit_plan arguments.
+interface PlanArgs { terms: { term: string; courses?: string[] }[]; message?: string }
+function planFromArgs(args: PlanArgs): PlanSpec {
   const terms = args.terms.map((t) => {
     const courses = t.courses ?? [];
     return { term: t.term, credits: courses.length * 3, courses: courses.map((c: string) => ({ course: c, title: "", credits: 3 })) };
@@ -3097,7 +3145,7 @@ function planFromArgs(args: { terms: { term: string; courses?: string[] }[]; mes
 }
 
 // open_view (views.ts): a card with a button that opens Advising, Classes, or one class chat.
-function viewCard(it, onOpenView) {
+function viewCard(it: ToolItem, onOpenView?: OnOpenView) {
   const { view, course, reason } = it.args;
   const isAdvising = view === "advising";
   let title = "Classes";
@@ -3119,7 +3167,7 @@ function viewCard(it, onOpenView) {
 }
 
 // show_preview: a card with the page and a button that opens it in the side panel (again).
-function previewCard(it, onOpenWeb) {
+function previewCard(it: ToolItem, onOpenWeb?: (url: string) => void) {
   const url = /The preview of (\S+) is open/.exec(resultText(it.result) ?? "")?.[1];
   if (!url) {
     return undefined;
@@ -3134,7 +3182,7 @@ function previewCard(it, onOpenWeb) {
 }
 
 // show_widget: draw the widget. It is live while its request waits (the same JSON, or the only waiting widget).
-function widgetCard(it, widgets, onWidgetAnswer) {
+function widgetCard(it: ToolItem, widgets: Rec[], onWidgetAnswer: OnWidgetAnswer) {
   let req: Rec;
   if (it.running) {
     const sameJson = widgets.find((w) => w.title === `${WIDGET_PREFIX}${JSON.stringify(it.args)}`);
@@ -3146,7 +3194,7 @@ function widgetCard(it, widgets, onWidgetAnswer) {
 }
 
 // The card for a tool call that has its own look, or undefined for the plain tool row.
-function toolCard(it, { widgets, onWidgetAnswer, onOpenWeb, onOpenView, onFixA11y }) {
+function toolCard(it: ToolItem, { widgets, onWidgetAnswer, onOpenWeb, onOpenView, onFixA11y }: ItemProps) {
   const ok = !it.isError;
   const hasAudit = it.running || it.result?.details?.files;
   if (it.name === "a11y_check" && ok && hasAudit) {
@@ -3174,26 +3222,26 @@ function toolCard(it, { widgets, onWidgetAnswer, onOpenWeb, onOpenView, onFixA11
 }
 
 // A user message that attaches project files: one file card for each file.
-function fileCards(it, { changed, fileTick, onShowChanges, onPin, onRemove }) {
+function fileCards(it: UserItem, { changed, fileTick, onShowChanges, onPin, onRemove }: ItemProps) {
   const paths = it.text.split("\n").filter((l) => l.startsWith(FILE_PREFIX)).map((l) => l.slice(FILE_PREFIX.length));
   // A diff only for a file that git shows as modified (not new or deleted). FileCard also checks that it is text.
-  const isModified = (p) => changed?.git && ["M", "R"].includes(changed.status?.[p]);
+  const isModified = (p: string) => changed?.git && ["M", "R"].includes(changed.status?.[p]);
   const canRemove = it.ts !== undefined && onRemove;
   return (
     <div className="file-cards">
       {paths.map((p) => <FileCard key={p} path={p} tick={fileTick} onShowChanges={isModified(p) ? () => onShowChanges(p) : undefined}
-        onPin={() => onPin(p)} onRemove={canRemove ? () => onRemove({ ts: it.ts }) : undefined} />)}
+        onPin={() => onPin(p)} onRemove={canRemove ? () => onRemove({ ts: it.ts! }) : undefined} />)}
     </div>
   );
 }
 
-function isRemoved(it) {
+function isRemoved(it: ChatItem) {
   const removedUser = it.kind === "user" && it.text === "[removed]";
   const removedAssistant = it.kind === "assistant" && it.blocks.length && it.blocks.every((b) => b.text === "[removed]");
   return removedUser || removedAssistant;
 }
 
-function noticeRow(it, onReport) {
+function noticeRow(it: NoticeItem, onReport?: OnReport) {
   if (it.level === "error" && onReport) {
     return (
       <div className="notice-row">
@@ -3206,7 +3254,7 @@ function noticeRow(it, onReport) {
 }
 
 // The error of an assistant turn. "Stopped." has no report button.
-function assistantError(it, onReport, model) {
+function assistantError(it: AssistantItem, onReport: OnReport | undefined, model?: string) {
   if (it.error === "Stopped." || !onReport) {
     return <div className="notice error">{it.error}</div>;
   }
@@ -3219,7 +3267,7 @@ function assistantError(it, onReport, model) {
   );
 }
 
-function assistantMessage(it, { onReport, model, live }) {
+function assistantMessage(it: AssistantItem, { onReport, model, live }: ItemProps) {
   const lastIndex = it.blocks.length - 1;
   return (
     <div className="msg assistant">
@@ -3235,7 +3283,7 @@ function assistantMessage(it, { onReport, model, live }) {
   );
 }
 
-function Item(props) {
+function Item(props: ItemProps) {
   const { it } = props;
   if (it.kind === "tool") {
     return toolCard(it, props) ?? <Tool it={it} />;
@@ -3257,7 +3305,7 @@ function Item(props) {
 
 // The feedback form. Nothing goes out before Send. Each attachment is off until the student ticks it.
 // The preview (the conversation or the screenshot) is beside the form, not below it.
-export function ReportButton({ onClick }) {
+export function ReportButton({ onClick }: { onClick: () => void }) {
   return <button className="btn small report-btn" onClick={onClick} title="Send this error to the course staff. You see the report before it goes.">Report this error</button>;
 }
 
@@ -3279,7 +3327,9 @@ const FEEDBACK_PREVIEW_LABEL: Record<string, string> = { error: "Error preview",
 const FEEDBACK_PREVIEW_LINES = 30;
 
 // One attachment of the feedback: a checkbox and a Preview button. Ticking the box also shows the preview.
-function feedbackAttachment({ label, checked, busy, setChecked, onPreview }) {
+function feedbackAttachment({ label, checked, busy, setChecked, onPreview }: {
+  label: string; checked: boolean; busy: boolean; setChecked: (checked: boolean) => void; onPreview: () => void;
+}) {
   const onChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     setChecked(e.target.checked);
     if (e.target.checked) {
@@ -3292,7 +3342,7 @@ function feedbackAttachment({ label, checked, busy, setChecked, onPreview }) {
 }
 
 // The preview beside the form: the error trace, the conversation (the first 30 lines or all), or the screenshot.
-function feedbackPreview({ show, data, expanded, setExpanded }) {
+function feedbackPreview({ show, data, expanded, setExpanded }: { show: Preview; data: FeedbackData; expanded: boolean; setExpanded: Dispatch<SetStateAction<boolean>> }) {
   if (show === "error") {
     return <pre className="feedback-trace">{data.trace}</pre>;
   }
@@ -3312,7 +3362,7 @@ function feedbackPreview({ show, data, expanded, setExpanded }) {
   </>;
 }
 
-export function FeedbackForm({ data, onClose }) {
+export function FeedbackForm({ data, onClose }: { data: FeedbackData; onClose: () => void }) {
   const [text, setText] = useState("");
   const [conv, setConv] = useState(false);
   const [shot, setShot] = useState(false);
@@ -3405,11 +3455,11 @@ const launchable = (p: string, webApp?: WebApp) => /\.html?$/i.test(p) || (!!web
 
 // primaryOpen: "Open in Excel" (Word, PowerPoint) is the gold button, because the preview is read-only.
 // compact (file cards): "Open in Default App" is an icon button, so the buttons fit in one row. Office files keep the name.
-function FileButtons({ path, except = [], primaryOpen = false, compact = false }) {
+function FileButtons({ path, except = [], primaryOpen = false, compact = false }: { path?: string; except?: string[]; primaryOpen?: boolean; compact?: boolean }) {
   const a = useContext(FileActions);
   if (!a || !path) return null;
   const ext = path.split(".").pop()!.toLowerCase();
-  const show = (k) => !except.includes(k);
+  const show = (k: string) => !except.includes(k);
   return <>
     {show("launch") && a.canLaunch(path) && <button className="btn small" onClick={() => a.launch(path)} title="Run the page or app in the preview, next to the chat">Launch</button>}
     {show("view") && <button className="btn small" onClick={() => a.view(path)} title="Open the file in CatChat Desktop, in the side panel">Open</button>}
@@ -3428,7 +3478,7 @@ const sizeText = (n: number) => (n < 1024 ? `${n} bytes` : n < 1048576 ? `${(n /
 
 // A file that the student selected: the type icon, the name, a preview of a text file, and buttons.
 // Binary files (Excel, Word, PDF) are not shown here. "Open in ..." opens them in their own app.
-function FileCard({ path, tick, onShowChanges, onPin, onRemove }) {
+function FileCard({ path, tick, onShowChanges, onPin, onRemove }: { path: string; tick: string; onShowChanges?: () => void; onPin: () => void; onRemove?: () => void }) {
   const [p, setP] = useState<FileCardData | undefined>(undefined);
   useEffect(() => { api.filePreview(path).then(setP); }, [path, tick]);
   const name = path.split("/").pop()!;
@@ -3461,7 +3511,7 @@ function FileCard({ path, tick, onShowChanges, onPin, onRemove }) {
   );
 }
 
-function Tool({ it }) {
+function Tool({ it }: { it: ToolItem }) {
   const text = resultText(it.result);
   const diff = it.result?.details?.diff;
   return (
@@ -3477,7 +3527,11 @@ function Tool({ it }) {
 }
 
 // The message box, with a toolbar under it: the model, the mode, and Undo (children), and Send or Stop.
-function Composer({ busy, onSend, onStop, editorText, clearEditorText, canUndo, onUndo, below, context, onCycleThinking }) {
+interface ComposerProps {
+  busy: boolean; onSend: (text: string) => unknown; onStop: () => unknown; editorText?: string; clearEditorText: () => void;
+  canUndo: boolean; onUndo: () => void; below: ReactNode; context: string; onCycleThinking?: () => unknown;
+}
+function Composer({ busy, onSend, onStop, editorText, clearEditorText, canUndo, onUndo, below, context, onCycleThinking }: ComposerProps) {
   const [text, setText] = useState("");
   const ref = useRef<HTMLTextAreaElement>(null);
   // The suggestion: the rest of the message in gray after the text. Tab accepts it, Escape hides it.
@@ -3557,7 +3611,7 @@ function lastAssistantText(items: ChatItem[]) {
 // It looks like a normal dialog window: the question in the title bar, the details in a box, buttons at the bottom right.
 // The first option (for example "Yes") is the default: it has the focus, so Enter picks it. Escape cancels.
 // An option like "Yes, and do not ask again for ..." shows as a checkbox, so the buttons stay short.
-function Dialog({ req, onAnswer }) {
+function Dialog({ req, onAnswer }: { req: Rec; onAnswer: (resp: object) => void }) {
   const [value, setValue] = useState(req.prefill ?? "");
   const [always, setAlways] = useState(false);
   const cancel = () => onAnswer({ id: req.id, cancelled: true });
@@ -3571,7 +3625,7 @@ function Dialog({ req, onAnswer }) {
   const question = lines[0];
   const detail = lines.slice(1).join("\n").replace(/^\n+|\s+$/g, "").replace(/^ {2}/gm, "");
   const isCommand = /^Run this command/.test(question);
-  const options = req.method === "select" ? req.options.map(plain) : [];
+  const options: string[] = req.method === "select" ? req.options.map(plain) : [];
   const alwaysOption = options.find((o) => /^Yes, and /.test(o));
   const buttons = options.filter((o) => o !== alwaysOption);
   const pick = (o: string) => onAnswer({ id: req.id, value: always && o === "Yes" && alwaysOption ? alwaysOption : o });
