@@ -20,6 +20,177 @@ function reducer(state, action) {
   return reduce(state, action.rec);
 }
 
+// The thinking level (pi): off ... high, as the model supports. Shift+Tab in the message box and
+// Agent > Next Thinking Level go to the next level, like Shift+Tab in the terminal.
+function useThinking() {
+  const [thinking, setThinking] = useState({ level: undefined, levels: [] });
+  async function refreshThinking() {
+    const [st, lv] = await Promise.all([api.command({ type: "get_state" }), api.command({ type: "get_available_thinking_levels" })]);
+    setThinking({ level: st.data?.thinkingLevel, levels: lv.data?.levels ?? [] });
+  }
+  async function setThinkingLevel(level) {
+    await api.command({ type: "set_thinking_level", level });
+    refreshThinking();
+  }
+  async function cycleThinking() {
+    await api.command({ type: "cycle_thinking_level" });
+    refreshThinking();
+  }
+  return { thinking, refreshThinking, setThinkingLevel, cycleThinking };
+}
+
+const SIDE_WIDTH_KEY = "sideWidth";
+const SIDE_DEFAULT_WIDTH_PX = 480;
+// The id of a side panel tab: one web preview tab, and one tab for each file.
+const sideTabId = (t) => (t.type === "web" ? "web" : `file:${t.path}`);
+
+// The side panel (right): tabs with pinned files and the web preview. width is in pixels, kept in localStorage.
+function useSidePanel() {
+  const [side, setSide] = useState({ tabs: [], active: undefined });
+  const [sideWidth, setSideWidth] = useState(() => { try { return Number(localStorage.getItem(SIDE_WIDTH_KEY)) || SIDE_DEFAULT_WIDTH_PX; } catch { return SIDE_DEFAULT_WIDTH_PX; } });
+  // Open the tab, or update it if it is open. It becomes the active tab.
+  function openSide(tab) {
+    setSide((st) => {
+      const id = sideTabId(tab);
+      const isOpen = st.tabs.some((t) => sideTabId(t) === id);
+      const tabs = isOpen ? st.tabs.map((t) => (sideTabId(t) === id ? { ...t, ...tab } : t)) : [...st.tabs, tab];
+      return { tabs, active: id };
+    });
+  }
+  // Close the tab. If it was active, the last tab becomes active.
+  function closeSide(id) {
+    setSide((st) => {
+      const tabs = st.tabs.filter((t) => sideTabId(t) !== id);
+      if (st.active !== id) {
+        return { tabs, active: st.active };
+      }
+      const last = tabs.at(-1);
+      return { tabs, active: last ? sideTabId(last) : undefined };
+    });
+  }
+  // Close the tabs of a file or a folder that is gone. If the active tab closes, the first tab becomes active.
+  function closeTabsUnder(path) {
+    setSide((st) => {
+      const gone = (t) => t.type === "file" && (t.path === path || t.path.startsWith(`${path}/`));
+      const tabs = st.tabs.filter((t) => !gone(t));
+      if (tabs.length === st.tabs.length) {
+        return st;
+      }
+      const activeStays = tabs.some((t) => sideTabId(t) === st.active);
+      if (activeStays) {
+        return { ...st, tabs, active: st.active };
+      }
+      return { ...st, tabs, active: tabs[0] ? sideTabId(tabs[0]) : undefined };
+    });
+  }
+  return { side, setSide, sideWidth, setSideWidth, openSide, closeSide, closeTabsUnder };
+}
+
+// editor_edit requests: the open editor of the file applies the change. Then answer the extension.
+function useEditorRequests(editorReqs, local) {
+  useEffect(() => {
+    const reqs = editorReqs ?? [];
+    if (!reqs.length) return;
+    local((s) => ({ ...s, editorReqs: [] }));
+    for (const req of reqs) {
+      (async () => {
+        let spec;
+        try { spec = JSON.parse(req.title.slice(EDITOR_PREFIX.length)); } catch { /* not JSON */ }
+        const ed = spec && editors.get(spec.path);
+        const r = ed ? await ed.apply(spec) : { error: "The file is not open in the editor now. Use edit or write." };
+        api.respond({ id: req.id, value: JSON.stringify(r) });
+      })();
+    }
+  }, [editorReqs]);
+}
+
+// The file and the selection in the editor go to the extension (editor.ts), for the agent's context.
+// The same focus again sends nothing.
+function useEditorFocus() {
+  const lastFocus = useRef("");
+  return (info) => {
+    const j = info ? JSON.stringify(info) : "null";
+    if (j === lastFocus.current) return;
+    lastFocus.current = j;
+    api.command({ type: "prompt", message: `/catchat-editor ${j}` });
+  };
+}
+
+// Make the tree and the file cards read the files again: after each tool, after Undo, and after a refresh.
+// Also when the window gets the focus: the student can have changed the files in another app (for example Excel).
+function useFileRefresh(setTreeTick) {
+  useEffect(() => api.onFilesChanged(() => setTreeTick((t) => t + 1)), []);
+  useEffect(() => {
+    const onFocus = () => setTreeTick((t) => t + 1);
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, []);
+}
+
+// The message that adds project files to the chat. The lines that start with FILE_PREFIX are the file cards.
+// The agent does not read the files yet: it asks what to do.
+function addFilesMessage(paths) {
+  const one = paths.length === 1;
+  // The full path, so the model does not search for the file (a search outside the project fails in the sandbox).
+  const full = (p) => `${PROJECT.replace(/[\\/]$/, "")}/${p}`;
+  const cards = paths.map((p) => `${FILE_PREFIX}${p}`).join("\n");
+  const them = one ? "it" : "them";
+  const theFiles = one ? "this file" : "these files";
+  return `${cards}\n` +
+    `I added ${theFiles} from the project folder: ${paths.map(full).join(", ")}. ` +
+    `${one ? "It is" : "They are"} not an attachment, and you do not need to search for ${them}. ` +
+    `Do not read ${them} and do not use any tool now. Reply with only this question: ` +
+    `"What would you like me to do with ${theFiles}?" ` +
+    "When I answer, use the path above directly. Read a file with the tool for its type (read, excel_read, pdf_read, or docx_read) and change it with edit or write, not with bash.";
+}
+
+// The keyboard areas, in order: the file tree, the diff, the chat, and the message box.
+const focusComposer = () => document.querySelector(".composer textarea")?.focus();
+const focusTree = () => (document.querySelector(".tree-row.current") ?? document.querySelector(".tree-row"))?.focus();
+// F6 and Shift+F6 (View menu): move the focus to the next or the previous area that is on the screen.
+function moveArea(step) {
+  const areas = [
+    { el: ".tree", focus: focusTree },
+    { el: ".side-panel", focus: () => (document.querySelector(".side-panel .cm-content") ?? document.querySelector(".side-panel .side-tab"))?.focus() },
+    { el: "main.chat", focus: () => document.querySelector("main.chat")?.focus() },
+    { el: ".composer", focus: focusComposer },
+  ].filter((a) => document.querySelector(a.el));
+  const i = areas.findIndex((a) => document.activeElement?.closest(a.el));
+  const next = areas[(i + step + areas.length) % areas.length];
+  next?.focus();
+}
+
+// Ctrl+D (or Cmd+D): show the changes of the selected file. selectedRef has the selected file.
+function useDiffShortcut(selectedRef, showChanges) {
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.key.toLowerCase() !== "d" || !(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey) return;
+      // In a text field, Ctrl+D keeps its normal meaning (on macOS, delete the next letter).
+      if (document.activeElement?.matches("textarea, input:not([type=checkbox]):not([type=radio])")) return;
+      const file = selectedRef.current;
+      if (!file) return;
+      e.preventDefault();
+      showChanges(file);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+}
+
+// A file dropped anywhere else in the window (the header, the side panel): the same as a drop on the chat.
+// Without this, Chromium opens the dropped file in the window.
+function useWindowDrop(phase, onDrop) {
+  const onDropRef = useRef(onDrop);
+  onDropRef.current = onDrop;
+  useEffect(() => {
+    const over = (e) => { if (e.dataTransfer?.types.includes("Files")) e.preventDefault(); };
+    const drop = (e) => { if (!e.defaultPrevented && e.dataTransfer?.files.length && phase === "chat") onDropRef.current(e); else e.preventDefault(); };
+    window.addEventListener("dragover", over);
+    window.addEventListener("drop", drop);
+    return () => { window.removeEventListener("dragover", over); window.removeEventListener("drop", drop); };
+  }, [phase]);
+}
+
 export function App() {
   const [state, dispatch] = useReducer(reducer, initialState);
   // "loading", "signin", or "chat"
@@ -202,21 +373,7 @@ export function App() {
     refreshThinking();
   }
 
-  // The thinking level (pi): off ... high, as the model supports. Shift+Tab in the message box and
-  // Agent > Next Thinking Level go to the next level, like Shift+Tab in the terminal.
-  const [thinking, setThinking] = useState({ level: undefined, levels: [] });
-  async function refreshThinking() {
-    const [st, lv] = await Promise.all([api.command({ type: "get_state" }), api.command({ type: "get_available_thinking_levels" })]);
-    setThinking({ level: st.data?.thinkingLevel, levels: lv.data?.levels ?? [] });
-  }
-  async function setThinkingLevel(level) {
-    await api.command({ type: "set_thinking_level", level });
-    refreshThinking();
-  }
-  async function cycleThinking() {
-    await api.command({ type: "cycle_thinking_level" });
-    refreshThinking();
-  }
+  const { thinking, refreshThinking, setThinkingLevel, cycleThinking } = useThinking();
 
   // new_project (project.ts) asks the app to move to a new project folder. When the agent is done, open the
   // folder (this starts CatChat CLI there) and send the goal to the new chat, so the work goes on there.
@@ -291,23 +448,7 @@ export function App() {
   const [selectedFile, setSelectedFile] = useState(undefined);
   // The "Select a folder for your project" window.
   const [picking, setPicking] = useState(false);
-  // The side panel (right): tabs with pinned files and the web preview. width is in pixels, kept in localStorage.
-  const [side, setSide] = useState({ tabs: [], active: undefined });
-  const [sideWidth, setSideWidth] = useState(() => { try { return Number(localStorage.getItem("sideWidth")) || 480; } catch { return 480; } });
-  const tabId = (t) => (t.type === "web" ? "web" : `file:${t.path}`);
-  function openSide(tab) {
-    setSide((st) => {
-      const id = tabId(tab);
-      const tabs = st.tabs.some((t) => tabId(t) === id) ? st.tabs.map((t) => (tabId(t) === id ? { ...t, ...tab } : t)) : [...st.tabs, tab];
-      return { tabs, active: id };
-    });
-  }
-  function closeSide(id) {
-    setSide((st) => {
-      const tabs = st.tabs.filter((t) => tabId(t) !== id);
-      return { tabs, active: st.active === id ? (tabs.at(-1) ? tabId(tabs.at(-1)) : undefined) : st.active };
-    });
-  }
+  const { side, setSide, sideWidth, setSideWidth, openSide, closeSide, closeTabsUnder } = useSidePanel();
   // A project HTML file in the web preview.
   async function previewFile(path) {
     const url = await api.fileUrl(path);
@@ -327,29 +468,8 @@ export function App() {
       `Audit the accessibility of the ${folder ? "documents in the folder" : "document"} ${PROJECT.replace(/[\\/]$/, "")}/${p}. ` +
       "Follow the audit steps in the accessible-documents skill."),
   };
-  // editor_edit requests: the open editor of the file applies the change. Then answer the extension.
-  useEffect(() => {
-    const reqs = state.editorReqs ?? [];
-    if (!reqs.length) return;
-    local((s) => ({ ...s, editorReqs: [] }));
-    for (const req of reqs) {
-      (async () => {
-        let spec;
-        try { spec = JSON.parse(req.title.slice(EDITOR_PREFIX.length)); } catch { /* not JSON */ }
-        const ed = spec && editors.get(spec.path);
-        const r = ed ? await ed.apply(spec) : { error: "The file is not open in the editor now. Use edit or write." };
-        api.respond({ id: req.id, value: JSON.stringify(r) });
-      })();
-    }
-  }, [state.editorReqs]);
-  // The file and the selection in the editor go to the extension (editor.ts), for the agent's context.
-  const lastFocus = useRef("");
-  const editorFocus = (info) => {
-    const j = info ? JSON.stringify(info) : "null";
-    if (j === lastFocus.current) return;
-    lastFocus.current = j;
-    api.command({ type: "prompt", message: `/catchat-editor ${j}` });
-  };
+  useEditorRequests(state.editorReqs, local);
+  const editorFocus = useEditorFocus();
   // A student edit: the agent gets one note for each file until its next turn (moved.ts).
   const editedSince = useRef(new Set());
   useEffect(() => { if (state.busy) editedSince.current.clear(); }, [state.busy]);
@@ -370,11 +490,7 @@ export function App() {
     if (r.cancelled) return;
     if (r.error) return local((s) => notice(s, "error", r.error));
     setTreeTick((t) => t + 1);
-    setSide((st) => {
-      const gone = (t) => t.type === "file" && (t.path === r.path || t.path.startsWith(`${r.path}/`));
-      const tabs = st.tabs.filter((t) => !gone(t));
-      return tabs.length === st.tabs.length ? st : { ...st, tabs, active: tabs.some((t) => (t.type === "web" ? "web" : `file:${t.path}`) === st.active) ? st.active : (tabs[0] ? (tabs[0].type === "web" ? "web" : `file:${tabs[0].path}`) : undefined) };
-    });
+    closeTabsUnder(r.path);
     local((s) => notice(s, "info", `Moved ${r.path} to the Trash. CatChat Desktop tells the agent with your next message.`));
     await api.command({ type: "prompt", message: `/catchat-deleted ${JSON.stringify([r.path])}` });
   }
@@ -406,15 +522,7 @@ export function App() {
   }, [phase, state.busy, state.items.length, treeTick, info.project]);
   // CatChat CLI sends the number of undo steps (undo.ts). Undo is on only if there is a step.
   const undoSteps = Number(state.status["catchat-undo"] ?? 0);
-  // File cards read the file again when this changes: after each tool, after Undo, and after a refresh.
-  useEffect(() => api.onFilesChanged(() => setTreeTick((t) => t + 1)), []);
-  // When the window gets the focus, read the tree and the previewed files again: the student can have changed
-  // them in another app (for example Excel or an editor).
-  useEffect(() => {
-    const onFocus = () => setTreeTick((t) => t + 1);
-    window.addEventListener("focus", onFocus);
-    return () => window.removeEventListener("focus", onFocus);
-  }, []);
+  useFileRefresh(setTreeTick);
   const fileTick = `${state.items.filter((it) => it.kind === "tool" && !it.running).length}-${undoSteps}-${treeTick}-${state.busy}`;
 
   // "Add to Chat" (the tree menu) or a drag into the chat: show the file in the chat, and the agent asks what to do with it.
@@ -422,14 +530,7 @@ export function App() {
   // it asks what to do. The file cards are the lines that start with FILE_PREFIX.
   const addFiles = (paths) => {
     if (!paths.length) return;
-    // The full path, so the model does not search for the file (a search outside the project fails in the sandbox).
-    const full = (p) => `${PROJECT.replace(/[\\/]$/, "")}/${p}`;
-    send(`${paths.map((p) => `${FILE_PREFIX}${p}`).join("\n")}\n` +
-      `I added ${paths.length === 1 ? "this file" : "these files"} from the project folder: ${paths.map(full).join(", ")}. ` +
-      `${paths.length === 1 ? "It is" : "They are"} not an attachment, and you do not need to search for ${paths.length === 1 ? "it" : "them"}. ` +
-      `Do not read ${paths.length === 1 ? "it" : "them"} and do not use any tool now. Reply with only this question: ` +
-      `"What would you like me to do with ${paths.length === 1 ? "this file" : "these files"}?" ` +
-      "When I answer, use the path above directly. Read a file with the tool for its type (read, excel_read, pdf_read, or docx_read) and change it with edit or write, not with bash.");
+    send(addFilesMessage(paths));
   };
   const askAboutFile = (path) => addFiles([path]);
 
@@ -446,35 +547,10 @@ export function App() {
   // The keyboard. The areas, in order: the file tree, the diff, the chat, and the message box.
   // F6 and Shift+F6 (View menu) move between them. Ctrl+D (or Cmd+D) shows the diff of the selected file.
   // Escape goes back: from the diff to the tree, from the tree and the chat to the message box.
-  const focusComposer = () => document.querySelector(".composer textarea")?.focus();
-  const focusTree = () => (document.querySelector(".tree-row.current") ?? document.querySelector(".tree-row"))?.focus();
-  function moveArea(step) {
-    const areas = [
-      { el: ".tree", focus: focusTree },
-      { el: ".side-panel", focus: () => (document.querySelector(".side-panel .cm-content") ?? document.querySelector(".side-panel .side-tab"))?.focus() },
-      { el: "main.chat", focus: () => document.querySelector("main.chat")?.focus() },
-      { el: ".composer", focus: focusComposer },
-    ].filter((a) => document.querySelector(a.el));
-    const i = areas.findIndex((a) => document.activeElement?.closest(a.el));
-    const next = areas[(i + step + areas.length) % areas.length];
-    next?.focus();
-  }
   // The selected file in a ref, so a fast Ctrl+D after a click gets the new selection.
   const selectedRef = useRef(undefined);
   const selectFile = (p) => { selectedRef.current = p; setSelectedFile(p); };
-  useEffect(() => {
-    const onKey = (e) => {
-      if (e.key.toLowerCase() !== "d" || !(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey) return;
-      // In a text field, Ctrl+D keeps its normal meaning (on macOS, delete the next letter).
-      if (document.activeElement?.matches("textarea, input:not([type=checkbox]):not([type=radio])")) return;
-      const file = selectedRef.current;
-      if (!file) return;
-      e.preventDefault();
-      showChanges(file);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  useDiffShortcut(selectedRef, showChanges);
 
   // The feedback form (Help > Send Feedback, and Report this error). main.js takes the screenshot before the form
   // is drawn, and keeps the data. ts: for a model error, the answer where the conversation stops.
@@ -551,17 +627,7 @@ export function App() {
     if (folders.length) await api.command({ type: "prompt", message: `/catchat-added ${JSON.stringify(folders)}` });
     addFiles(paths);
   }
-  // A file dropped anywhere else in the window (the header, the side panel): the same as a drop on the chat.
-  // Without this, Chromium opens the dropped file in the window.
-  const onDropRef = useRef(onDrop);
-  onDropRef.current = onDrop;
-  useEffect(() => {
-    const over = (e) => { if (e.dataTransfer?.types.includes("Files")) e.preventDefault(); };
-    const drop = (e) => { if (!e.defaultPrevented && e.dataTransfer?.files.length && phase === "chat") onDropRef.current(e); else e.preventDefault(); };
-    window.addEventListener("dragover", over);
-    window.addEventListener("drop", drop);
-    return () => { window.removeEventListener("dragover", over); window.removeEventListener("drop", drop); };
-  }, [phase]);
+  useWindowDrop(phase, onDrop);
   // Drag and drop from Finder or Explorer on the tree: a copy in the folder under the mouse. A file that is in the
   // project already moves there. The agent learns about the copies with the next message (moved.ts).
   async function importItems(fullPaths, toDir) {
