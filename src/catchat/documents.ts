@@ -81,7 +81,7 @@ function htmlToMarkdown(html: string): string {
 
 // ---- docx_write and pdf_write ----
 
-export const WRITE_MARKDOWN =
+const WRITE_MARKDOWN =
   "The document as simple Markdown: # to ###### headings (start with one #, do not skip levels), paragraphs (blank line between), " +
   "- bullets, 1. numbered items, | a | b | tables (first row is the header), **bold**, *italic*, `code`, ``` code blocks, " +
   "[link text](url) (the text names the target, not \"click here\"), and ![alt text](image.png) on its own line " +
