@@ -145,14 +145,14 @@ function addFilesMessage(paths) {
 }
 
 // The keyboard areas, in order: the file tree, the diff, the chat, and the message box.
-const focusComposer = () => document.querySelector(".composer textarea")?.focus();
-const focusTree = () => (document.querySelector(".tree-row.current") ?? document.querySelector(".tree-row"))?.focus();
+const focusComposer = () => document.querySelector<HTMLElement>(".composer textarea")?.focus();
+const focusTree = () => (document.querySelector<HTMLElement>(".tree-row.current") ?? document.querySelector<HTMLElement>(".tree-row"))?.focus();
 // F6 and Shift+F6 (View menu): move the focus to the next or the previous area that is on the screen.
 function moveArea(step) {
   const areas = [
     { el: ".tree", focus: focusTree },
-    { el: ".side-panel", focus: () => (document.querySelector(".side-panel .cm-content") ?? document.querySelector(".side-panel .side-tab"))?.focus() },
-    { el: "main.chat", focus: () => document.querySelector("main.chat")?.focus() },
+    { el: ".side-panel", focus: () => (document.querySelector<HTMLElement>(".side-panel .cm-content") ?? document.querySelector<HTMLElement>(".side-panel .side-tab"))?.focus() },
+    { el: "main.chat", focus: () => document.querySelector<HTMLElement>("main.chat")?.focus() },
     { el: ".composer", focus: focusComposer },
   ].filter((a) => document.querySelector(a.el));
   const i = areas.findIndex((a) => document.activeElement?.closest(a.el));
@@ -195,7 +195,7 @@ export function App() {
   const [state, dispatch] = useReducer(reducer, initialState);
   // "loading", "signin", or "chat"
   const [phase, setPhase] = useState("loading");
-  const [info, setInfo] = useState({ project: "" });
+  const [info, setInfo] = useState<any>({ project: "" });
   const [model, setModel] = useState(undefined);
   const [log, setLog] = useState("");
   const local = (fn) => dispatch({ type: "local", fn });
@@ -265,7 +265,7 @@ export function App() {
   }
 
   // The names on the Chats and Projects buttons: the open chat (or the last chat), and the open project (or the last project).
-  const [names, setNames] = useState({});
+  const [names, setNames] = useState<Record<string, any>>({});
   const namesSeq = useRef(0);
   async function refreshNames(i = info) {
     // Only the newest call sets the names. An older call can end later.
@@ -285,7 +285,7 @@ export function App() {
   useEffect(() => { if (!state.busy && phase === "chat") refreshNames(); }, [state.busy]);
 
   // Open a folder in this window. If another window has it, that window comes to the front (MOVED).
-  async function openProject(path, sessionPath) {
+  async function openProject(path: string, sessionPath?: string) {
     const r = await api.openProject(path, sessionPath);
     if (r.moved) return MOVED;
     if (!r.ok) return r.error;
@@ -335,7 +335,7 @@ export function App() {
   }
 
   // Classes: the overview (no code) or one class chat. Each has one session.
-  async function goClasses(code) {
+  async function goClasses(code?: string) {
     if (state.busy) return;
     const r = await api.classes(code);
     if (r.moved) return;
@@ -344,7 +344,7 @@ export function App() {
   }
 
   // Remove sensitive information: one message ({ ts }), a tool call ({ toolCallId }), or each copy of a text ({ text }).
-  // main.js asks first, changes the session file, and loads it again. Then the chat shows the new messages.
+  // main.ts asks first, changes the session file, and loads it again. Then the chat shows the new messages.
   async function removeFromChat(target) {
     const r = await api.redactSession(target);
     if (r.cancelled) return;
@@ -402,7 +402,7 @@ export function App() {
     setScrollTick((t) => t + 1);
     // An extension command (/undo, /mode plan) runs at once, also while the agent works.
     // Other text waits until the agent is done.
-    const cmd = { type: "prompt", message: text };
+    const cmd: Record<string, any> = { type: "prompt", message: text };
     const queue = state.busy && !text.startsWith("/");
     if (queue) cmd.streamingBehavior = "followUp";
     // A queued message shows at the end of the chat until the agent takes it.
@@ -441,7 +441,7 @@ export function App() {
 
   // The file tree (left) and the file viewer (right). Read the tree again when the agent is done and after
   // each notice (for example "Undo complete"), so the git status and the changed files stay correct.
-  const [tree, setTree] = useState({ files: [], status: {}, agent: [], git: false });
+  const [tree, setTree] = useState<{ files: any[]; status: Record<string, string>; agent: any[]; git: boolean; webApp?: any }>({ files: [], status: {}, agent: [], git: false });
   const [showTree, setShowTree] = useState(true);
   // "Changes" (diff): the file opens in the side panel with its changes on (FilePane and the editor merge view).
   const showChanges = (p) => openSide({ type: "file", path: p, changes: Date.now() });
@@ -483,7 +483,7 @@ export function App() {
   // "Show In Project" in the side panel: show the tree, open the folders of the file, select it, and flash it.
   const [reveal, setReveal] = useState(undefined);
   const revealFile = (p) => { setShowTree(true); selectFile(p); setReveal({ path: p, at: Date.now() }); };
-  // Delete or Backspace in the tree, or "Move to Trash...": main.js asks first. Then the agent gets a note.
+  // Delete or Backspace in the tree, or "Move to Trash...": main.ts asks first. Then the agent gets a note.
   async function trashItem(p) {
     if (!p) return;
     const r = await api.trashItem(p);
@@ -552,22 +552,22 @@ export function App() {
   const selectFile = (p) => { selectedRef.current = p; setSelectedFile(p); };
   useDiffShortcut(selectedRef, showChanges);
 
-  // The feedback form (Help > Send Feedback, and Report this error). main.js takes the screenshot before the form
+  // The feedback form (Help > Send Feedback, and Report this error). main.ts takes the screenshot before the form
   // is drawn, and keeps the data. ts: for a model error, the answer where the conversation stops.
   const [feedbackForm, setFeedbackForm] = useState(undefined);
-  async function openFeedback(kind, ts, err) {
+  async function openFeedback(kind: string, ts?: number, err?: object) {
     if (feedbackForm) return;
     const d = await api.feedbackOpen(kind, ts, err);
     if (d.error) return local((st) => notice(st, "error", d.error));
     setFeedbackForm(d);
   }
-  // The application menu (main.js buildMenu). Send the state, so the menu shows the permissions and options.
+  // The application menu (main.ts buildMenu). Send the state, so the menu shows the permissions and options.
   const agentState = parseState(state.status.catchat);
   useEffect(() => {
     api.menuState({ ...agentState, busy: state.busy, chat: !!info.chat, tree: showTree, webApp: !!tree.webApp, canUndo: undoSteps > 0, thinking: thinking.level, thinkingLevels: thinking.levels });
   }, [state.status.catchat, state.busy, info.chat, showTree, undoSteps, thinking]);
   // The menu actions do the same thing as the buttons. The ref has the newest functions.
-  const menuActions = useRef();
+  const menuActions = useRef<(a: string) => unknown>(undefined);
   menuActions.current = (action) => {
     const [name, ...rest] = action.split(":");
     const arg = rest.join(":");
@@ -598,11 +598,11 @@ export function App() {
       case "sign-out": return signOut();
     }
   };
-  useEffect(() => api.onMenu((a) => menuActions.current(a)), []);
+  useEffect(() => api.onMenu((a) => menuActions.current!(a)), []);
   // Another window asks this window to open one of its old chats.
-  const openSessionRef = useRef();
+  const openSessionRef = useRef<(path: string) => unknown>(undefined);
   openSessionRef.current = openSession;
-  useEffect(() => api.onOpenSession((path) => openSessionRef.current(path)), []);
+  useEffect(() => api.onOpenSession((path) => openSessionRef.current!(path)), []);
 
   // Drag and drop on the chat: files from the tree, or from Finder or Explorer. A file from outside the project
   // gets a copy in the project folder first. Then the files go into the chat as file cards.
@@ -691,7 +691,7 @@ export function App() {
           : <button className="tree-strip" onClick={() => setShowTree(true)} title="Show the files">»</button>}
         <div className={`main-col ${dropping ? "dropping" : ""}`}
           onDragOver={(e) => { e.preventDefault(); if (!dropping) setDropping(true); }}
-          onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setDropping(false); }}
+          onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDropping(false); }}
           onDrop={onDrop}>
           {dropping && <div className="drop-hint">Drop the file to add it to the chat. A file from outside the project gets a copy in the project.</div>}
           <Chat items={state.items} busy={state.busy} onShowChanges={showChanges} changed={tree} scrollTick={scrollTick} fileTick={fileTick}
@@ -889,7 +889,7 @@ function FileTree({ tree, selected, onSelect, onOpen, onAdd, onTrash, onDiff, on
     .filter((p) => !changedOnly || mark(p))
     .filter((p) => words.every((w) => p.toLowerCase().includes(w)));
   const expandAll = changedOnly || words.length > 0;
-  // The right-click menu (native, from main.js).
+  // The right-click menu (native, from main.ts).
   const actions = useContext(FileActions);
   const menu = async (e, p, folder) => {
     e.preventDefault();
@@ -1043,7 +1043,7 @@ function FileTree({ tree, selected, onSelect, onOpen, onAdd, onTrash, onDiff, on
           onKeyDown={(e) => {
             if (e.key === "Escape") { if (query) setQuery(""); else onEscape(); }
             if (e.key === "Enter" && paths.length === 1) onOpen(paths[0]);
-            if (e.key === "ArrowDown") { e.preventDefault(); e.currentTarget.closest(".tree").querySelector(".tree-row")?.focus(); }
+            if (e.key === "ArrowDown") { e.preventDefault(); e.currentTarget.closest(".tree").querySelector<HTMLElement>(".tree-row")?.focus(); }
           }} />
       </div>
       {/* A right click on the empty part of the tree: the menu of the project folder. */}
@@ -1069,7 +1069,7 @@ function FileTree({ tree, selected, onSelect, onOpen, onAdd, onTrash, onDiff, on
   );
 }
 
-// "Commit All Changes...": a message, then git add --all and git commit (main.js "git-commit").
+// "Commit All Changes...": a message, then git add --all and git commit (main.ts "git-commit").
 function CommitDialog({ count, onDone, onCancel }) {
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
@@ -1106,7 +1106,7 @@ const NEW_LABELS = { folder: "Folder", md: "Markdown file", txt: "Text file", ht
   py: "Python file", json: "JSON file", xlsx: "Excel workbook", csv: "CSV file", docx: "Word document" };
 const NEW_EXT = { md: ".md", txt: ".txt", html: ".html", css: ".css", js: ".js", py: ".py", json: ".json", xlsx: ".xlsx", csv: ".csv", docx: ".docx" };
 
-// The name dialog of "New". main.js adds the extension and makes the file with its start content.
+// The name dialog of "New". main.ts adds the extension and makes the file with its start content.
 function NewFileDialog({ kind, dir, onDone, onCancel }) {
   const [name, setName] = useState("");
   const [error, setError] = useState("");
@@ -1181,7 +1181,7 @@ function Projects({ onOpen, onCancel }) {
     if (e.key === "ArrowUp") { e.preventDefault(); setSelected(shown[Math.max(0, i - 1)].path); }
     if (e.key === "Enter") open(selected);
   };
-  useEffect(() => { document.querySelector(".list-row.selected")?.scrollIntoView({ block: "nearest" }); }, [selected]);
+  useEffect(() => { document.querySelector<HTMLElement>(".list-row.selected")?.scrollIntoView({ block: "nearest" }); }, [selected]);
   return (
     <div className="projects-screen">
       {picking && <FolderPicker onPick={(path) => { setPicking(false); open(path); }} onCancel={() => setPicking(false)} />}
@@ -1292,7 +1292,7 @@ function useMenuKeys(open, setOpen) {
       list[(i + (e.key === "ArrowDown" ? 1 : n - 1) + n) % n]?.focus();
     } else if (e.key === "Enter" && document.activeElement?.matches(".menu input")) {
       e.preventDefault();
-      document.activeElement.click();
+      (document.activeElement as HTMLElement).click();
     }
   };
   const onBlur = (e) => { if (open && !wrap.current?.contains(e.relatedTarget)) setOpen(false); };
@@ -1494,7 +1494,7 @@ function FilePane({ path, changesAt, tick, onReveal, onPreview, busy, onEdited, 
   const since = changesSince(diff);
   // A text file: edit it here. The agent learns that no file is open when the pane closes.
   const editable = isEditable(path) && f?.text !== undefined;
-  // The editor shows the changes inline, with Revert and Keep for each block (editor.jsx, @codemirror/merge).
+  // The editor shows the changes inline, with Revert and Keep for each block (editor.tsx, @codemirror/merge).
   const canShowInline = showDiff && changed && editable && !diff.binary && !diff.big;
   const original = canShowInline ? (diff.before ?? "") : undefined;
   const rollBack = async () => { if (await api.rollBack(path)) setShowDiff(false); };
@@ -1764,7 +1764,7 @@ function AdvisingIcon() {
   );
 }
 
-// Keyboard shortcuts as the menu bar shows them (main.js buildMenu).
+// Keyboard shortcuts as the menu bar shows them (main.ts buildMenu).
 const MAC = navigator.userAgent.includes("Mac");
 const keyText = (k) => (MAC ? k.replace("Ctrl+", "\u2303").replace("Alt+", "\u2325").replace("Shift+", "\u21e7").replace("Cmd+", "\u2318") : k.replace("Cmd+", "Ctrl+"));
 const Shortcut = ({ k }) => <kbd className="shortcut">{keyText(k)}</kbd>;
@@ -2049,7 +2049,7 @@ function SettingsWindow({ onClose }) {
       <span>{label}</span>
       <input key={idle[key]} className="input-field" type="number" min={min} max={max} defaultValue={idle[key]} disabled={!idle.enabled}
         onBlur={(e) => setIdle({ [key]: Number(e.target.value) })}
-        onKeyDown={(e) => { if (e.key === "Enter") e.target.blur(); }} />
+        onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLElement).blur(); }} />
     </label>
   );
   return (
@@ -2102,7 +2102,7 @@ function HistoryWindow({ info, onClose, onOpen, onDeleted }) {
     .filter((s) => type === "all" || s.kind === type || (type === "class" && s.kind === "classes"))
     .filter((s) => words.every((w) => `${sessionTitle(s)} ${s.projectName ?? ""} ${s.first ?? ""}`.toLowerCase().includes(w)));
   useEffect(() => setSel(0), [query, type]);
-  useEffect(() => { document.querySelector(".history-list .history-row.selected")?.scrollIntoView({ block: "nearest" }); }, [sel]);
+  useEffect(() => { document.querySelector<HTMLElement>(".history-list .history-row.selected")?.scrollIntoView({ block: "nearest" }); }, [sel]);
   const openNew = (s) => { onClose(); api.openInWindow(s.cwd, s.path); };
   const onKey = (e) => {
     if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && shown[sel]?.exists) { e.preventDefault(); return openNew(shown[sel]); }
@@ -2182,7 +2182,7 @@ function LinkProject({ code, onPick, onCancel }) {
     .filter((p) => words.every((w) => `${p.name} ${p.display ?? p.path}`.toLowerCase().includes(w)))
     .sort((a, b) => Number(!!match(b)) - Number(!!match(a)));
   useEffect(() => setSel(0), [query]);
-  useEffect(() => { document.querySelector(".link-list .list-row.selected")?.scrollIntoView({ block: "nearest" }); }, [sel]);
+  useEffect(() => { document.querySelector<HTMLElement>(".link-list .list-row.selected")?.scrollIntoView({ block: "nearest" }); }, [sel]);
   if (browsing) return <FolderPicker title={`Select A Folder For ${code}`} action="Link Project" createLabel="Create and Link" onCancel={() => setBrowsing(false)} onPick={onPick} />;
   const onKey = (e) => {
     if (e.key === "Escape") { e.preventDefault(); onCancel(); }
@@ -2317,7 +2317,7 @@ const GitHubMark = () => (
 );
 
 // "Get a project from GitHub": paste an address (or user/repo), or pick one of your repositories (if you are signed
-// in to GitHub). main.js clones it into a new folder in parent, then the project opens.
+// in to GitHub). main.ts clones it into a new folder in parent, then the project opens.
 function GitHubClone({ parent, onCancel, onDone }) {
   const [input, setInput] = useState("");
   const [name, setName] = useState("");
@@ -2849,7 +2849,7 @@ function Chat({ items, busy, onShowChanges, changed, scrollTick, fileTick, resum
   }, [scrollTick]);
 
   return (
-    <main className="chat" ref={box} tabIndex={-1} onKeyDown={(e) => { if (e.key === "Escape") document.querySelector(".composer textarea")?.focus(); }}
+    <main className="chat" ref={box} tabIndex={-1} onKeyDown={(e) => { if (e.key === "Escape") document.querySelector<HTMLElement>(".composer textarea")?.focus(); }}
       onContextMenu={async (e) => {
         // Selected text: Copy, or Remove from this conversation (each copy).
         const text = window.getSelection()?.toString().trim();
@@ -3297,7 +3297,7 @@ export function FeedbackForm({ data, onClose }) {
 // right-click menu of the tree. A pane leaves out its own action (for example no "View" in the file view).
 const FileActions = createContext(undefined);
 const isTextPath = (p) => !/\.(xlsx?|docx?|pptx?|pdf|png|jpe?g|gif|webp|ico|zip|gz)$/i.test(p);
-// The file that starts the server app of the project (webapp.js), so "Launch" is on it.
+// The file that starts the server app of the project (webapp.ts), so "Launch" is on it.
 function serverEntry(server) {
   if (!server) return undefined;
   if (server.tool === "Django") return "manage.py";
@@ -3423,8 +3423,8 @@ function Composer({ busy, onSend, onStop, editorText, clearEditorText, canUndo, 
         <textarea className="input-field" ref={ref} value={text} autoFocus rows={Math.min(8, Math.max(3, (text + hint).split("\n").length))}
           placeholder={busy ? "The agent is working. Your message waits until it is done." : "Ask CatChat Desktop. Enter sends, Shift+Enter is a new line."}
           onChange={(e) => setText(e.target.value)}
-          onScroll={(e) => { if (ghost.current) ghost.current.scrollTop = e.target.scrollTop; }}
-          onSelect={(e) => { if (hint && e.target.selectionStart !== text.length) setHint(""); }}
+          onScroll={(e) => { if (ghost.current) ghost.current.scrollTop = (e.target as HTMLElement).scrollTop; }}
+          onSelect={(e) => { if (hint && (e.target as HTMLTextAreaElement).selectionStart !== text.length) setHint(""); }}
           onKeyDown={(e) => {
             if (e.key === "Tab" && hint && !e.shiftKey) { e.preventDefault(); setText(text + hint); setHint(""); return; }
             // Shift+Tab: the next thinking level, like in the terminal.

@@ -1,6 +1,6 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { App, FeedbackForm, ReportButton } from "./App.jsx";
+import { App, FeedbackForm, ReportButton } from "./App.tsx";
 // Atkinson Hyperlegible (SIL Open Font License) for the agent text. It is in the app, so it works with no network.
 import "@fontsource/atkinson-hyperlegible/latin-400.css";
 import "@fontsource/atkinson-hyperlegible/latin-700.css";
