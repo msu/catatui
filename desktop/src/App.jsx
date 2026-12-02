@@ -3002,12 +3002,63 @@ export function ReportButton({ onClick }) {
   return <button className="btn small report-btn" onClick={onClick} title="Send this error to the course staff. You see the report before it goes.">Report this error</button>;
 }
 
+// The preview that the form shows first: the error, else the conversation, else the screenshot.
+function firstFeedbackPreview(data) {
+  if (data.trace) {
+    return "error";
+  }
+  if (data.conversation) {
+    return "conversation";
+  }
+  if (data.screenshot) {
+    return "screenshot";
+  }
+  return undefined;
+}
+
+const FEEDBACK_PREVIEW_LABEL = { error: "Error preview", conversation: "Conversation preview", screenshot: "Screenshot preview" };
+const FEEDBACK_PREVIEW_LINES = 30;
+
+// One attachment of the feedback: a checkbox and a Preview button. Ticking the box also shows the preview.
+function feedbackAttachment({ label, checked, busy, setChecked, onPreview }) {
+  const onChange = (e) => {
+    setChecked(e.target.checked);
+    if (e.target.checked) {
+      onPreview();
+    }
+  };
+  return (
+    <div className="feedback-check"><label><input type="checkbox" checked={checked} disabled={busy} onChange={onChange} />{label}</label> <button type="button" className="btn small" onClick={onPreview}>Preview</button></div>
+  );
+}
+
+// The preview beside the form: the error trace, the conversation (the first 30 lines or all), or the screenshot.
+function feedbackPreview({ show, data, expanded, setExpanded }) {
+  if (show === "error") {
+    return <pre className="feedback-trace">{data.trace}</pre>;
+  }
+  if (show !== "conversation") {
+    return <img src={data.screenshot} alt="Screenshot of this window" />;
+  }
+  const lines = (data.conversation ?? "").split("\n");
+  const isLong = lines.length > FEEDBACK_PREVIEW_LINES;
+  let preview = data.conversation;
+  if (!expanded) {
+    preview = lines.slice(0, FEEDBACK_PREVIEW_LINES).join("\n") + (isLong ? "\n..." : "");
+  }
+  const toggleText = expanded ? "Show less" : `Show all (${lines.length} lines)`;
+  return <>
+    <pre>{preview}</pre>
+    {isLong && <button type="button" className="btn small" onClick={() => setExpanded((v) => !v)}>{toggleText}</button>}
+  </>;
+}
+
 export function FeedbackForm({ data, onClose }) {
   const [text, setText] = useState("");
   const [conv, setConv] = useState(false);
   const [shot, setShot] = useState(false);
   const [contact, setContact] = useState(false);
-  const [show, setShow] = useState(data.trace ? "error" : data.conversation ? "conversation" : data.screenshot ? "screenshot" : undefined);
+  const [show, setShow] = useState(firstFeedbackPreview(data));
   const [expanded, setExpanded] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -3019,32 +3070,39 @@ export function FeedbackForm({ data, onClose }) {
     const r = await api.feedbackSend({ text, conversation: conv, screenshot: shot, contact });
     setBusy(false);
     // A failed send keeps the text, so the student can try again.
-    if (r.error) setError(r.error); else setSent(r.id);
+    if (r.error) {
+      setError(r.error);
+    } else {
+      setSent(r.id);
+    }
   };
-  const lines = (data.conversation ?? "").split("\n");
-  const preview = expanded ? data.conversation : lines.slice(0, 30).join("\n") + (lines.length > 30 ? "\n..." : "");
+  // Escape closes the form, but not while it sends.
+  const onKeyDown = (e) => {
+    if (e.key === "Escape" && !busy) {
+      e.preventDefault();
+      e.stopPropagation();
+      onClose();
+    }
+  };
+  const title = isError ? "Report This Error" : "Send Feedback";
+  const textLabel = isError ? "What did you do when the error came? (You can leave this empty.)" : "Your feedback for the course staff (what worked, what did not work):";
+  const canSend = isError || text.trim();
   return (
-    <div className="overlay" onKeyDown={(e) => { if (e.key === "Escape" && !busy) { e.preventDefault(); e.stopPropagation(); onClose(); } }}>
+    <div className="overlay" onKeyDown={onKeyDown}>
       <div className="window feedback" role="dialog" aria-modal="true" aria-label="Send feedback">
-        <div className="window-title"><img src={logo} alt="" /><span>{isError ? "Report This Error" : "Send Feedback"}</span></div>
+        <div className="window-title"><img src={logo} alt="" /><span>{title}</span></div>
         {sent ? (
           <div className="window-body"><p>Thank you. Report {sent} sent.</p></div>
         ) : (
           <div className="feedback-cols">
             <div className="feedback-form">
-              <label htmlFor="feedback-text">{isError ? "What did you do when the error came? (You can leave this empty.)" : "Your feedback for the course staff (what worked, what did not work):"}</label>
+              <label htmlFor="feedback-text">{textLabel}</label>
               <textarea id="feedback-text" className="input-field" autoFocus rows={7} maxLength={5000} value={text} disabled={busy} onChange={(e) => setText(e.target.value)} />
               {isError && (
                 <div className="feedback-check"><span>The error is always in this report.</span> <button type="button" className="btn small" onClick={() => setShow("error")}>Show the error</button></div>
               )}
-              {data.conversation && (
-                <div className="feedback-check"><label><input type="checkbox" checked={conv} disabled={busy} onChange={(e) => { setConv(e.target.checked); if (e.target.checked) setShow("conversation"); }} />
-                  Attach this conversation</label> <button type="button" className="btn small" onClick={() => setShow("conversation")}>Preview</button></div>
-              )}
-              {data.screenshot && (
-                <div className="feedback-check"><label><input type="checkbox" checked={shot} disabled={busy} onChange={(e) => { setShot(e.target.checked); if (e.target.checked) setShow("screenshot"); }} />
-                  Attach a screenshot of this window</label> <button type="button" className="btn small" onClick={() => setShow("screenshot")}>Preview</button></div>
-              )}
+              {data.conversation && feedbackAttachment({ label: "Attach this conversation", checked: conv, busy, setChecked: setConv, onPreview: () => setShow("conversation") })}
+              {data.screenshot && feedbackAttachment({ label: "Attach a screenshot of this window", checked: shot, busy, setChecked: setShot, onPreview: () => setShow("screenshot") })}
               {data.netid && (
                 <div className="feedback-check"><label><input type="checkbox" checked={contact} disabled={busy} onChange={(e) => setContact(e.target.checked)} />
                   You can contact me (NetID: {data.netid})</label></div>
@@ -3053,11 +3111,8 @@ export function FeedbackForm({ data, onClose }) {
               {error && <p className="error">{error}</p>}
             </div>
             {show && (
-              <div className="feedback-preview" aria-label={show === "error" ? "Error preview" : show === "conversation" ? "Conversation preview" : "Screenshot preview"}>
-                {show === "error" ? <pre className="feedback-trace">{data.trace}</pre> : show === "conversation" ? <>
-                  <pre>{preview}</pre>
-                  {lines.length > 30 && <button type="button" className="btn small" onClick={() => setExpanded((v) => !v)}>{expanded ? "Show less" : `Show all (${lines.length} lines)`}</button>}
-                </> : <img src={data.screenshot} alt="Screenshot of this window" />}
+              <div className="feedback-preview" aria-label={FEEDBACK_PREVIEW_LABEL[show]}>
+                {feedbackPreview({ show, data, expanded, setExpanded })}
               </div>
             )}
           </div>
@@ -3066,7 +3121,7 @@ export function FeedbackForm({ data, onClose }) {
           <span className="spacer" />
           {sent ? <button className="btn primary default" autoFocus onClick={onClose}>Close</button> : <>
             <button className="btn" onClick={onClose} disabled={busy}>Cancel</button>
-            <button className="btn primary default" onClick={send} disabled={busy || (!isError && !text.trim())}>{busy ? "Sending..." : "Send"}</button>
+            <button className="btn primary default" onClick={send} disabled={busy || !canSend}>{busy ? "Sending..." : "Send"}</button>
           </>}
         </div>
       </div>
