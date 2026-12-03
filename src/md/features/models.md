@@ -15,7 +15,7 @@ The values are in `src/catatui/config.ts`. The model list comes from CatChat (`s
 
 ## Subtleties
 
-- If CatChat does not give a context window, catatui uses 32768 tokens.
+- If CatChat does not give a context window, catatui uses 65536 tokens (`DEFAULT_CONTEXT_WINDOW`). On 2026-12-02, `/v1/model/info` had no limits for Qwen3.8-27B. With the old value 32768, the system prompt and the tools (about 10.6k tokens) and the compaction reserve (16384) left almost no room, and pi sent `max_tokens=1`. CatChat accepted a 93187-token prompt for this model.
 - CatChat reports 983k for Qwen. This value is not confirmed.
 - It is not confirmed that CatChat sends the thinking level to the model.
 
@@ -30,3 +30,13 @@ catatui reports at most `MAX_CONTEXT_WINDOW` (80000, `config.ts`) as the context
 ## Tool output
 
 `outputcap.ts` cuts the text of each tool result to 20000 characters (`TOOL_OUTPUT_CHARS`). It keeps the start and the last 4000 characters, with a note that tells the agent to read a smaller part or to write a script. `excel_read` gives at most 20000 characters, and its description tells the agent to use a script for many files.
+
+All tool results of one step (one answer can call many tools at once) get at most 40000 characters in total (`STEP_OUTPUT_CHARS`). Each result gets at least 2000 (`MIN_OUTPUT_CHARS`). The count starts again at `turn_start`. On 2026-12-02 one answer read 6 CSV files, and the next prompt went from 13k to 93k tokens. Numbers in a CSV are about 1.5 characters for each token, but pi estimates 3.5, so pi did not see that the chat was full.
+
+## Answer room
+
+pi sets `max_tokens` to the free part of the context window less 4096, with a minimum of 1. On 2026-12-02 a full chat got `max_tokens=1`. The model wrote 1 thinking token, the answer stopped for length, and the run ended with nothing on the screen. Students saw this as "stuck on thinking".
+
+- `answer-room.ts` raises `max_tokens` to at least 2048 (`MIN_ANSWER_TOKENS`), but not more than the max output of the model. pi compacts before this point, so this is a safety net. If the chat is really too large, CatChat refuses it with an error that the student sees.
+- If an answer stops for length, catatui shows an error. With fewer than 100 output tokens, the error says that the chat is too full (use /compact). Else it says to send "Continue".
+- `answer-room.ts` runs before the request log, so the log shows the `max_tokens` that goes to CatChat.

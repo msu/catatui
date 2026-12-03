@@ -25,6 +25,8 @@ export interface RequestRecord {
   version?: string;
   model?: string;
   maxTokens?: number;
+  // The context window that catatui uses for the model (models.ts). pi compacts and sets max_tokens from it.
+  contextWindow?: number;
   payloadKB?: number;
   messages?: number;
   status?: number;
@@ -72,7 +74,7 @@ export function errorKind(error: string | undefined, status?: number): string | 
 // One line of text for a record, for the reports and "Copy All".
 export function requestLine(r: RequestRecord): string {
   const f = Object.entries(r.fields ?? {}).map(([k, v]) => `${k}=${v}`).join(" ");
-  return `${r.t} id=${r.id ?? "-"} ${r.live ? "RUNNING " : ""}model=${r.model} status=${r.status ?? "-"} max_tokens=${r.maxTokens} payload=${r.payloadKB}KB msgs=${r.messages} ` +
+  return `${r.t} id=${r.id ?? "-"} ${r.live ? "RUNNING " : ""}model=${r.model} status=${r.status ?? "-"} max_tokens=${r.maxTokens} window=${r.contextWindow ?? "-"} payload=${r.payloadKB}KB msgs=${r.messages} ` +
     `ttfb=${r.ttfbMs ?? "-"} first=${r.firstChunkMs ?? "-"} thinking@${r.firstThinkingMs ?? "-"} text@${r.firstTextMs ?? "-"} total=${r.durationMs ?? "-"} ` +
     `chunks=${r.chunks} maxGap=${r.maxGapMs} ${f} tools=${r.toolCallDeltas} ui_thinking=${r.uiThinkingChars} ui_text=${r.uiTextChars} ` +
     `finish=${r.finish ?? "-"} tokens=${r.promptTokens ?? "-"}/${r.completionTokens ?? "-"} stop=${r.stopReason ?? "-"}${r.error ? ` error=${r.error.slice(0, 500)}` : ""}`;
@@ -131,11 +133,11 @@ export function installId(): string {
 }
 
 export type Timing = Pick<RequestRecord, "t" | "model" | "status" | "ttfbMs" | "firstChunkMs" | "durationMs" | "maxGapMs" | "chunks" |
-  "finish" | "stopReason" | "errorKind" | "promptTokens" | "completionTokens" | "maxTokens">;
+  "finish" | "stopReason" | "errorKind" | "promptTokens" | "completionTokens" | "maxTokens" | "contextWindow">;
 
 export function timing(r: RequestRecord): Timing {
-  const { t, model, status, ttfbMs, firstChunkMs, durationMs, maxGapMs, chunks, finish, stopReason, promptTokens, completionTokens, maxTokens } = r;
-  return { t, model, status, ttfbMs, firstChunkMs, durationMs, maxGapMs, chunks, finish, stopReason, promptTokens, completionTokens, maxTokens, errorKind: r.errorKind };
+  const { t, model, status, ttfbMs, firstChunkMs, durationMs, maxGapMs, chunks, finish, stopReason, promptTokens, completionTokens, maxTokens, contextWindow } = r;
+  return { t, model, status, ttfbMs, firstChunkMs, durationMs, maxGapMs, chunks, finish, stopReason, promptTokens, completionTokens, maxTokens, contextWindow, errorKind: r.errorKind };
 }
 
 // Send the timings. It never throws. false: the upload failed, so the caller can keep the records for the next try.

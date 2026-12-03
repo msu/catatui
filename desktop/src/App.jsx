@@ -3242,7 +3242,7 @@ const samplesText = (samples) => samples.map((s) => [`== ${s.t} id=${s.id} model
 // The same line as requestLine in src/catatui/diag.ts.
 function requestText(r) {
   const f = Object.entries(r.fields ?? {}).map(([k, v]) => `${k}=${v}`).join(" ");
-  return `${r.t} id=${r.id ?? "-"} ${r.live ? "RUNNING " : ""}model=${r.model} status=${r.status ?? "-"} max_tokens=${r.maxTokens} payload=${r.payloadKB}KB msgs=${r.messages} ` +
+  return `${r.t} id=${r.id ?? "-"} ${r.live ? "RUNNING " : ""}model=${r.model} status=${r.status ?? "-"} max_tokens=${r.maxTokens} window=${r.contextWindow ?? "-"} payload=${r.payloadKB}KB msgs=${r.messages} ` +
     `ttfb=${r.ttfbMs ?? "-"} first=${r.firstChunkMs ?? "-"} thinking@${r.firstThinkingMs ?? "-"} text@${r.firstTextMs ?? "-"} total=${r.durationMs ?? "-"} ` +
     `chunks=${r.chunks} maxGap=${r.maxGapMs} ${f} tools=${r.toolCallDeltas} ui_thinking=${r.uiThinkingChars} ui_text=${r.uiTextChars} ` +
     `finish=${r.finish ?? "-"} tokens=${r.promptTokens ?? "-"}/${r.completionTokens ?? "-"} stop=${r.stopReason ?? "-"}${r.error ? ` error=${r.error}` : ""}`;

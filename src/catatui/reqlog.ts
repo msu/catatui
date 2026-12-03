@@ -152,13 +152,14 @@ export function registerRequestLog(pi: ExtensionAPI) {
     if ("user-agent" in event.headers) event.headers["user-agent"] = null;
   });
 
-  pi.on("before_provider_request", (event) => {
+  pi.on("before_provider_request", (event, ctx) => {
     if (cur) finish({ error: "The next request started before this one ended." });
     const now = Date.now();
     const timer = setInterval(writeLive, 1000);
     // The timer does not keep catatui running.
     timer.unref?.();
     const rec = newRecord(event.payload, nextId);
+    rec.contextWindow = ctx.model?.contextWindow;
     nextId = undefined;
     cur = { rec, start: now, last: now, timer, sample: { id: rec.id, t: rec.t, model: rec.model, first: [], last: [], dropped: 0 } };
     writeLive();

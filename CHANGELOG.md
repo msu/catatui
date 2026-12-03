@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.9.3 - 2026-12-02
+
+### Fixed
+
+- "Stuck on thinking": when the chat was full, the model got room for only 1 token, and the answer stopped with no message. Now each request asks for at least 2048 tokens, and an answer that stops for length shows what to do.
+- The default context window is 65536 tokens (was 32768). CatChat does not give the limits of some models, for example Qwen3.8-27B. With 32768, compaction could not make the chat fit.
+- All tool results of one step get at most 40000 characters in total. Before, one step that read 6 CSV files added about 80k tokens to the chat.
+
+### Added
+
+- The request log shows the context window of each request (`window=`).
+
 ## 0.9.2 - 2026-12-02
 
 ### Fixed
