@@ -4,13 +4,14 @@
 // - Each result: at most TOOL_OUTPUT_CHARS.
 // - All results of one step (one model answer can call many tools at once): at most STEP_OUTPUT_CHARS. On
 //   2026-12-02 one answer read 6 CSV files, and the next prompt went from 13k to 93k tokens. Numbers in a CSV are
-//   about 1.5 characters for each token, but pi estimates 3.5, so pi did not see that the chat was full.
+//   about 1.5 characters for each token, but pi estimates 3.5 to 4, so pi did not see that the chat was full.
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 export const TOOL_OUTPUT_CHARS = 20_000;
 export const STEP_OUTPUT_CHARS = 40_000;
-// A result gets at least this much, also when the other results of the step used the step limit.
+// When less than this is left of the step limit, a result is only a note. On 2026-12-02 a review found that a floor
+// of 2000 for each result let 51 parallel reads add about 155k characters.
 export const MIN_OUTPUT_CHARS = 2_000;
 const TAIL_CHARS = 4_000;
 
@@ -23,9 +24,14 @@ const textChars = (content: { type: string; text?: string }[]) =>
   content.reduce((n, c) => n + (c.type === "text" ? (c.text ?? "").length : 0), 0);
 
 // The text parts of a result, cut to the limit in total. Images stay. undefined: no change.
+export const leftOutNote = (total: number) =>
+  `[CatChat CLI left out this output (${total} characters): the other tool results of this step used the limit of ${STEP_OUTPUT_CHARS} characters. ` +
+  "Run this tool again in the next step, or write a script that does the work on all the files and prints only a short summary.]";
+
 export function capContent<T extends { type: string; text?: string }>(content: T[], limit = TOOL_OUTPUT_CHARS): T[] | undefined {
   const total = textChars(content);
   if (total <= limit) return undefined;
+  if (limit <= 0) return [{ type: "text", text: leftOutNote(total) } as unknown as T, ...content.filter((c) => c.type !== "text")];
   const text = content.filter((c) => c.type === "text").map((c) => c.text ?? "").join("\n");
   const tailChars = Math.min(TAIL_CHARS, Math.floor(limit / 4));
   const head = text.slice(0, limit - tailChars);
@@ -35,7 +41,11 @@ export function capContent<T extends { type: string; text?: string }>(content: T
 }
 
 // The limit for the next result of a step, when the results before it in the step have `used` characters.
-export const stepLimit = (used: number) => Math.max(MIN_OUTPUT_CHARS, Math.min(TOOL_OUTPUT_CHARS, STEP_OUTPUT_CHARS - used));
+// 0: nothing is left, so the result is a note only (capContent).
+export function stepLimit(used: number): number {
+  const left = STEP_OUTPUT_CHARS - used;
+  return left < MIN_OUTPUT_CHARS ? 0 : Math.min(TOOL_OUTPUT_CHARS, left);
+}
 
 export function registerOutputCap(pi: ExtensionAPI) {
   let used = 0;

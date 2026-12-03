@@ -14,7 +14,7 @@ type Message = any;
 interface Block { type: "text" | "thinking"; text: string }
 export type Item =
   | { kind: "user"; text: string; ts?: number }
-  | { kind: "assistant"; blocks: Block[]; error?: string; ts?: number }
+  | { kind: "assistant"; blocks: Block[]; error?: string; ts?: number; retry?: string; retryError?: string }
   | { kind: "tool"; id: string; name: string; args: Record<string, any>; result?: any; isError?: boolean; running: boolean }
   | { kind: "notice"; level: string; text: string; [extra: string]: any };
 
@@ -28,7 +28,11 @@ export interface ChatState {
   queued: string[];
   editorReqs?: Rec[];
   preview?: { url: string; at: number };
+  // A pi compaction that runs now (compaction_start), for the Working line.
+  compacting?: Compacting;
 }
+
+export interface Compacting { reason?: string; since: number }
 
 export const initialState: ChatState = {
   items: [],
@@ -233,8 +237,39 @@ export function reduce(state: ChatState, rec: Rec): ChatState {
   switch (rec.type) {
     case "agent_start":
       return { ...state, busy: true };
-    case "agent_settled":
-      return { ...state, busy: false };
+    case "agent_settled": {
+      // A retry that did not end (Stop): the error of the try is final again.
+      const retrying = (it: Item) => it.kind === "assistant" && !!it.retry?.includes("Retrying");
+      const items = state.items.some(retrying)
+        ? state.items.map((it) => (it.kind === "assistant" && retrying(it) ? { ...it, retry: undefined, error: it.retryError } : it))
+        : state.items;
+      return { ...state, items, busy: false, compacting: undefined };
+    }
+
+    // A compaction (pi): before a prompt it runs before agent_start, so the app shows it, else the student sees
+    // nothing. The idle compactions (idle-compact.ts) have their own status. See src/md/features/idle-compact.md.
+    case "compaction_start":
+      return { ...state, compacting: { reason: rec.reason, since: Date.now() } };
+    case "compaction_end": {
+      const next = { ...state, compacting: undefined };
+      // Only pi's automatic compactions. A manual one (/compact, ctx.compact in idle-compact.ts) shows its own errors.
+      const auto = rec.reason === "threshold" || rec.reason === "overflow";
+      return auto && rec.errorMessage && !rec.aborted ? notice(next, "error", `Compaction failed: ${rec.errorMessage}`) : next;
+    }
+
+    // pi retries a failed request (3 times, after 2, 4 and 8 seconds). The error of the failed try is not final.
+    case "auto_retry_start": {
+      const i = lastAssistant(state.items);
+      const it = state.items[i];
+      if (i < 0 || it.kind !== "assistant") return state;
+      const retry = `The model had an error. Retrying (${rec.attempt} of ${rec.maxAttempts})...`;
+      return { ...state, items: replaceAt(state.items, i, { ...it, retry, retryError: it.error ?? rec.errorMessage, error: undefined }) };
+    }
+    case "auto_retry_end": {
+      if (!rec.success) return state;
+      const items = state.items.map((it) => (it.kind === "assistant" && it.retry ? { ...it, retry: "The model had an error. CatChat Desktop tried again, and it worked." } : it));
+      return { ...state, items };
+    }
     case "message_start":
       return onMessageStart(state, rec.message);
     case "message_update":

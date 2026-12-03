@@ -1,6 +1,6 @@
 {
   "name": "catchat-cli",
-  "version": "0.9.3",
+  "version": "0.9.4",
   "description": "CatChat CLI: the MSU CatChat coding agent for the terminal, built on pi",
   "type": "module",
   "keywords": [

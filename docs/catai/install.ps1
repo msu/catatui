@@ -19,7 +19,7 @@
 
   $Site = if ($env:CATATUI_SITE) { $env:CATATUI_SITE } else { "https://catatui.cs.montana.edu" }
   # The commit to install. catatui and catai come from the same commit. To release a new version, change it.
-  $Commit = "3cc202827fc996476ce743472444a1a89c655869"
+  $Commit = "1981bc827e5bcafff192be645b227d86f3788e2f"
   $Repo = "https://codeload.github.com/msu/catatui/tar.gz/$Commit"
   $App = if ($env:CATATUI_APP) { $env:CATATUI_APP } else { Join-Path $HOME ".catatui\app" }
   $Catai = Join-Path $App "catai"

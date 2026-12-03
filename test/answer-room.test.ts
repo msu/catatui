@@ -22,13 +22,34 @@ test("lengthStopText: no room, or a long answer", () => {
   assert.match(lengthStopText(8192), /Continue/);
 });
 
-test("stepLimit: 40k characters for all results of a step, at least 2k for each", () => {
+test("stepLimit: 40k characters for all results of a step, then a note only", () => {
   assert.equal(stepLimit(0), TOOL_OUTPUT_CHARS);
   assert.equal(stepLimit(30_000), STEP_OUTPUT_CHARS - 30_000);
-  assert.equal(stepLimit(STEP_OUTPUT_CHARS), MIN_OUTPUT_CHARS);
-  const out = capContent([{ type: "text", text: "1,2,3\n".repeat(5_000) }], stepLimit(38_000))!;
-  assert.ok(out[0].text!.length < MIN_OUTPUT_CHARS + 400);
-  assert.match(out[0].text!, /the limit is 2000, because the other tool results of this step are large/);
+  assert.equal(stepLimit(STEP_OUTPUT_CHARS - MIN_OUTPUT_CHARS), MIN_OUTPUT_CHARS);
+  assert.equal(stepLimit(38_500), 0);
+  const cut = capContent([{ type: "text", text: "1,2,3\n".repeat(5_000) }], stepLimit(36_000))!;
+  assert.match(cut[0].text!, /the limit is 4000, because the other tool results of this step are large/);
+  const note = capContent([{ type: "text", text: "1,2,3\n".repeat(5_000) }], stepLimit(39_000))!;
+  assert.ok(note[0].text!.length < 400);
+  assert.match(note[0].text!, /left out this output \(30000 characters\)/);
+  // 51 parallel reads of 30000 characters: at most 40000 plus a short note for each of the others.
+  let used = 0;
+  for (let i = 0; i < 51; i++) {
+    const out = capContent([{ type: "text", text: "x".repeat(30_000) }], stepLimit(used))!;
+    used += out[0].text!.length;
+  }
+  assert.ok(used < STEP_OUTPUT_CHARS + 51 * 400, String(used));
+});
+
+test("endText: errors for a length stop and for a thinking-only answer", async () => {
+  const { endText, NO_ANSWER_TEXT } = await import("../src/catchat/answer-room.ts");
+  assert.match(endText({ stopReason: "length", usage: { output: 1 } })!, /too full/);
+  assert.equal(endText({ stopReason: "stop", content: [{ type: "thinking" }] }), NO_ANSWER_TEXT);
+  assert.equal(endText({ stopReason: "stop", content: [{ type: "text", text: "  " }] }), NO_ANSWER_TEXT);
+  assert.equal(endText({ stopReason: "stop", content: [{ type: "thinking" }, { type: "text", text: "Hi" }] }), undefined);
+  assert.equal(endText({ stopReason: "toolUse", content: [{ type: "toolCall" }] }), undefined);
+  assert.equal(endText({ stopReason: "error" }), undefined);
+  assert.equal(endText(undefined), undefined);
 });
 
 test("the default context window is 65536, and the log line has the window", () => {
@@ -36,4 +57,35 @@ test("the default context window is 65536, and the log line has the window", () 
   const r = newRecord({ model: "Qwen3.8-27B", max_tokens: 8192 }, "abc");
   r.contextWindow = 65536;
   assert.match(requestLine(r), /window=65536/);
+});
+
+test("mergeInfo uses the smallest limit of all entries of a model", async () => {
+  const { mergeInfo } = await import("../src/catchat/models.ts");
+  const m = mergeInfo([
+    { model_name: "gemma4-31B-it", model_info: {} },
+    { model_name: "gemma4-31B-it", model_info: { max_input_tokens: 245760, max_tokens: 32768, max_output_tokens: 262144 } },
+    { model_name: "gemma4-31B-it", model_info: { max_input_tokens: 262144, max_tokens: 262144, max_output_tokens: 262144, supports_vision: true } },
+    { model_name: "x", model_info: { max_input_tokens: null } },
+  ]);
+  assert.deepEqual(m.get("gemma4-31B-it"), { max_input_tokens: 245760, max_tokens: 32768, max_output_tokens: 262144, supports_vision: true });
+  assert.deepEqual(m.get("x"), {});
+});
+
+test("fetchModels reads /v2/model/info when /v1 has no limits", async () => {
+  const { fetchModels } = await import("../src/catchat/models.ts");
+  const orig = globalThis.fetch;
+  globalThis.fetch = (async (url: string) => ({
+    ok: true,
+    json: async () => (String(url).endsWith("/v1/models") ? { data: [{ id: "Qwen3.8-27B" }, { id: "nolimits" }] }
+      : String(url).endsWith("/v2/model/info") ? { data: [{ model_name: "Qwen3.8-27B", model_info: { max_input_tokens: 70000, max_output_tokens: 16384 } }] }
+      : { data: [{ model_name: "Qwen3.8-27B", model_info: {} }] }),
+  })) as unknown as typeof fetch;
+  try {
+    const [q, n] = await fetchModels("k", new AbortController().signal);
+    assert.equal(q.contextWindow, 70000);
+    assert.equal(q.maxTokens, 16384);
+    assert.equal(n.contextWindow, DEFAULT_CONTEXT_WINDOW);
+  } finally {
+    globalThis.fetch = orig;
+  }
 });

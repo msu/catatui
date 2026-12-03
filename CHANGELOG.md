@@ -13,6 +13,22 @@
 
 - Build scripts for a macOS app and a Windows app (`npm run dist:mac`, `npm run dist:win` in `desktop/`).
 
+## 0.9.4 - 2026-12-02
+
+### Fixed
+
+- catatui reads the model limits from `/v2/model/info` too. Students got no limits from `/v1/model/info`. If a model has more than one entry, catatui uses the smallest limit.
+- An answer with only thinking and no text shows "The model gave no answer". Before, the run ended with no message.
+- The error for an answer that stopped for length shows only when the run is done. pi retries most of these by itself.
+- All tool results of one step get at most 40000 characters. After that, a result is only a short note. Before, each result still got 2000 characters.
+- The model info request stops after 20 seconds.
+
+### Added
+
+- catai: "Compacting the chat" with a timer while pi compacts. Before, a compaction looked like a stopped model, and a compaction before a prompt showed nothing.
+- catai: a failed compaction shows an error.
+- catai: when pi retries a failed request, the chat shows "Retrying (1 of 3)", not a final error.
+
 ## 0.9.3 - 2026-12-02
 
 ### Fixed
