@@ -2,11 +2,12 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { handle, LIMITS, type Env } from "../src/index.ts";
+import { dashboardHtml, handle, LIMITS, pct, type Env } from "../src/index.ts";
 
 // A fake D1 that knows only the SQL that handle() sends.
 function fakeEnv() {
   const reports: Record<string, unknown>[] = [];
+  const timings: Record<string, unknown>[] = [];
   let hits: { ip_hash: string; at: number }[] = [];
   const shots = new Map<string, { value: Uint8Array; type?: string }>();
   const env: Env = {
@@ -22,8 +23,17 @@ function fakeEnv() {
             else if (sql.startsWith("INSERT INTO reports")) {
               const cols = sql.slice(sql.indexOf("(") + 1, sql.indexOf(")")).split(", ");
               reports.push(Object.fromEntries(cols.map((c, i) => [c, args[i]])));
+            } else if (sql.startsWith("INSERT INTO timings")) {
+              const cols = sql.slice(sql.indexOf("(") + 1, sql.indexOf(")")).split(", ");
+              timings.push(Object.fromEntries(cols.map((c, i) => [c, args[i]])));
+            } else if (sql.startsWith("DELETE FROM timings")) {
+              for (let i = timings.length - 1; i >= 0; i--) if ((timings[i].created as string) < (args[0] as string)) timings.splice(i, 1);
             } else throw new Error(`fake DB: unknown SQL ${sql}`);
             return {};
+          },
+          async all<T>() {
+            if (!sql.startsWith("SELECT install")) throw new Error(`fake DB: unknown SQL ${sql}`);
+            return { results: timings.filter((t) => (t.created as string) >= (args[0] as string)) as T[] };
           },
           async first<T>() {
             if (!sql.startsWith("SELECT COUNT(*) AS n FROM hits")) throw new Error(`fake DB: unknown SQL ${sql}`);
@@ -35,7 +45,7 @@ function fakeEnv() {
     },
     SHOTS: { async put(key, value, options) { shots.set(key, { value, type: options?.httpMetadata?.contentType }); return {}; } },
   };
-  return { env, reports, shots, hits: () => hits };
+  return { env, reports, timings, shots, hits: () => hits };
 }
 
 const good = { v: 1, app: "catatui", version: "0.7.1", os: "darwin 25.0.0 arm64", kind: "feedback", text: "The diff is too small." };
@@ -185,4 +195,68 @@ test("error reports: kind error needs the error field; the text can be empty; 64
   }
   // Exactly 64 KB is accepted.
   assert.equal((await handle(post({ ...good, kind: "error", text: "", error: "x".repeat(LIMITS.error) }), fakeEnv().env)).status, 200);
+});
+
+const INSTALL = "0f8f1a2b-3c4d-4e5f-8a9b-0c1d2e3f4a5b";
+const timingBody = (records: unknown[]) => ({ v: 1, app: "catai", version: "0.9.2", os: "darwin 25 arm64", install: INSTALL, records });
+const rec = { t: "2026-12-02T20:00:00.000Z", model: "Qwen3.8-27B", status: 200, ttfbMs: 900, firstChunkMs: 1200, durationMs: 60000, maxGapMs: 45000, chunks: 180, finish: "stop", stopReason: "stop" };
+
+test("timings: saved as rows with no text, and old rows removed", async () => {
+  const f = fakeEnv();
+  const now = Date.parse("2026-12-02T21:00:00Z");
+  const res = await handle(post(timingBody([rec, { ...rec, errorKind: "context_window", status: 400 }]), "10.0.0.1", "/v1/timings"), f.env, now);
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), { saved: 2 });
+  assert.equal(f.timings.length, 2);
+  assert.equal(f.timings[0].install, INSTALL);
+  assert.equal(f.timings[0].max_gap_ms, 45000);
+  assert.equal(f.timings[1].error_kind, "context_window");
+});
+
+test("timings: bad fields and text are refused", async () => {
+  const f = fakeEnv();
+  for (const body of [timingBody([{ ...rec, errorKind: "a message with spaces" }]), timingBody([{ ...rec, durationMs: "x" }]), { ...timingBody([rec]), install: "netid" },
+    timingBody(Array(LIMITS.timings + 1).fill(rec))]) {
+    const res = await handle(post(body, "10.0.0.1", "/v1/timings"), f.env);
+    assert.equal(res.status, 400, JSON.stringify(body).slice(0, 80));
+  }
+  assert.equal(f.timings.length, 0);
+});
+
+test("timings: rate limit for each install, not for each IP address", async () => {
+  const f = fakeEnv();
+  for (let i = 0; i < LIMITS.timingsPerHour; i++) assert.equal((await handle(post(timingBody([]), "10.0.0.1", "/v1/timings"), f.env)).status, 200);
+  assert.equal((await handle(post(timingBody([]), "10.0.0.1", "/v1/timings"), f.env)).status, 429);
+  // A report from the same IP address is not limited by the timings.
+  assert.equal((await handle(post(good), f.env)).status, 200);
+});
+
+test("dashboard: 404 without the key, HTML with the key", async () => {
+  const f = fakeEnv();
+  const now = Date.parse("2026-12-02T21:00:00Z");
+  await handle(post(timingBody([rec]), "10.0.0.1", "/v1/timings"), f.env, now);
+  const get = (q: string) => handle(new Request(`https://feedback.example/dashboard${q}`), f.env, now);
+  assert.equal((await get("")).status, 404);
+  f.env.DASH_KEY = "k";
+  assert.equal((await get("?key=bad")).status, 404);
+  const res = await get("?key=k&hours=3");
+  assert.equal(res.status, 200);
+  const html = await res.text();
+  assert.match(html, /Qwen3\.8-27B/);
+  assert.match(html, /Stalls \(30 s or more with no data\): 1/);
+});
+
+test("dashboard: the text is escaped, and pct works", () => {
+  const html = dashboardHtml([{ install: INSTALL, version: "0.9.2", created: "2026-12-02T20:59:00.000Z", model: "<b>x</b>", status: 200, ttfb_ms: 1, first_ms: 1, duration_ms: 1,
+    max_gap_ms: 0, chunks: 1, stop_reason: "stop", error_kind: null }], 1, Date.parse("2026-12-02T21:00:00Z"));
+  assert.ok(!html.includes("<b>x</b>"));
+  assert.equal(pct([1, 2, 3, 4], 50), 3);
+  assert.equal(pct([], 50), undefined);
+});
+
+test("a report can have diagnostics", async () => {
+  const f = fakeEnv();
+  const res = await handle(post({ ...good, diagnostics: "id=abc ttfb=900" }), f.env);
+  assert.equal(res.status, 200);
+  assert.equal(f.reports[0].diagnostics, "id=abc ttfb=900");
 });

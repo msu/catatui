@@ -9,6 +9,7 @@ CatChat CLI compacts the context when the student is away, so the next prompt do
 - During the compaction, the status `idle-compact` is "Compacting while idle...". After it, a notice gives the context percent before and after.
 - If the compaction stops, or there is nothing to compact, there is no notice. Other errors show a notice.
 - After a compaction, pi does not know the token count until the next response. So the timer does not compact again.
+- A change to a model with a smaller context window: if the context is more than 75% of the new window (`switchLimit`), CatChat CLI compacts at once. The status `switch-compact` is "Compacting for the new model...". The desktop app waits for this compaction before it sends a prompt. The idle setting does not apply to it.
 
 ## Setting
 
@@ -31,3 +32,10 @@ CatChat CLI compacts the context when the student is away, so the next prompt do
 - The limit (50%): a compaction loses detail. Below the limit, the context is not a problem.
 - Each CatChat Desktop project has its own CatChat CLI process, so each idle project can compact. The limit keeps this rare.
 - If the student does not come back, the summary request is wasted CatChat time.
+
+## In the desktop app
+
+- pi's own compactions (`compaction_start`, reason `threshold` or `overflow`) show "Compacting the chat" with a timer in the Working line, with no stall warning and no "Stop and Retry". A compaction before a prompt runs before `agent_start`, so this is the only sign of it.
+- A message that the student sends during that compaction waits in the queue, because pi counts as busy.
+- A failed automatic compaction shows "Compaction failed". A manual compaction (`/compact`, idle compaction) shows its own errors.
+- The idle compaction keeps its own status and does not show in the Working line.

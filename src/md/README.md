@@ -61,6 +61,7 @@ CatChat CLI is a terminal coding agent for MSU students. I (`@earendil-works/pi-
 - [features/web.md](features/web.md): the `show_page` and `server` tools
 - [features/help.md](features/help.md): the `/help` command and the header tip
 - [features/feedback.md](features/feedback.md): the `/feedback` command and the feedback client
+- [features/diagnostics.md](features/diagnostics.md): the request log and the CatChat Desktop Diagnostics window
 - [features/desktop.md](features/desktop.md): the Electron desktop app
 - [features/mobile.md](features/mobile.md): the Flutter phone app for iOS and Android (a CatChat chat client)
 - [features/mobile-demo.md](features/mobile-demo.md): the plan for the phone app demo with mock data, and the demo video

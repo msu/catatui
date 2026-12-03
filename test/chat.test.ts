@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 // @ts-ignore: plain JavaScript module of the desktop app
-import { closeDialog, initialState, itemsFromMessages, plain, reduce, toolSummary, widgetAnswer } from "../desktop/src/chat.ts";
+import { closeDialog, explainError, initialState, itemsFromMessages, plain, reduce, toolSummary, widgetAnswer } from "../desktop/src/chat.ts";
 
 const run = (records: any[], state: any = initialState) => records.reduce(reduce, state);
 
@@ -128,4 +128,40 @@ test("widgetAnswer, toolSummary, plain", () => {
   assert.equal(toolSummary("server", { action: "start", command: "npm run dev" }), "start: npm run dev");
   assert.equal(toolSummary("http", { url: "https://x.org" }), "GET https://x.org");
   assert.equal(plain("\x1b[33mwarn\x1b[0m"), "warn");
+});
+
+test("explainError: plain words for the CatChat errors of 2026-12-02", () => {
+  assert.match(explainError("400: litellm.BadRequestError: max_tokens=878590 cannot be greater than max_model_len=max_total_tokens=262144")!, /answer length/);
+  assert.match(explainError("400: litellm.ContextWindowExceededError: This model's maximum context length is 262144 tokens.")!, /too large for the model/);
+  assert.match(explainError("429 Too Many Requests")!, /Wait one minute/);
+  assert.match(explainError("TypeError: fetch failed")!, /cannot connect/);
+  assert.equal(explainError("Something new"), undefined);
+});
+
+test("compaction shows while it runs, and a failed compaction shows an error", () => {
+  let s = reduce(initialState, { type: "compaction_start", reason: "threshold" });
+  assert.equal(s.compacting.reason, "threshold");
+  s = reduce(s, { type: "compaction_end", reason: "threshold", errorMessage: "Summary failed" });
+  assert.equal(s.compacting, undefined);
+  assert.equal(s.items.at(-1).text, "Compaction failed: Summary failed");
+  s = reduce(reduce(s, { type: "compaction_start" }), { type: "compaction_end", reason: "threshold", aborted: true, errorMessage: "aborted" });
+  assert.equal(s.items.length, 1);
+  s = reduce(reduce(s, { type: "compaction_start" }), { type: "compaction_end", reason: "manual", errorMessage: "Nothing to compact" });
+  assert.equal(s.items.length, 1);
+  s = reduce(reduce(s, { type: "compaction_start" }), { type: "agent_settled", aborted: false });
+  assert.equal(s.compacting, undefined);
+});
+
+test("a retried error is not final; Stop makes it final again", () => {
+  const fail = (s) => reduce(reduce(s, { type: "message_start", message: { role: "assistant", timestamp: 1 } }),
+    { type: "message_end", message: { role: "assistant", content: [], stopReason: "error", errorMessage: "503", timestamp: 1 } });
+  let s = fail(reduce(initialState, { type: "agent_start" }));
+  s = reduce(s, { type: "auto_retry_start", attempt: 1, maxAttempts: 3, delayMs: 2000, errorMessage: "503" });
+  assert.equal(s.items[0].error, undefined);
+  assert.match(s.items[0].retry, /Retrying \(1 of 3\)/);
+  const ok = reduce(s, { type: "auto_retry_end", success: true, attempt: 2 });
+  assert.match(ok.items[0].retry, /it worked/);
+  const stopped = reduce(s, { type: "agent_settled", aborted: true });
+  assert.equal(stopped.items[0].error, "503");
+  assert.equal(stopped.items[0].retry, undefined);
 });

@@ -13,6 +13,56 @@
 
 - Build scripts for a macOS app and a Windows app (`npm run dist:mac`, `npm run dist:win` in `desktop/`).
 
+## 0.9.4 - 2026-12-02
+
+### Fixed
+
+- catatui reads the model limits from `/v2/model/info` too. Students got no limits from `/v1/model/info`. If a model has more than one entry, catatui uses the smallest limit.
+- An answer with only thinking and no text shows "The model gave no answer". Before, the run ended with no message.
+- The error for an answer that stopped for length shows only when the run is done. pi retries most of these by itself.
+- All tool results of one step get at most 40000 characters. After that, a result is only a short note. Before, each result still got 2000 characters.
+- The model info request stops after 20 seconds.
+
+### Added
+
+- catai: "Compacting the chat" with a timer while pi compacts. Before, a compaction looked like a stopped model, and a compaction before a prompt showed nothing.
+- catai: a failed compaction shows an error.
+- catai: when pi retries a failed request, the chat shows "Retrying (1 of 3)", not a final error.
+
+## 0.9.3 - 2026-12-02
+
+### Fixed
+
+- "Stuck on thinking": when the chat was full, the model got room for only 1 token, and the answer stopped with no message. Now each request asks for at least 2048 tokens, and an answer that stops for length shows what to do.
+- The default context window is 65536 tokens (was 32768). CatChat does not give the limits of some models, for example Qwen3.8-27B. With 32768, compaction could not make the chat fit.
+- All tool results of one step get at most 40000 characters in total. Before, one step that read 6 CSV files added about 80k tokens to the chat.
+
+### Added
+
+- The request log shows the context window of each request (`window=`).
+
+## 0.9.2 - 2026-12-02
+
+### Fixed
+
+- catatui asks for at most 32768 output tokens. Before, it asked for almost the full context window, and CatChat refused some requests (400, `max_tokens` too large).
+- A change to a model with a smaller context window compacts the chat first, if the chat does not fit.
+- Chats stay small, so answers start sooner: catatui uses a context window of at most 80k tokens (pi compacts at about 64k), and each tool result has at most 20000 characters.
+
+### Changed
+
+- Suggestions in the message box are off by default. To turn them on, use `/suggest on` or the catai Settings.
+
+### Added
+
+- A request log in `~/.catatui/logs/requests.jsonl`, with the timing of each model request and no message text.
+- catai: Help > Diagnostics shows the requests, the errors, a network test, and the catatui output.
+- catai: "Working" shows the time. After 20 seconds with no data from the model, it says so. After 2 minutes, "Stop and Retry" shows.
+- Each request has an id in the `X-Catai-Request-Id` header, and the User-Agent has the app and the version.
+- catai: known model errors show one line that says what to do. The full error is under "Details".
+- catai: reports can attach the request log (ticked at the start) and the raw stream of the last requests.
+- catai: "Share request timing with the course staff" in Settings (off by default) sends the request timing, with no text and no NetID, to the staff dashboard.
+
 ## 0.9.1 - 2026-11-19
 
 ### Changed

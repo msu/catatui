@@ -15,6 +15,34 @@ The values are in `src/catchat/config.ts`. The model list comes from CatChat (`s
 
 ## Subtleties
 
-- If CatChat does not give a context window, CatChat CLI uses 32768 tokens.
+- If CatChat does not give a context window, CatChat CLI uses 65536 tokens (`DEFAULT_CONTEXT_WINDOW`). On 2026-12-02, `/v1/model/info` had no limits for Qwen3.8-27B. With the old value 32768, the system prompt and the tools (about 10.6k tokens) and the compaction reserve (16384) left almost no room, and pi sent `max_tokens=1`. CatChat accepted a 93187-token prompt for this model.
 - CatChat reports 983k for Qwen. This value is not confirmed.
+- catatui reads the limits from `/v2/model/info` and `/v1/model/info`. Both are optional. The CatChat staff said that `/v2` has the real data. On 2026-12-02, a staff key got the Qwen limits from `/v1`, but a student key did not.
+- A model name can have more than one entry (LiteLLM deployments and fallbacks) with different limits, for example `gemma4-31B-it`: 245760 and 262144. catatui uses the smallest value of each limit (`mergeInfo`), because a request can go to any entry.
+- Each model info request stops after 20 seconds.
 - It is not confirmed that CatChat sends the thinking level to the model.
+
+## Max output
+
+CatChat CLI limits `maxTokens` to `MAX_OUTPUT_TOKENS` (32768, `config.ts`). CatChat reports the full context window as the max output. pi then asked for up to the full window less the input, for example `max_tokens=878590`. A LiteLLM fallback model with a 262144-token window refused it (2026-12-02). pi's input estimate is also lower than the real count, so a request near the window can go 1 token over.
+
+## Context window
+
+CatChat CLI reports at most `MAX_CONTEXT_WINDOW` (80000, `config.ts`) as the context window of a model. pi compacts when the context passes the window less its reserve (16384), so pi compacts at about 64k tokens. pi also checks this before each answer in a run, not only at the end. pi sends the whole chat with each request, and the model reads all of it before the first token. On 2026-12-02, exam chats of about 123k tokens waited many minutes for each answer.
+
+## Tool output
+
+`outputcap.ts` cuts the text of each tool result to 20000 characters (`TOOL_OUTPUT_CHARS`). It keeps the start and the last 4000 characters, with a note that tells the agent to read a smaller part or to write a script. `excel_read` gives at most 20000 characters, and its description tells the agent to use a script for many files.
+
+All tool results of one step (one answer can call many tools at once) get at most 40000 characters in total (`STEP_OUTPUT_CHARS`). When less than 2000 (`MIN_OUTPUT_CHARS`) is left, the next results of the step are only a note: "catatui left out this output". A floor of 2000 for each result let 51 parallel reads add about 155k characters. The count starts again at `turn_start`. On 2026-12-02 one answer read 6 CSV files, and the next prompt went from 13k to 93k tokens. Numbers in a CSV are about 1.5 characters for each token, but pi estimates 3.5 (pi-ai, for `max_tokens`) or 4 (compaction), so pi did not see that the chat was full.
+
+## Answer room
+
+pi sets `max_tokens` to the free part of the context window less 4096, with a minimum of 1. On 2026-12-02 a full chat got `max_tokens=1`. The model wrote 1 thinking token, the answer stopped for length, and the run ended with nothing on the screen. Students saw this as "stuck on thinking".
+
+- `answer-room.ts` raises `max_tokens` to at least 2048 (`MIN_ANSWER_TOKENS`), but not more than the max output of the model. pi compacts before this point, so this is a safety net. If the chat is really too large, CatChat refuses it with an error that the student sees.
+- When the run is fully done (`agent_settled`, not aborted), CatChat CLI checks the last answer:
+  - It stopped for length: an error. With fewer than 100 output tokens, the error says that the chat is too full (use /compact). Else it says to send "Continue".
+  - It stopped with no text and no tool call (only thinking): "The model gave no answer".
+- The check is not at `message_end`, because pi retries most length stops once by itself: it compacts and continues (`isRecoverableLength`). Then the message is not true.
+- `answer-room.ts` runs before the request log, so the log shows the `max_tokens` that goes to CatChat.

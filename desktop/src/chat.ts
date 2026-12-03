@@ -14,7 +14,7 @@ type Message = any;
 interface Block { type: "text" | "thinking"; text: string }
 export type Item =
   | { kind: "user"; text: string; ts?: number }
-  | { kind: "assistant"; blocks: Block[]; error?: string; ts?: number }
+  | { kind: "assistant"; blocks: Block[]; error?: string; ts?: number; retry?: string; retryError?: string }
   | { kind: "tool"; id: string; name: string; args: Record<string, any>; result?: any; isError?: boolean; running: boolean }
   | { kind: "notice"; level: string; text: string; [extra: string]: any };
 
@@ -28,7 +28,11 @@ export interface ChatState {
   queued: string[];
   editorReqs?: Rec[];
   preview?: { url: string; at: number };
+  // A pi compaction that runs now (compaction_start), for the Working line.
+  compacting?: Compacting;
 }
+
+export interface Compacting { reason?: string; since: number }
 
 export const initialState: ChatState = {
   items: [],
@@ -233,8 +237,39 @@ export function reduce(state: ChatState, rec: Rec): ChatState {
   switch (rec.type) {
     case "agent_start":
       return { ...state, busy: true };
-    case "agent_settled":
-      return { ...state, busy: false };
+    case "agent_settled": {
+      // A retry that did not end (Stop): the error of the try is final again.
+      const retrying = (it: Item) => it.kind === "assistant" && !!it.retry?.includes("Retrying");
+      const items = state.items.some(retrying)
+        ? state.items.map((it) => (it.kind === "assistant" && retrying(it) ? { ...it, retry: undefined, error: it.retryError } : it))
+        : state.items;
+      return { ...state, items, busy: false, compacting: undefined };
+    }
+
+    // A compaction (pi): before a prompt it runs before agent_start, so the app shows it, else the student sees
+    // nothing. The idle compactions (idle-compact.ts) have their own status. See src/md/features/idle-compact.md.
+    case "compaction_start":
+      return { ...state, compacting: { reason: rec.reason, since: Date.now() } };
+    case "compaction_end": {
+      const next = { ...state, compacting: undefined };
+      // Only pi's automatic compactions. A manual one (/compact, ctx.compact in idle-compact.ts) shows its own errors.
+      const auto = rec.reason === "threshold" || rec.reason === "overflow";
+      return auto && rec.errorMessage && !rec.aborted ? notice(next, "error", `Compaction failed: ${rec.errorMessage}`) : next;
+    }
+
+    // pi retries a failed request (3 times, after 2, 4 and 8 seconds). The error of the failed try is not final.
+    case "auto_retry_start": {
+      const i = lastAssistant(state.items);
+      const it = state.items[i];
+      if (i < 0 || it.kind !== "assistant") return state;
+      const retry = `The model had an error. Retrying (${rec.attempt} of ${rec.maxAttempts})...`;
+      return { ...state, items: replaceAt(state.items, i, { ...it, retry, retryError: it.error ?? rec.errorMessage, error: undefined }) };
+    }
+    case "auto_retry_end": {
+      if (!rec.success) return state;
+      const items = state.items.map((it) => (it.kind === "assistant" && it.retry ? { ...it, retry: "The model had an error. CatChat Desktop tried again, and it worked." } : it));
+      return { ...state, items };
+    }
     case "message_start":
       return onMessageStart(state, rec.message);
     case "message_update":
@@ -333,4 +368,33 @@ function addSavedToolResult(toolsById: Map<string, Item>, message: Message): voi
   if (item) {
     Object.assign(item, { result: { content: message.content, details: message.details }, isError: message.isError });
   }
+}
+
+// A model error from CatChat in plain words: what failed and what to do. undefined: no known error, so the app
+// shows the full text only. The full text stays under "Details" (App.tsx ModelError).
+const EXPLAIN: [RegExp, string][] = [
+  // Before the context rule: this error also names max_model_len.
+  [/max_tokens=\d+ cannot be greater|max_tokens.*too large/i,
+    "The model refused the answer length. Update CatChat Desktop. If the error stays, start a new chat."],
+  [/ContextWindowExceeded|maximum context length|max_model_len|context_length_exceeded/i,
+    "This chat is too large for the model. Use /compact, or start a new chat. If you changed the model, change back or start a new chat."],
+  [/\b429\b|rate.?limit|too many requests/i,
+    "CatChat has too many requests now. Wait one minute, then try again."],
+  [/\b(502|503|504)\b|bad gateway|service unavailable|gateway time-?out|overloaded/i,
+    "The CatChat model server is busy or down. Wait one minute, then try again, or select a different model."],
+  [/\b401\b|Authentication Error|invalid api key|token_not_found/i,
+    "Your CatChat sign-in is not valid. Sign out, then sign in again."],
+  [/fetch failed|ECONNRESET|ECONNREFUSED|ENOTFOUND|ETIMEDOUT|network|socket hang up/i,
+    "CatChat Desktop cannot connect to CatChat. Check your internet connection (and the MSU VPN, if you use it), then try again."],
+  [/idle timeout|timed out|timeout/i,
+    "The model stopped sending data. Try again. If it happens again, select a different model, and use Help > Diagnostics."],
+];
+export function explainError(text: unknown): string | undefined {
+  const t = String(text ?? "");
+  for (const [re, msg] of EXPLAIN) {
+    if (re.test(t)) {
+      return msg;
+    }
+  }
+  return undefined;
 }

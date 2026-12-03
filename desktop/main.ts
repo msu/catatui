@@ -25,7 +25,7 @@ interface MenuState {
   thinkingLevels?: string[]; thinking?: string; [option: string]: unknown;
 }
 // The data of an open feedback form. Only the ticked parts go out (feedback-send).
-interface FeedbackDraft { kind: "error" | "feedback"; conversation: string; screenshot?: string; netid?: string; model?: string; error?: string }
+interface FeedbackDraft { kind: "error" | "feedback"; conversation: string; screenshot?: string; netid?: string; model?: string; error?: string; requestLog?: string; samples?: string }
 // The context of a window. A folder is open in one window only.
 interface WindowCtx {
   win: BrowserWindow;
@@ -105,6 +105,7 @@ const github = await jiti.import(join(ROOT, "src", "catchat", "github.ts"));
 const classesData = await jiti.import(join(ROOT, "src", "catchat", "classes.ts"));
 // The feedback client (feedback.ts), for Help > Send Feedback and Report this error.
 const feedback = await jiti.import(join(ROOT, "src", "catchat", "feedback.ts"));
+const diag = await jiti.import(join(ROOT, "src", "catchat", "diag.ts"));
 
 // pi itself, for the session lists. Load it only when the app needs it, because it is large.
 let piModule: any;
@@ -856,10 +857,14 @@ ipcMain.on("ui-response", (e, response: object) => write({ type: "extension_ui_r
 // automatically. With these handlers, Electron does not show its own error dialog.
 const STDERR_LINES = 100;
 let lastMainError: string | undefined;
+// The last errors of this main process, for Help > Diagnostics.
+const mainErrors: { at: string; text: string }[] = [];
 function mainError(label: string, err: unknown) {
   const text = `${label}: ${(err as Error | undefined)?.stack ?? String(err)}`;
   console.error(`CatChat Desktop: ${text}`);
   lastMainError = text;
+  mainErrors.push({ at: new Date().toISOString(), text });
+  if (mainErrors.length > 50) mainErrors.shift();
   toRenderer(focusedCtx(), "app-error", String((err as Error | undefined)?.message ?? err).split("\n")[0]);
 }
 process.on("uncaughtException", (err) => mainError("Uncaught exception in the main process", err));
@@ -900,11 +905,14 @@ ipcMain.handle("feedback-open", async (e, kind: string, ts: number | undefined, 
   const conversation = feedback.conversationText(messages);
   const netid = feedback.netId(store.readCredential());
   const k: FeedbackDraft["kind"] = kind === "error" ? "error" : "feedback";
-  c.feedback = { kind: k, conversation, screenshot: png?.toString("base64"), netid, model: st.data?.model?.id, error: trace };
-  return { kind: k, conversation, screenshot: png ? `data:image/png;base64,${c.feedback.screenshot}` : undefined, netid, trace };
+  // The last 20 requests (timing, no text) and the raw stream of the last requests (model output). See diagnostics.md.
+  const requestLog: string | undefined = diag.readRequests(20).map(diag.requestLine).join("\n") || undefined;
+  const samples: string | undefined = diag.samplesText(diag.readSamples()) || undefined;
+  c.feedback = { kind: k, conversation, screenshot: png?.toString("base64"), netid, model: st.data?.model?.id, error: trace, requestLog, samples };
+  return { kind: k, conversation, screenshot: png ? `data:image/png;base64,${c.feedback.screenshot}` : undefined, netid, trace, requestLog, samples };
 });
 // feedback-send: the form answers. Only the ticked parts go out.
-ipcMain.handle("feedback-send", async (e, form: { text?: string; conversation?: boolean; screenshot?: boolean; contact?: boolean } | undefined) => {
+ipcMain.handle("feedback-send", async (e, form: { text?: string; conversation?: boolean; screenshot?: boolean; contact?: boolean; requestLog?: boolean; samples?: boolean } | undefined) => {
   const c = ctxOf(e);
   const f = c?.feedback;
   if (!f) return { error: "The feedback did not send: the form data is missing. Close the form, open it again, then send." };
@@ -915,6 +923,8 @@ ipcMain.handle("feedback-send", async (e, form: { text?: string; conversation?: 
       conversation: form?.conversation && f.conversation ? f.conversation : undefined,
       screenshot: form?.screenshot ? f.screenshot : undefined,
       contact: form?.contact ? f.netid : undefined,
+      diagnostics: [form?.requestLog && f.requestLog ? `== Request log ==\n${f.requestLog}` : "", form?.samples && f.samples ? `== Raw stream ==\n${f.samples}` : ""]
+        .filter(Boolean).join("\n\n").slice(0, 200_000) || undefined,
     });
   } catch (err) {
     return { error: (err as Error).message };
@@ -922,6 +932,42 @@ ipcMain.handle("feedback-send", async (e, form: { text?: string; conversation?: 
   const r = await feedback.sendReport(report);
   if ("id" in r) c!.feedback = undefined;
   return r;
+});
+
+// ---- Diagnostics (Help > Diagnostics, src/md/features/diagnostics.md) ----
+// The request log of the extension (src/catchat/reqlog.ts): the last lines of requests.jsonl, and the live-<pid>.json
+// records of requests that run now. A live file of a process that stopped is old, so it is not shown.
+ipcMain.handle("diag-read", (e) => {
+  const c = ctxOf(e);
+  return { dir: diag.logDir(), requests: diag.readRequests(200), live: diag.readLive(), samples: diag.readSamples(), mainErrors, crash: c?.lastCrash };
+});
+ipcMain.on("diag-open-folder", () => { mkdirSync(diag.logDir(), { recursive: true }); shell.openPath(diag.logDir()); });
+// The network test: the time for a model list (no model work), then for a 1-token answer from the model (the queue
+// time on the model server). Nothing from the chat goes in the test request.
+ipcMain.handle("diag-network", async (_e, model: string | undefined) => {
+  const key = store.readCredential()?.access;
+  if (!key) return { error: "You are not signed in to CatChat. Sign in, then try again." };
+  const headers = { Authorization: `Bearer ${key}`, "Content-Type": "application/json" };
+  interface NetResult { label: string; ms: number; status?: number; note?: string; error?: string }
+  const timed = async (label: string, url: string, init: RequestInit = {}): Promise<NetResult> => {
+    const t = Date.now();
+    try {
+      const res = await fetch(url, { ...init, headers, signal: AbortSignal.timeout(120_000) });
+      const body = await res.text();
+      return { label, ms: Date.now() - t, status: res.status, note: res.ok ? "" : body.slice(0, 300) };
+    } catch (err) {
+      const e = err as Error;
+      return { label, ms: Date.now() - t, error: e.name === "TimeoutError" ? "No answer in 120 seconds." : e.message };
+    }
+  };
+  const out: NetResult[] = [];
+  for (let i = 1; i <= 3; i++) out.push(await timed(`Model list ${i}`, `${CATCHAT_API}/v1/models`));
+  if (model) {
+    out.push(await timed(`1-token answer from ${model}`, `${CATCHAT_API}/v1/chat/completions`, {
+      method: "POST", body: JSON.stringify({ model, max_tokens: 1, messages: [{ role: "user", content: "Say OK." }] }),
+    }));
+  }
+  return { api: CATCHAT_API, results: out };
 });
 
 // The sign-in state and the project, for the first screen.
@@ -1144,10 +1190,12 @@ ipcMain.handle("suggest", async (e, text: unknown, context: unknown) => {
 // The terminal program and the app use the same file. A running CatChat CLI process reads it each time.
 ipcMain.handle("get-settings", () => ({
   suggest: suggestion.suggestOn(),
+  shareTimings: diag.shareTimings(),
   idleCompaction: idleCompact.idleSettings(settings.readSettings().idleCompaction),
 }));
 ipcMain.handle("set-setting", (_e, key: string, value: unknown) => {
   if (key === "suggest" && typeof value === "boolean") settings.writeSetting("suggest", value);
+  else if (key === "shareTimings" && typeof value === "boolean") settings.writeSetting("shareTimings", value);
   else if (key === "idleCompaction" && value && typeof value === "object") {
     // idleSettings drops bad values, so the file gets only good values.
     settings.writeSetting("idleCompaction", idleCompact.idleSettings(value));
@@ -1603,6 +1651,7 @@ async function buildMenu() {
       submenu: [
         { label: "What CatChat Desktop Can Do", click: act("help") },
         { label: "Send Feedback...", click: act("feedback") },
+        { label: "Diagnostics", click: act("diagnostics") },
         { label: "CatChat Desktop Website", click: () => shell.openExternal(SITE) },
       ],
     },

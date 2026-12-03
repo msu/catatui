@@ -42,6 +42,9 @@ import { registerGitTools } from "./gittools.ts";
 import { registerWindows } from "./windows.ts";
 import { registerIdleCompact } from "./idle-compact.ts";
 import { registerSuggest } from "./suggest-editor.ts";
+import { registerRequestLog } from "./reqlog.ts";
+import { registerOutputCap } from "./outputcap.ts";
+import { registerAnswerRoom } from "./answer-room.ts";
 
 // The CatChat CLI command sets this. As a plain pi package, the extension does not change the theme or model.
 const WRAPPED = process.env.CATCHAT_CLI === "1";
@@ -88,6 +91,10 @@ export default async function (pi: ExtensionAPI) {
   }
   registerUndo(pi);
   registerContext(pi);
+  // Before the request log, so the log shows the max_tokens that goes to CatChat.
+  if (WRAPPED) registerAnswerRoom(pi);
+  if (WRAPPED) registerRequestLog(pi);
+  if (WRAPPED) registerOutputCap(pi);
   registerHelp(pi);
   registerFeedback(pi);
   registerMsu(pi);

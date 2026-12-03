@@ -1,6 +1,6 @@
 # Feedback Worker
 
-Students send feedback from CatChat Desktop (desktop) and CatChat CLI (terminal) to one Cloudflare Worker. The reports are for the course staff only. There is no dashboard page and no Discord message. To read the reports, use `wrangler d1 execute --remote`.
+Students send feedback from CatChat Desktop (desktop) and CatChat CLI (terminal) to one Cloudflare Worker. The reports are for the course staff only. There is no page for the reports and no Discord message. To read the reports, use `wrangler d1 execute --remote`. The Worker also takes the opt-in request timings and has a timing dashboard (`/dashboard`).
 
 The code is in `feedback/`. It has its own `package.json` and `wrangler.toml`. It is not in `scripts/release-files.txt`, so it stays private.
 
@@ -69,6 +69,9 @@ The steps are for the course staff, in `feedback/`:
 For a database that exists, run each new migration before you deploy the Worker that uses it:
 
 - `npx wrangler d1 execute catai-feedback --remote --file migrations/0001_error.sql`
+- `npx wrangler d1 execute catai-feedback --remote --file migrations/0002_diagnostics.sql` (the `diagnostics` column and the `timings` table, 0.9.2)
+
+The dashboard needs a key: run `npx wrangler secret put DASH_KEY` with a long random value. Open `https://<worker>/dashboard?key=<DASH_KEY>`. Without `DASH_KEY`, `/dashboard` gives 404. See [../features/diagnostics.md](../features/diagnostics.md).
 
 A new database gets all the columns from `schema.sql`. Do not run the migrations on it.
 
