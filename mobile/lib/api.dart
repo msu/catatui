@@ -22,6 +22,8 @@ class ApiError implements Exception {
   String toString() => message;
 }
 
+final _finishReason = RegExp(r'"finish_reason"\s*:\s*"([a-z_]+)"');
+
 // The times of one chat request, for Diagnostics. It has no text of the student and no key.
 class RequestTrace {
   RequestTrace(this.model);
@@ -37,6 +39,8 @@ class RequestTrace {
   // The number of the request at CatChat (x-litellm-call-id), so that MSU can find it in the server log.
   String? callId;
   int lines = 0;
+  // Why the model ended the answer: "stop", or "length" when it reached its limit.
+  String? finishReason;
   bool timedOut = false;
 }
 
@@ -127,6 +131,7 @@ class CatChat {
               (line) {
                 wait();
                 trace?.lines++;
+                if (trace != null && line.contains('finish_reason')) trace.finishReason = _finishReason.firstMatch(line)?[1] ?? trace.finishReason;
                 try {
                   calls.add(line);
                   final part = deltaFrom(line);

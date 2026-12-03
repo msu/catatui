@@ -11,6 +11,7 @@ import 'api.dart';
 import 'auth.dart';
 import 'chats.dart';
 import 'config.dart';
+import 'continue_text.dart';
 import 'demo_tools.dart';
 import 'diagnostics.dart';
 import 'feedback.dart';
@@ -62,6 +63,9 @@ class AppState extends ChangeNotifier {
   Credential? credential;
   List<String> models = [];
   String? model;
+  // A start in this time after the last change of a chat opens that chat again.
+  static const reopenWithin = Duration(minutes: 10);
+
   List<Chat> chats = [];
   Chat chat = Chat.create();
   bool busy = false;
@@ -202,6 +206,9 @@ class AppState extends ChangeNotifier {
       error = 'catai could not read your saved chats. They are still on this phone. Close catai and open it again.';
       problems.noteError('The saved chats could not be read (${e.runtimeType}).', null);
     }
+    // A start a short time after the last use (Android Back closes the app; the phone can end it in the
+    // background) opens the chat that the student was in. A later start is a new chat.
+    if (credential != null && chats.isNotEmpty && DateTime.now().difference(chats.first.updated).abs() < reopenWithin) chat = chats.first;
     try {
       await problems.load();
       await requests.load();
@@ -333,14 +340,14 @@ class AppState extends ChangeNotifier {
   }
 
   void newChat() {
-    stop();
+    stop(left: true);
     chat = Chat.create();
     error = null;
     notifyListeners();
   }
 
   void openChat(Chat c) {
-    stop();
+    stop(left: true);
     chat = c;
     error = null;
     notifyListeners();
@@ -365,7 +372,80 @@ class AppState extends ChangeNotifier {
   // goes to the background: the system can end the app there with no warning.
   // touch: false: the chat did not change, so it keeps its date and its place in the list.
   Future<void> saveNow() async {
-    if (chats.contains(chat) && chat.messages.isNotEmpty) await _save(chat, touch: busy);
+    if (!chats.contains(chat) || chat.messages.isEmpty) return;
+    // An answer that still comes is, in the file, an answer that stopped early. If the phone ends the app now,
+    // the chat says so at the next start and offers Continue. When the answer ends, the chat is saved again.
+    final coming = busy ? _answerMessage : null;
+    final before = coming?.cut;
+    if (coming != null && coming.text.isNotEmpty) coming.cut ??= 'background';
+    final saved = _save(chat, touch: busy);
+    coming?.cut = before;
+    await saved;
+  }
+
+  // At most this number of Continue for one answer.
+  static const maxContinues = 3;
+  final _continued = <Message, int>{};
+
+  Message? get _lastAnswer => chat.messages.isNotEmpty && chat.messages.last.role == 'assistant' ? chat.messages.last : null;
+
+  // The last answer stopped early, and the app can ask the model to go on.
+  bool get canContinue {
+    final a = _lastAnswer;
+    return !busy &&
+        credential != null &&
+        model != null &&
+        a != null &&
+        a.cut != null &&
+        a.plan == null &&
+        a.text.trim().length >= 40 &&
+        (_continued[a] ?? 0) < maxContinues;
+  }
+
+  // Asks the model to go on with the last answer, and joins the new text to the part that is there.
+  // The part that is there stays when the new request fails.
+  bool continueAnswer() {
+    final answer = _lastAnswer;
+    final c = credential;
+    final m = model;
+    if (!canContinue || answer == null || c == null || m == null) return false;
+    final base = answer.text;
+    final messages = <Map<String, dynamic>>[
+      {'role': 'system', 'content': demo ? demoSystemPrompt : systemPrompt(DateTime.now())},
+      for (final old in chat.messages) old.toJson(),
+      {'role': 'user', 'content': continueRequest(base)},
+    ];
+    _continued[answer] = (_continued[answer] ?? 0) + 1;
+    error = null;
+    _question = null;
+    _failed = null;
+    _replaced = null;
+    _answerMessage = answer;
+    _asked = Stopwatch()..start();
+    _firstTextMs = null;
+    _traces.clear();
+    _leftFront = false;
+    busy = true;
+    notifyListeners();
+    final trace = RequestTrace(m);
+    _traces.add(trace);
+    var more = '';
+    _answer = api
+        .chat(key: c.key, model: m, messages: messages, trace: trace)
+        .listen(
+          (event) {
+            if (event is! TextEvent) return;
+            more += event.text;
+            answer.text = joinContinuation(base, more);
+            _firstTextMs ??= _asked?.elapsedMilliseconds;
+            if (_cameBack) _leftFront = false;
+            notifyListeners();
+          },
+          onError: (Object e) => _finish(e),
+          onDone: () => _finish(null),
+          cancelOnError: true,
+        );
+    return true;
   }
 
   Future<void> _save(Chat c, {bool touch = true}) async {
@@ -482,16 +562,29 @@ class AppState extends ChangeNotifier {
   }
 
   // Stop closes the connection. The part of the answer that came stays.
-  Future<void> stop() async {
+  // [left]: not the Stop button. The student went to another chat while the answer came, so the answer in the
+  // chat that they left is marked as stopped early.
+  Future<void> stop({bool left = false}) async {
     if (!busy) return;
     _answer?.cancel();
-    await _finish(null, stopped: true);
+    await _finish(null, stopped: true, left: left);
   }
 
-  Future<void> _finish(Object? e, {bool stopped = false}) async {
+  Future<void> _finish(Object? e, {bool stopped = false, bool left = false}) async {
     final answer = _answerMessage;
     final finished = chat;
     _logRequest(e, stopped: stopped, empty: answer != null && answer.text.isEmpty && answer.plan == null);
+    // An answer with text that did not reach its end: the reason goes in the chat, and the screen offers Continue.
+    if (answer != null && answer.text.isNotEmpty) {
+      final last = _traces.isEmpty ? null : _traces.last;
+      if (stopped) {
+        answer.cut = left ? 'left' : null;
+      } else if (e != null) {
+        answer.cut = last?.timedOut == true ? 'timeout' : (_leftFront ? 'background' : 'error');
+      } else {
+        answer.cut = last?.finishReason == 'length' ? 'length' : null;
+      }
+    }
     _answer = null;
     _answerMessage = null;
     busy = false;

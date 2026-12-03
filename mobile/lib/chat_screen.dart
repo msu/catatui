@@ -46,6 +46,11 @@ class _ChatScreenState extends State<ChatScreen> {
 
   final _input = TextEditingController();
   final _inputFocus = FocusNode();
+  final _list = ScrollController();
+
+  // The message box loses the focus before a menu, a dialog or a screen opens. On Android the keyboard came
+  // back each time one of them closed, also after the student had closed it.
+  void _noKeyboard() => _inputFocus.unfocus();
   final _scaffold = GlobalKey<ScaffoldState>();
   bool _drawerOpen = false;
   // The system can end the app in the background with no warning, so the open chat is saved when the app leaves the front.
@@ -72,6 +77,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
   // The screen stays on while an answer comes: when the phone locks, the answer stops. At most 5 minutes.
   bool _awake = false;
+  bool _voiceOpen = false;
   Timer? _awakeLimit;
   void _keepAwake() {
     if (app.busy == _awake) return;
@@ -79,7 +85,11 @@ class _ChatScreenState extends State<ChatScreen> {
     // For a screen reader: one sentence when the wait starts and one when it ends. The text of the answer is not
     // read while it comes, because each new word would start the reading again.
     if (mounted) {
-      SemanticsService.sendAnnouncement(View.of(context), _awake ? 'CatChat is thinking.' : (app.error ?? 'The answer is ready.'), TextDirection.ltr);
+      // No sentence in the voice conversation: the screen reader would talk into the microphone. And none for
+      // an error: the error line is a live region and says it.
+      if (!_voiceOpen && (_awake || app.error == null)) {
+        SemanticsService.sendAnnouncement(View.of(context), _awake ? 'CatChat is thinking.' : 'The answer is ready.', TextDirection.ltr);
+      }
     }
     _awakeLimit?.cancel();
     if (_awake) _awakeLimit = Timer(const Duration(minutes: 5), () => WakelockPlus.disable().catchError((_) {}));
@@ -94,17 +104,24 @@ class _ChatScreenState extends State<ChatScreen> {
     _lifecycle.dispose();
     _input.dispose();
     _inputFocus.dispose();
+    _list.dispose();
     super.dispose();
   }
 
   void _send() {
     if (app.busy || _input.text.trim().isEmpty) return;
     HapticFeedback.lightImpact();
-    if (app.send(_input.text)) _input.clear();
+    if (!app.send(_input.text)) return;
+    _input.clear();
+    // The student can be far up in the chat: the new question shows.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_list.hasClients) _list.jumpTo(0);
+    });
   }
 
   // Edit the last question: the student changes the text, and the app asks again.
   Future<void> _edit(Message question) async {
+    _noKeyboard();
     final text = await showDialog<String>(
       context: context,
       builder: (_) => EditQuestionDialog(text: question.text),
@@ -139,6 +156,7 @@ class _ChatScreenState extends State<ChatScreen> {
   void _modelMenu() {
     // After a start with no network there is no list: ask again. The open sheet shows the list when it comes.
     if (app.models.isEmpty) app.refreshModels();
+    _noKeyboard();
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -165,9 +183,16 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   Widget _screen(BuildContext context, ThemeData theme, List<Message> messages, Credential? credential) {
+    // The height for the error text and its buttons, over the message box. A phone on its side with the keyboard
+    // up has almost none: the error waits until the keyboard closes, and the message box stays on the screen.
+    final media = MediaQuery.of(context);
+    final errorRoom = media.size.height - media.viewInsets.bottom - media.padding.vertical - kToolbarHeight - 72;
     return Scaffold(
       key: _scaffold,
-      onDrawerChanged: (open) => setState(() => _drawerOpen = open),
+      onDrawerChanged: (open) {
+        if (open) _noKeyboard();
+        setState(() => _drawerOpen = open);
+      },
       appBar: AppBar(
         title: TextButton.icon(
           onPressed: _modelMenu,
@@ -231,6 +256,7 @@ class _ChatScreenState extends State<ChatScreen> {
                     : Align(
                         alignment: Alignment.topCenter,
                         child: ListView.builder(
+                          controller: _list,
                           reverse: true,
                           shrinkWrap: true,
                           padding: const EdgeInsets.all(12),
@@ -246,36 +272,46 @@ class _ChatScreenState extends State<ChatScreen> {
                               // The last question and the last answer only: a change there loses no later message.
                               onEdit: app.canAskAgain && identical(m, app.lastQuestion) ? () => _edit(m) : null,
                               onRegenerate: app.canAskAgain && i == 0 && m.role == 'assistant' ? app.askAgain : null,
+                              onContinue: app.canContinue && i == 0 && m.role == 'assistant' ? app.continueAnswer : null,
                             );
                           },
                         ),
                       ),
               ),
-              if (app.error != null)
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-                  // The text has the full width, and a limit on its height: at the largest text size a row with
-                  // the two buttons next to it left no room for the chat.
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      ConstrainedBox(
-                        constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.3),
-                        child: SingleChildScrollView(
-                          child: Semantics(
-                            liveRegion: true,
-                            child: Text(app.error!, style: TextStyle(color: theme.colorScheme.error)),
-                          ),
-                        ),
-                      ),
-                      Wrap(
-                        crossAxisAlignment: WrapCrossAlignment.center,
+              if (app.error != null && errorRoom >= 48)
+                ConstrainedBox(
+                  constraints: BoxConstraints(maxHeight: errorRoom),
+                  child: SingleChildScrollView(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                      // The text has the full width, and a limit on its height: at the largest text size a row with
+                      // the two buttons next to it left no room for the chat.
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          if (app.canRetry) TextButton.icon(onPressed: app.retry, icon: const Icon(Icons.refresh), label: const Text('Try Again')),
-                          TextButton.icon(onPressed: () => showReportProblem(context, app), icon: const Icon(Icons.flag_outlined), label: const Text('Report')),
+                          ConstrainedBox(
+                            constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.3),
+                            child: SingleChildScrollView(
+                              child: Semantics(
+                                liveRegion: true,
+                                child: Text(app.error!, style: TextStyle(color: theme.colorScheme.error)),
+                              ),
+                            ),
+                          ),
+                          Wrap(
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              if (app.canRetry) TextButton.icon(onPressed: app.retry, icon: const Icon(Icons.refresh), label: const Text('Try Again')),
+                              TextButton.icon(
+                                onPressed: () => showReportProblem(context, app),
+                                icon: const Icon(Icons.flag_outlined),
+                                label: const Text('Report'),
+                              ),
+                            ],
+                          ),
                         ],
                       ),
-                    ],
+                    ),
                   ),
                 ),
               Padding(
@@ -307,7 +343,17 @@ class _ChatScreenState extends State<ChatScreen> {
                       ),
                     ),
                     const SizedBox(width: 4),
-                    if (!app.busy) IconButton(onPressed: () => showVoiceSheet(context, app), tooltip: 'Talk to CatChat', icon: const Icon(Icons.mic_none)),
+                    if (!app.busy)
+                      IconButton(
+                        onPressed: () async {
+                          _noKeyboard();
+                          _voiceOpen = true;
+                          await showVoiceSheet(context, app);
+                          _voiceOpen = false;
+                        },
+                        tooltip: 'Talk to CatChat',
+                        icon: const Icon(Icons.mic_none),
+                      ),
                     app.busy
                         ? IconButton.filled(
                             onPressed: _stop,
@@ -396,7 +442,16 @@ class ModelSheet extends StatelessWidget {
 }
 
 class MessageView extends StatelessWidget {
-  const MessageView({super.key, required this.message, this.thinking = false, this.complete = true, this.onPlan, this.onEdit, this.onRegenerate});
+  const MessageView({
+    super.key,
+    required this.message,
+    this.thinking = false,
+    this.complete = true,
+    this.onPlan,
+    this.onEdit,
+    this.onRegenerate,
+    this.onContinue,
+  });
   final Message message;
   final bool thinking;
   // False while the answer comes. A complete answer has a Copy button.
@@ -407,6 +462,8 @@ class MessageView extends StatelessWidget {
   final VoidCallback? onEdit;
   // Not null on the last answer: asks the question again.
   final VoidCallback? onRegenerate;
+  // Not null: the answer stopped early and the app can ask the model to go on.
+  final VoidCallback? onContinue;
 
   @override
   Widget build(BuildContext context) {
@@ -516,6 +573,23 @@ class MessageView extends StatelessWidget {
                   ),
                 ),
               ),
+            // An answer that stopped before its end says so. A student must not take a half answer for a whole one.
+            if (complete && message.cut != null && message.text.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Wrap(
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 8,
+                  children: [
+                    Text(
+                      message.cut == 'length' ? 'This answer reached the length limit.' : 'This answer stopped early.',
+                      style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                    ),
+                    if (onContinue != null)
+                      OutlinedButton.icon(onPressed: onContinue, icon: const Icon(Icons.play_arrow, size: 18), label: const Text('Continue')),
+                  ],
+                ),
+              ),
             if (complete && (message.text.isNotEmpty || onRegenerate != null))
               Row(
                 children: [
@@ -535,6 +609,7 @@ class MessageView extends StatelessWidget {
                         if (action == 'markdown') {
                           copyText(context, message.text);
                         } else {
+                          FocusManager.instance.primaryFocus?.unfocus();
                           Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => SelectTextScreen(text: toPlainText(message.text))));
                         }
                       },
@@ -698,7 +773,8 @@ class _ChatDrawerState extends State<ChatDrawer> {
     // Settings, Report a Problem and Sign Out stay at the bottom of a high drawer. In the fixed panel of a wide
     // window, and on a low screen (a phone on its side), they are the end of the list: with the keyboard up
     // there is no room for three fixed rows.
-    final pinned = !widget.panel && MediaQuery.sizeOf(context).height >= 500;
+    // Large text needs more height: at 200% the fixed rows left no room for the chats.
+    final pinned = !widget.panel && MediaQuery.sizeOf(context).height / MediaQuery.textScalerOf(context).scale(1) >= 500;
     final footer = <Widget>[
       const Divider(height: 1),
       ListTile(
@@ -733,8 +809,9 @@ class _ChatDrawerState extends State<ChatDrawer> {
                 ListTile(
                   leading: Image.asset('assets/logo.png', height: 40, semanticLabel: 'catai logo'),
                   title: Text('catai', style: theme.textTheme.titleLarge),
-                  subtitle: app.credential?.user == null ? null : Text(app.credential!.user!),
-                  trailing: app.demo ? const DemoBadge(playsVideo: true) : null,
+                  subtitle: app.credential?.user == null ? null : Text(app.credential!.user!, maxLines: 1, overflow: TextOverflow.ellipsis),
+                  // Not at a large text size: the badge left the name one letter of width.
+                  trailing: app.demo && MediaQuery.textScalerOf(context).scale(1) <= 1.3 ? const DemoBadge(playsVideo: true) : null,
                 ),
                 ListTile(
                   leading: const Icon(Icons.add_comment_outlined),

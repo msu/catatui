@@ -613,7 +613,7 @@ void main() {
       expect(answer.text, 'The plan is with your advisor.');
       expect(answer.lookups, ['plan for the advisor (sent)']);
       final tool = (chatRequests[1]['messages'] as List).last;
-      expect(tool['content'], contains('"submitted": true'));
+      expect(tool['content'], contains('"submitted":true'));
       // The card is saved with the chat.
       // The save at the end of the answer is not awaited by the app: wait for it, then read the file.
       await app.saveNow();

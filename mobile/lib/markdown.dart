@@ -10,6 +10,8 @@ import 'package:flutter_math_fork/flutter_math.dart';
 import 'package:markdown/markdown.dart' as md;
 import 'package:url_launcher/url_launcher.dart';
 
+import 'copy_text.dart' show texAsSpeech;
+
 // The monospace font of the phone. Flutter has no "monospace" font on iOS.
 String get monoFont => defaultTargetPlatform == TargetPlatform.iOS || defaultTargetPlatform == TargetPlatform.macOS ? 'Menlo' : 'monospace';
 
@@ -74,6 +76,9 @@ String fixTables(String text) {
 
 void copyText(BuildContext context, String text) {
   Clipboard.setData(ClipboardData(text: text));
+  // Android (13 and later) shows its own message for a copy, over the bottom of the screen. A second message
+  // from the app under it covered the message box, and a tap there hit the Share button of Android.
+  if (defaultTargetPlatform == TargetPlatform.android) return;
   ScaffoldMessenger.of(context)
     ..hideCurrentSnackBar()
     ..showSnackBar(const SnackBar(content: Text('Copied'), duration: Duration(seconds: 3)));
@@ -244,7 +249,7 @@ class MathBuilder extends MarkdownElementBuilder {
       scrollDirection: Axis.horizontal,
       padding: const EdgeInsets.symmetric(vertical: 6),
       child: Semantics(
-        label: 'Formula: $tex',
+        label: 'Formula: ${texAsSpeech(tex)}',
         child: ExcludeSemantics(child: math),
       ),
     );
@@ -275,7 +280,7 @@ Widget inlineFormula(String tex, Widget math) => Text.rich(
       WidgetSpan(
         alignment: PlaceholderAlignment.middle,
         child: Semantics(
-          label: 'Formula: $tex',
+          label: 'Formula: ${texAsSpeech(tex)}',
           child: ExcludeSemantics(child: math),
         ),
       ),

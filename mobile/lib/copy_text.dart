@@ -228,6 +228,48 @@ String texAsText(String tex) {
   return text.replaceAll(RegExp(r'\s+'), ' ').trim();
 }
 
+final _speechFraction = RegExp(r'\\[dt]?frac\{([^{}]*)\}\{([^{}]*)\}');
+final _speechRoot = RegExp(r'\\sqrt\{([^{}]*)\}');
+final _speechPower = RegExp(r'\^(?:\{([^{}]*)\}|([A-Za-z0-9]))');
+final _speechSub = RegExp(r'_(?:\{([^{}]*)\}|([A-Za-z0-9]))');
+const _speechSigns = {
+  '±': ' plus or minus ',
+  '·': ' times ',
+  '×': ' times ',
+  '÷': ' divided by ',
+  '≤': ' is less than or equal to ',
+  '≥': ' is greater than or equal to ',
+  '≠': ' is not equal to ',
+  '≈': ' is about ',
+  '=': ' equals ',
+  '→': ' goes to ',
+  '∞': ' infinity ',
+  'Σ': ' the sum of ',
+  '∫': ' the integral of ',
+  '√': ' the square root of ',
+};
+
+// A formula as words for a screen reader: "x = \frac{a}{b^2}" gives "x equals a over b squared".
+// The raw TeX ("backslash frac open brace...") says nothing to a person who hears it.
+String texAsSpeech(String tex) {
+  var text = tex;
+  for (var round = 0; round < 6; round++) {
+    final next = text
+        .replaceAllMapped(_speechRoot, (m) => ' the square root of ${m[1]} ')
+        .replaceAllMapped(_speechFraction, (m) => ' ${m[1]} over ${m[2]} ')
+        .replaceAllMapped(_speechPower, (m) {
+          final power = m[1] ?? m[2]!;
+          return power == '2' ? ' squared ' : (power == '3' ? ' cubed ' : ' to the power $power ');
+        })
+        .replaceAllMapped(_speechSub, (m) => ' sub ${m[1] ?? m[2]} ');
+    if (next == text) break;
+    text = next;
+  }
+  text = texAsText(text);
+  _speechSigns.forEach((sign, words) => text = text.replaceAll(sign, words));
+  return text.replaceAll(RegExp(r'[{}]'), ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
+}
+
 // The Select Text screen: the answer as one plain text that the student can select in parts. In the chat a
 // selection over more than one paragraph loses the line breaks (a limit of Flutter); here it does not.
 class SelectTextScreen extends StatelessWidget {

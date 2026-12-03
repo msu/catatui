@@ -117,7 +117,11 @@ class CataiApp extends StatelessWidget {
       home: ListenableBuilder(
         listenable: app,
         builder: (_, _) {
-          if (!app.loaded) return const Scaffold(body: Center(child: CircularProgressIndicator()));
+          if (!app.loaded) {
+            return const Scaffold(
+              body: Center(child: CircularProgressIndicator(semanticsLabel: 'Loading')),
+            );
+          }
           return app.credential == null ? SignInScreen(app: app) : ChatScreen(app: app);
         },
       ),

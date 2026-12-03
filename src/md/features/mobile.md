@@ -97,6 +97,13 @@ The fake end points of the demo. Only in demo mode. See [mobile-demo.md](mobile-
 - Timeout: the chat stops with "CatChat did not answer in time. Try again." when CatChat sends nothing for 3 minutes (no start of the answer, or no next line). Each line of the stream starts the 3 minutes again, also a line with no text, so a model that thinks for a long time is not stopped. 3 minutes, not less: with a busy model, the start of an answer was seen to take 1 minute 40 seconds (2026-12-02).
 - Try Again: an error from a question shows a Try Again button next to it. It sends the same question again and replaces the part of the answer that came. Stop gives no button.
 - Regenerate: the last answer has a Regenerate button next to Copy. It asks the last question again and replaces the answer.
+- Continue: an answer that stopped before its end says "This answer stopped early." (or "This answer reached the length limit."), and the last answer has a Continue button. Reviews of similar apps name the half answer that looks whole as a reason for one star.
+  - The mark is `cut` on the message, in the chat file: "error", "timeout", "background" or "length". "length" is `finish_reason: "length"` in the stream. Stop by the student is no mark.
+  - When the app leaves the screen in the middle of an answer, the file that it saves has the mark "background". If the phone ends the app, the chat says so at the next start. When the answer ends, the file is saved again with no mark.
+  - Continue sends the chat and one more user message (`continueRequest` in `lib/continue_text.dart`). It names the last 60 characters of the answer and asks the model to repeat them, then go on. This message is not in the chat. CatChat has no "prefill" for an assistant message, so this is the way that works with each model.
+  - `joinContinuation` joins the texts: it removes the repeat, removes a second opening of a code block, and when the model wrote the answer again from its start, takes the new text (only when it is not much shorter than the old one).
+  - A change to another chat while an answer comes stops the answer, with the mark "left". Before, the half answer had no mark.
+  - A Continue that fails keeps the part that is there. At most 3 Continue for one answer, and not for an answer of less than 40 characters or one with a plan card.
 - Edit question: the last question has an Edit button. A dialog changes the text, and the app asks again. Only the last question and answer can change, so no later message is lost. There are no versions or branches.
 - Search: the drawer has a search box above the chats. It shows the chats that have each of the words in a message; the words can be in different messages. The search is on the phone, in the chats that are in memory.
 - Copy Chat: the chat menu in the drawer copies the full chat as markdown, and closes the drawer so that the "Copied" message shows. There is no share sheet: that needs one more plugin.
@@ -123,6 +130,20 @@ The fake end points of the demo. Only in demo mode. See [mobile-demo.md](mobile-
   - A formula in a line is a part of the text of its paragraph (`inlineFormula`), so the text after it does not start a new line.
   - In a copy, a formula is text that a person can read (`texAsText`): "(a)/(b)" for a fraction, "√(x)", "·", "≤", Greek letters. A command that the app does not know stays as it is.
   - The Select Text screen shows a tab as four spaces. The row of starter prompts fades out at its right end, as a sign that there are more. The Today card says "CatCash $42.15", has its class times with AM and PM, and has its height before its data comes. Settings and Diagnostics are inside the safe area (the camera of a phone on its side). The model menu has the name and the note of a model, not its id.
+- After a review of the code (2026-12-02), each with a test in `test/review_fixes_test.dart`:
+  - A sign-in with a different NetID removes the saved reports and the request log too, not only the chats: a saved report can have the text of a chat.
+  - The text of an error from the server is in no log and no report: it can repeat the words of the student. The logs have the kind of the error ("HTTP 500", "no answer in time").
+  - Regenerate and Edit keep the old question and answer until the new answer has text. With no new answer (no network, an error, Stop before the first word) the old ones come back.
+  - The voice conversation does not start the microphone after its sheet is closed. A model test in Diagnostics stops when the screen closes. A chat that the student only reads keeps its date. `fixMath` does not take the end mark of a formula as a new formula. A copy does not change code.
+- Accessibility (an audit against WCAG 2.1 AA, 2026-12-02; checked with Flutter's semantics tree, not yet with VoiceOver or TalkBack on a phone):
+  - An answer is a group with its parts as nodes of their own, in their order, after a heading "CatChat answered" (a screen reader can jump from answer to answer). A question is text with the label "You asked".
+  - A formula has its words as its label (`texAsSpeech`: "x equals a over b squared"), not its TeX.
+  - The error line has the full width and a limit on its height, with its buttons under it: at the largest text size a row left no room for the chat.
+  - A link in an answer has the colour of the theme and a line under it (the blue of the package had a contrast of 2.84 to 1).
+  - Edit, Copy, Regenerate and the Copy of a code block have the full size for a tap. "Copied" shows for 3 seconds.
+  - The sections of Settings and Diagnostics are headings. A row of the connection check is one stop: name, state, expand. The DEMO badge, the Today line and its three numbers have their tap in the semantics tree, for switch control. The sign-in error is a live region.
+  - In the voice conversation the app does not send its "thinking" and "ready" sentences to the screen reader: they would go into the microphone.
+  - Not done: a table is read cell by cell with no column names; the headings inside an answer are not headings for a screen reader; the Classes screen overflows at 200% text.
 - Settings (`lib/settings_screen.dart`): in the drawer. About (version, key expiry, privacy) and Advanced with Diagnostics. Things for every day (the model menu, Try Again) stay on the chat screen.
 - Diagnostics (`lib/diagnostics.dart`): why CatChat does not answer. Top to bottom: one sentence with an icon (the first step that failed, with what to do); the connection check; the recent chats; Copy Report and Report a Problem.
   - Connection check, from the phone outward. Four steps run when the screen opens, and they make no work for a model: the phone is online (the name montana.edu is found; when it is not found but the phone has a network address, the text says that the network does not find web addresses, not that the phone is offline); the phone can reach CatChat (the name of the API host is found, and `/health/liveliness` answers; slower than 2 s is a warning); CatChat is running (HTTP 500 or more is a failure; a 404 or 401 is still an answer); you are signed in (`/v1/models` with the key; 401 is a failure; a key with 3 days or less is a warning). After a failure the next steps are "not checked". A name that is not found on a phone that is online means the campus network or the VPN is needed, and the text says so.
@@ -142,8 +163,23 @@ The fake end points of the demo. Only in demo mode. See [mobile-demo.md](mobile-
 - Close (or Cancel) in the sheet goes back to the sign-in screen with no error. The listener at the redirect address stops when the sheet closes.
 - If the redirect port is in use, the sign-in shows an error instead of a crash.
 - Before 2026-11-19 the sign-in was a web view in the app (card-9). A long press for Paste was hard to hit there, and password AutoFill did not show, so the app now uses the system sheet.
+- Demo mode: a tool result goes to the model as compact JSON (no spaces and line breaks). It is about a fifth smaller, and the room of a model is small.
+- A start less than 10 minutes after the last change of a chat opens that chat (`reopenWithin`). Android Back on the chat screen closes the app, and the phone can end the app in the background: the student comes back to the same chat, and to Continue. A later start is a new chat.
+- The message box loses the focus before the drawer, the model menu, a dialog or Select Text opens. On Android the keyboard came back each time one of them closed.
+- Send moves the chat to its end: the student can be far up in the chat.
+- Copy shows no "Copied" on Android: Android 13 and later shows its own message, and the two covered the message box.
+- A phone on its side with the keyboard up has no room for the error text: the error shows when the keyboard closes. Before, the message box left the screen.
+- Large text: the drawer pins Settings, Report a Problem and Sign Out only when the height divided by the text scale is 500 or more; the drawer head has no DEMO badge above a scale of 1.3; the "Connection check" heading and its button are a Wrap; the closed Today line has up to four lines.
 
 ## Not Done
+
+From the device tests of 2026-12-03:
+
+- An answer that continues while the app is not on the screen (Android: a foreground service; iOS: a background task of about 30 s). Now the answer stops, and Continue goes on with it.
+- The fit of a table for each table. Now one table with more than three columns makes each table of that answer scroll to the side. A table that scrolls has no fade at its edge.
+- A model with no name in `modelNote` shows its id as the name in the model menu.
+- Diagnostics in airplane mode on the Android emulator says "no web addresses", not "offline" (the emulator keeps a network interface). Not checked on a real phone.
+- At the largest text size: the DEMO badge in the top bar is cut, and words break in table cells and in the Today tiles.
 
 From the on-device review of 2026-11-18 (`tmp/ui-review-mirror-2026-11-18.md`):
 

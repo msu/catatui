@@ -4,7 +4,7 @@ import 'dart:convert';
 import 'dart:io';
 
 class Message {
-  Message(this.role, this.text, {List<String>? lookups, this.plan}) : lookups = lookups ?? [];
+  Message(this.role, this.text, {List<String>? lookups, this.plan, this.cut}) : lookups = lookups ?? [];
   final String role; // "user" or "assistant"
   String text;
   // Demo mode: one line for each mock tool that the model called for this answer, for example "catalog (Spring 2027, CSCI)".
@@ -13,11 +13,15 @@ class Message {
   // Demo mode: the advising plan that the model asked to send (DemoTools.buildPlan). "status" is pending, sent, or declined.
   Map<String, dynamic>? plan;
 
+  // Not null: the answer stopped before its end, and why: "error", "timeout", "background" (the app was not on
+  // the screen, or the phone ended it), or "length" (the model reached its limit). The chat screen offers Continue.
+  String? cut;
+
   // The message for CatChat.
   Map<String, dynamic> toJson() => {'role': role, 'content': text};
 
   // The message in the chat file.
-  Map<String, dynamic> toFile() => {...toJson(), if (lookups.isNotEmpty) 'lookups': lookups, 'plan': ?plan};
+  Map<String, dynamic> toFile() => {...toJson(), if (lookups.isNotEmpty) 'lookups': lookups, 'plan': ?plan, 'cut': ?cut};
 }
 
 class Chat {
@@ -80,6 +84,7 @@ class Chat {
             m['content'] as String,
             lookups: (m['lookups'] as List<dynamic>?)?.cast<String>(),
             plan: m['plan'] as Map<String, dynamic>?,
+            cut: m['cut'] as String?,
           ),
       ],
     );
@@ -117,9 +122,11 @@ class ChatStore {
   // touch: the chat has something new, so it gets the date of now and goes to the top of the list.
   Future<void> save(Chat chat, {bool touch = true}) {
     if (touch) chat.updated = DateTime.now();
+    // The text of the file is made now, not when the write starts: the chat can change while it waits.
+    final text = chat.encode();
     return _inOrder(() async {
       await dir.create(recursive: true);
-      await _file(chat.id).writeAsString(chat.encode());
+      await _file(chat.id).writeAsString(text);
     });
   }
 

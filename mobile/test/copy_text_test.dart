@@ -110,4 +110,15 @@ void main() {
     expect(copied, 'Title\n\nOne bold line.');
     await tester.pump(const Duration(seconds: 2));
   });
+
+  test('a formula as words for a screen reader', () {
+    expect(texAsSpeech('E = mc^2'), 'E equals mc squared');
+    expect(texAsSpeech(r'x = \frac{-b \pm \sqrt{b^2 - 4ac}}{2a}'), 'x equals -b plus or minus the square root of b squared - 4ac over 2a');
+    expect(texAsSpeech(r'P_0 \cdot e^{rt}'), 'P sub 0 times e to the power rt');
+    expect(texAsSpeech(r'a \leq b'), 'a is less than or equal to b');
+    // No TeX marks are left for the reader to spell.
+    for (final tex in [r'\frac{a}{b}', r'x^{n+1}', r'\sqrt{x_i}']) {
+      expect(texAsSpeech(tex), isNot(matches(RegExp(r'[\\{}^_]'))), reason: tex);
+    }
+  });
 }

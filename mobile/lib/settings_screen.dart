@@ -21,7 +21,10 @@ class SettingsScreen extends StatelessWidget {
     final key = app.credential;
     Widget head(String text) => Padding(
       padding: const EdgeInsets.fromLTRB(16, 20, 16, 4),
-      child: Semantics(header: true, child: Text(text, style: theme.textTheme.labelLarge?.copyWith(color: theme.colorScheme.primary))),
+      child: Semantics(
+        header: true,
+        child: Text(text, style: theme.textTheme.labelLarge?.copyWith(color: theme.colorScheme.primary)),
+      ),
     );
     return Scaffold(
       appBar: AppBar(title: const Text('Settings')),
@@ -129,10 +132,14 @@ class _DiagnosticsScreenState extends State<DiagnosticsScreen> {
     final theme = Theme.of(context);
     Widget head(String text, {Widget? trailing}) => Padding(
       padding: const EdgeInsets.fromLTRB(16, 20, 8, 4),
-      child: Row(
+      // A Wrap: at a large text size the button goes under the heading. In a Row the heading broke in each word.
+      child: Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
         children: [
-          Expanded(
-            child: Semantics(header: true, child: Text(text, style: theme.textTheme.labelLarge?.copyWith(color: theme.colorScheme.primary))),
+          Semantics(
+            header: true,
+            child: Text(text, style: theme.textTheme.labelLarge?.copyWith(color: theme.colorScheme.primary)),
           ),
           ?trailing,
         ],
@@ -268,20 +275,19 @@ class CheckRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final (icon, colour, word) = stateLook(check.state, theme.colorScheme);
-    return Semantics(
-      container: true,
-      label: '${check.title}: $word. ${check.text}',
-      child: ExpansionTile(
-        leading: ExcludeSemantics(child: Icon(icon, color: colour)),
-        title: ExcludeSemantics(child: Text(check.title)),
-        // A step that did not run has its reason as text: no state word before it.
-        subtitle: ExcludeSemantics(child: Text(check.state == CheckState.skipped || check.state == CheckState.waiting ? check.text : '$word. ${check.text}')),
-        trailing: action,
-        shape: const Border(),
-        childrenPadding: const EdgeInsets.fromLTRB(72, 0, 16, 12),
-        expandedAlignment: Alignment.centerLeft,
-        children: [SelectableText(check.detail.isEmpty ? 'No more detail.' : check.detail, style: theme.textTheme.bodySmall)],
-      ),
+    final quiet = check.state == CheckState.skipped || check.state == CheckState.waiting;
+    // The title and the text under it are the name of the row for a screen reader, on the node that takes the
+    // tap: one stop with the name, the state and "expand". Only the icon is left out: its word is in the text.
+    return ExpansionTile(
+      leading: ExcludeSemantics(child: Icon(icon, color: colour)),
+      title: Text(check.title),
+      // A step that did not run has its reason as text on the screen; a screen reader gets the state word too.
+      subtitle: Text(quiet ? check.text : '$word. ${check.text}', semanticsLabel: '$word. ${check.text}'),
+      trailing: action,
+      shape: const Border(),
+      childrenPadding: const EdgeInsets.fromLTRB(72, 0, 16, 12),
+      expandedAlignment: Alignment.centerLeft,
+      children: [SelectableText(check.detail.isEmpty ? 'No more detail.' : check.detail, style: theme.textTheme.bodySmall)],
     );
   }
 }
@@ -306,11 +312,7 @@ class RequestRow extends StatelessWidget {
     return ListTile(
       leading: Icon(icon, color: colour),
       title: Text('$result · ${seconds(entry['total_ms'] as num?)}'),
-      subtitle: Text(
-        '${'${entry['time']}'.substring(5)} · ${modelName('${entry['model']}')}${entry['error'] == null ? '' : '\n${entry['error']}'}',
-        maxLines: 3,
-        overflow: TextOverflow.ellipsis,
-      ),
+      subtitle: Text('${'${entry['time']}'.substring(5)} · ${modelName('${entry['model']}')}${entry['error'] == null ? '' : '\n${entry['error']}'}'),
       trailing: const Icon(Icons.chevron_right),
       onTap: onTap,
     );

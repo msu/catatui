@@ -323,7 +323,8 @@ void main() {
     expect(find.textContaining('Failed. Your phone cannot find CatChat'), findsOneWidget);
     expect(find.text('Not checked, because the step before it failed.'), findsNWidgets(2));
     // The state is a word and an icon, not a colour only.
-    expect(find.bySemanticsLabel(RegExp('Your phone can reach CatChat: Failed')), findsOneWidget);
+    // One stop for a screen reader: the name of the step, then the state word and the text.
+    expect(find.bySemanticsLabel(RegExp(r'Your phone can reach CatChat\s+Failed\. Your phone cannot find CatChat')), findsOneWidget);
 
     // The technical detail opens on a tap.
     await tester.tap(find.text('Your phone can reach CatChat'));

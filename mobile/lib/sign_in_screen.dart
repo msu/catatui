@@ -124,12 +124,16 @@ class _SignInScreenState extends State<SignInScreen> {
                     child: const Padding(padding: EdgeInsets.all(12), child: Text('Paste a key')),
                   ),
                   const SizedBox(height: 24),
-                  if (_busy) const Center(child: CircularProgressIndicator()),
+                  if (_busy) const Center(child: CircularProgressIndicator(semanticsLabel: 'Signing in')),
                   if (_error != null)
-                    Text(
-                      _error!,
-                      textAlign: TextAlign.center,
-                      style: TextStyle(color: theme.colorScheme.error),
+                    // A live region: a screen reader says the error when it comes.
+                    Semantics(
+                      liveRegion: true,
+                      child: Text(
+                        _error!,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: theme.colorScheme.error),
+                      ),
                     ),
                   const SizedBox(height: 16),
                   Text(networkNote, textAlign: TextAlign.center, style: theme.textTheme.bodySmall),

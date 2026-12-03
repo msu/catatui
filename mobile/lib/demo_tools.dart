@@ -220,7 +220,8 @@ class DemoTools {
   // One mock data file, for example "classes". The Classes screen reads it too.
   Future<Map<String, dynamic>> file(String name) async => _cache[name] ??= jsonDecode(await load('assets/demo/$name.json')) as Map<String, dynamic>;
 
-  static String _text(Object? data) => '$mockNote\n${const JsonEncoder.withIndent(' ').convert(withWeekdays(data))}';
+  // Compact JSON: the model reads it as well, and it is a fifth smaller. The room of a model is not large.
+  static String _text(Object? data) => '$mockNote\n${jsonEncode(withWeekdays(data))}';
 
   static const _weekdays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
   static final _isoDate = RegExp(r'^\d{4}-\d{2}-\d{2}$');

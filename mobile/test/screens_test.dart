@@ -218,7 +218,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(Math), findsNWidgets(3));
     // The formula is a part of the line of text now: the text after it does not start a new line.
-    expect(find.bySemanticsLabel(RegExp(r'Formula: E = mc\^2')), findsOneWidget);
+    // A screen reader gets the formula as words, not as TeX.
+    expect(find.bySemanticsLabel(RegExp('Formula: E equals mc squared')), findsOneWidget);
     expect(find.textContaining('It costs \$5 and \$10.', findRichText: true), findsOneWidget);
     // TeX that cannot be read shows as text, not as an error box.
     expect(find.textContaining('notacommand'), findsOneWidget);
@@ -328,7 +329,8 @@ void main() {
     await tester.tap(find.text('Copy'));
     await tester.pump();
     expect(copied, 'print("Go Cats")');
-    expect(find.text('Copied'), findsOneWidget);
+    // The tests run as Android, and Android shows its own message for a copy.
+    expect(find.text('Copied'), findsNothing);
     await tester.tap(find.byTooltip('Copy answer'));
     await tester.pump();
     // The answer is copied as plain text: no # and no ** in it.
@@ -445,7 +447,8 @@ void main() {
     expect(copied, isNot(contains('**')));
     // The drawer closes, so the "Copied" message on the chat screen shows.
     await tester.pump(const Duration(milliseconds: 500));
-    expect(find.text('Copied'), findsOneWidget);
+    // The tests run as Android, and Android shows its own message for a copy.
+    expect(find.text('Copied'), findsNothing);
     expect(find.byType(ChatDrawer), findsNothing);
     await tester.pump(const Duration(seconds: 2));
     await tester.pumpAndSettle();

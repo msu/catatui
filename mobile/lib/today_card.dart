@@ -97,6 +97,10 @@ class _TodayCardState extends State<TodayCard> {
               Semantics(
                 button: true,
                 label: _open ? 'Today. Show less' : 'Today: $count, ${data['due']} due this week. Show more',
+                expanded: _open,
+                // The tap is on this node too: with excludeSemantics the tap of the InkWell is not in the tree,
+                // and switch control could not open the card.
+                onTap: _toggle,
                 excludeSemantics: true,
                 child: InkWell(
                   onTap: _toggle,
@@ -108,7 +112,8 @@ class _TodayCardState extends State<TodayCard> {
                         Expanded(
                           child: Text(
                             _open ? 'TODAY · $demoWeekday, ${_months[date.month - 1]} ${date.day}' : 'Today · $count · ${data['due']} due · CatCash $cash',
-                            maxLines: 1,
+                            // Up to four lines at the largest text size: the amount at the end must not be cut.
+                            maxLines: 4,
                             overflow: TextOverflow.ellipsis,
                             style: _open
                                 ? theme.textTheme.labelMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant, letterSpacing: 0.8)
@@ -179,6 +184,7 @@ class TodayTile extends StatelessWidget {
       child: Semantics(
         button: true,
         label: '$label: $value${note == null ? '' : ', $note'}. Ask about it',
+        onTap: onTap,
         excludeSemantics: true,
         child: Material(
           color: theme.colorScheme.surfaceContainer,
