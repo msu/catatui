@@ -81,6 +81,10 @@ contextBridge.exposeInMainWorld("catatui", {
   // An error in the main process: show a notice with "Report this error".
   onAppError: on("app-error"),
   feedbackSend: (form) => ipcRenderer.invoke("feedback-send", form),
+  // Help > Diagnostics: the request log, the errors, and a network test (main.js).
+  diagRead: () => ipcRenderer.invoke("diag-read"),
+  diagNetwork: (model) => ipcRenderer.invoke("diag-network", model),
+  diagOpenFolder: () => ipcRenderer.send("diag-open-folder"),
   onCloneProgress: on("clone-progress"),
   openPath: (path) => ipcRenderer.send("open-path", path),
   // The application menu: the renderer sends its state, and gets the menu actions.

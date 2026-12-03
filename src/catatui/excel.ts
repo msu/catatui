@@ -11,7 +11,7 @@ import { dirname, resolve } from "node:path";
 import { Type } from "typebox";
 
 const MAX_ROWS = 500;
-const MAX_CHARS = 50_000;
+const MAX_CHARS = 20_000;
 
 const CELL = Type.Union([Type.String(), Type.Number(), Type.Boolean(), Type.Null()]);
 
@@ -117,7 +117,7 @@ export function registerExcelTools(pi: ExtensionAPI) {
   pi.registerTool({
     name: "excel_read",
     label: "Excel read",
-    description: `Read an Excel .xlsx file. Returns each sheet as tab-separated rows. The first value on each line is the row number. Columns are A, B, C... Formulas show as =FORMULA -> last result. At most ${MAX_ROWS} rows per sheet.`,
+    description: `Read an Excel .xlsx file. Returns each sheet as tab-separated rows. The first value on each line is the row number. Columns are A, B, C... Formulas show as =FORMULA -> last result. At most ${MAX_ROWS} rows per sheet and ${MAX_CHARS} characters. For many files or large sheets, write a script (Python or Node.js) that does the work and prints a short summary. Do not read each file into the chat.`,
     promptSnippet: "Read Excel .xlsx files (use this, not Python)",
     promptGuidelines: ["For .xlsx files, use excel_read and excel_write. Do not use read, bash, or Python for them. The student can have no Python."],
     parameters: READ_PARAMS,

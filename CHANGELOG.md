@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.9.2 - 2026-12-02
+
+### Fixed
+
+- catatui asks for at most 32768 output tokens. Before, it asked for almost the full context window, and CatChat refused some requests (400, `max_tokens` too large).
+- A change to a model with a smaller context window compacts the chat first, if the chat does not fit.
+- Chats stay small, so answers start sooner: catatui uses a context window of at most 80k tokens (pi compacts at about 64k), and each tool result has at most 20000 characters.
+
+### Changed
+
+- Suggestions in the message box are off by default. To turn them on, use `/suggest on` or the catai Settings.
+
+### Added
+
+- A request log in `~/.catatui/logs/requests.jsonl`, with the timing of each model request and no message text.
+- catai: Help > Diagnostics shows the requests, the errors, a network test, and the catatui output.
+- catai: "Working" shows the time. After 20 seconds with no data from the model, it says so. After 2 minutes, "Stop and Retry" shows.
+- Each request has an id in the `X-Catai-Request-Id` header, and the User-Agent has the app and the version.
+- catai: known model errors show one line that says what to do. The full error is under "Details".
+- catai: reports can attach the request log (ticked at the start) and the raw stream of the last requests.
+- catai: "Share request timing with the course staff" in Settings (off by default) sends the request timing, with no text and no NetID, to the staff dashboard.
+
 ## 0.9.1 - 2026-11-19
 
 ### Changed

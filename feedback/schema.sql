@@ -13,7 +13,8 @@ CREATE TABLE IF NOT EXISTS reports (
   error TEXT,                   -- kind error: the message, the stack trace, and the last stderr lines
   conversation TEXT,            -- markdown, only if the student attached it
   netid TEXT,                   -- only if the student allowed contact
-  screenshot_key TEXT           -- R2 key in catai-feedback-shots, only if the student attached it
+  screenshot_key TEXT,          -- R2 key in catai-feedback-shots, only if the student attached it
+  diagnostics TEXT              -- the request log lines (and the raw stream sample), only if the student attached them
 );
 CREATE INDEX IF NOT EXISTS reports_created ON reports (created);
 
@@ -23,3 +24,26 @@ CREATE TABLE IF NOT EXISTS hits (
   at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS hits_ip_at ON hits (ip_hash, at);
+
+-- One row for each model request from a student who turned on "Share request timing". No text and no NetID.
+CREATE TABLE IF NOT EXISTS timings (
+  install TEXT NOT NULL,        -- a random id of the install
+  app TEXT NOT NULL,
+  version TEXT NOT NULL,
+  os TEXT NOT NULL,
+  created TEXT NOT NULL,        -- ISO 8601, UTC: the start of the request
+  model TEXT,
+  status INTEGER,
+  ttfb_ms INTEGER,
+  first_ms INTEGER,
+  duration_ms INTEGER,
+  max_gap_ms INTEGER,
+  chunks INTEGER,
+  prompt_tokens INTEGER,
+  completion_tokens INTEGER,
+  max_tokens INTEGER,
+  finish TEXT,
+  stop_reason TEXT,
+  error_kind TEXT
+);
+CREATE INDEX IF NOT EXISTS timings_created ON timings (created);

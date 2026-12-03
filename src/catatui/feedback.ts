@@ -12,7 +12,7 @@ export const FEEDBACK_URL = process.env.CATAI_FEEDBACK_URL || WORKER_URL;
 
 const MB = 1024 * 1024;
 // The same limits as the Worker (feedback/src/index.ts).
-export const LIMITS = { text: 5000, conversation: MB, screenshot: 4 * MB, contact: 64, error: 64 * 1024 };
+export const LIMITS = { text: 5000, conversation: MB, screenshot: 4 * MB, contact: 64, error: 64 * 1024, diagnostics: 256 * 1024 };
 const TIMEOUT_MS = 30_000;
 const NETID = /^[A-Za-z0-9._-]+$/;
 
@@ -22,13 +22,14 @@ export type App = "catai" | "catatui";
 export type Kind = "feedback" | "thumbs-down" | "error";
 export interface Report {
   v: 1; app: App; version: string; os: string; model?: string; kind: Kind; text: string;
-  error?: string; conversation?: string; contact?: string; screenshot?: string;
+  error?: string; conversation?: string; contact?: string; screenshot?: string; diagnostics?: string;
 }
 
 // The report for the Worker. It adds the version and the os, and throws an Error (in STE) if a field is not correct.
 // screenshot: a PNG as base64. contact: the NetID; give it only if the student allowed contact.
 // error: the cleaned trace (cleanTrace). The kind "error" needs it, and its text can be empty.
-export function buildReport(r: { app: App; kind: Kind; text: string; error?: string; conversation?: string; contact?: string; screenshot?: string; model?: string }): Report {
+// diagnostics: the request log lines and the raw stream sample (diag.ts), only the parts that the student ticked.
+export function buildReport(r: { app: App; kind: Kind; text: string; error?: string; conversation?: string; contact?: string; screenshot?: string; model?: string; diagnostics?: string }): Report {
   const text = r.text.trim();
   if (!text && r.kind !== "error") throw new Error("The feedback is empty. Type your feedback, then send it again.");
   if (r.kind === "error" && !r.error?.trim()) throw new Error("The error report has no error. Close the form, then report the error again.");
@@ -37,6 +38,8 @@ export function buildReport(r: { app: App; kind: Kind; text: string; error?: str
   if (text.length > LIMITS.text) throw new Error(`The feedback has more than ${LIMITS.text} characters. Make it shorter, then send it again.`);
   if (r.conversation !== undefined && Buffer.byteLength(r.conversation) > LIMITS.conversation)
     throw new Error("The conversation is larger than 1 MB. Do not attach the conversation, then send it again.");
+  if (r.diagnostics !== undefined && Buffer.byteLength(r.diagnostics) > LIMITS.diagnostics)
+    throw new Error("The diagnostics are larger than 256 KB. Do not attach the raw stream, then send it again.");
   if (r.contact !== undefined && (r.contact.length > LIMITS.contact || !NETID.test(r.contact)))
     throw new Error("The NetID is not correct. Do not allow contact, then send it again.");
   if (r.screenshot !== undefined && Buffer.from(r.screenshot, "base64").length > LIMITS.screenshot)
@@ -48,6 +51,7 @@ export function buildReport(r: { app: App; kind: Kind; text: string; error?: str
     ...(r.conversation ? { conversation: r.conversation } : {}),
     ...(r.contact ? { contact: r.contact } : {}),
     ...(r.screenshot ? { screenshot: r.screenshot } : {}),
+    ...(r.diagnostics ? { diagnostics: r.diagnostics } : {}),
   };
 }
 

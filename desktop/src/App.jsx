@@ -4,7 +4,7 @@ import logo from "./logo.png";
 import { FileIcon, FolderIcon } from "./icons.jsx";
 import { PlanCard, Widget } from "./widgets.jsx";
 import { isLocalUrl } from "../webapp.js";
-import { closeDialog, EDITOR_PREFIX, initialState, itemsFromMessages, notice, plain, reduce, resultText, toolSummary, WIDGET_PREFIX, widgetAnswer } from "./chat.js";
+import { closeDialog, EDITOR_PREFIX, explainError, initialState, itemsFromMessages, notice, plain, reduce, resultText, toolSummary, WIDGET_PREFIX, widgetAnswer } from "./chat.js";
 import { editors, isEditable, TextEditor } from "./editor.jsx";
 
 const api = window.catatui;
@@ -14,6 +14,15 @@ let PROJECT = "";
 // Model output can contain HTML. Show it as text, so a page in an answer cannot run or load anything.
 const escape = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 marked.use({ renderer: { html: ({ text }) => escape(text) } });
+
+// The time of the agent start and of the last event from catatui, for the "Working" timer and Help > Diagnostics.
+export const activity = { since: 0, last: 0 };
+// The errors in this window (app errors and model errors), for Help > Diagnostics.
+export const windowErrors = [];
+function noteError(text) {
+  windowErrors.push({ at: new Date().toISOString(), text });
+  if (windowErrors.length > 50) windowErrors.shift();
+}
 
 function reducer(state, action) {
   if (action.type === "local") return action.fn(state);
@@ -33,12 +42,20 @@ export function App() {
   const appError = (text, report) => {
     if (lastAppError.current.text === text && Date.now() - lastAppError.current.at < 10_000) return;
     lastAppError.current = { text, at: Date.now() };
+    noteError(report?.text ? `${text}\n${report.text}` : text);
     local((s) => notice(s, "error", text, { report }));
   };
 
   useEffect(() => {
     const offs = [
-      api.onEvent((rec) => dispatch({ type: "event", rec })),
+      api.onEvent((rec) => {
+        const now = Date.now();
+        if (rec.type === "agent_start") activity.since = now;
+        activity.last = now;
+        if (rec.type === "message_end" && rec.message?.stopReason === "error") noteError(`Model error: ${rec.message.errorMessage ?? "(no text)"}`);
+        if (rec.type === "extension_error") noteError(`Extension error (${rec.event}): ${rec.error}`);
+        dispatch({ type: "event", rec });
+      }),
       api.onStderr((t) => setLog((l) => (l + t).slice(-20_000))),
       api.onExit(({ code }) => local((s) => notice({ ...s, busy: false }, "error", `catatui stopped (exit code ${code}). Close the app and open it again.`, { report: { crash: true } }))),
       // App errors: a notice with "Report this error". Nothing opens and nothing is sent automatically.
@@ -253,6 +270,10 @@ export function App() {
     // pi refuses a prompt while a compaction runs. A compaction while idle (idle-compact.ts) is not
     // necessary when the student is back, so stop it first. The context stays as it was.
     if (state.status["idle-compact"] && !text.startsWith("/")) await api.command({ type: "abort" });
+    // A compaction for a model change (idle-compact.ts) is necessary: the chat does not fit the new model. Wait for it.
+    if (state.status["switch-compact"] && !text.startsWith("/")) {
+      for (let i = 0; i < 600 && (await api.command({ type: "get_state" })).data?.isCompacting; i++) await new Promise((ok) => setTimeout(ok, 500));
+    }
     const r = await api.command(cmd);
     if (!r.success) local((s) => notice({ ...s, queued: queue ? s.queued.filter((q) => q !== text) : s.queued }, "error", r.error ?? "catatui did not accept the message."));
     if (text.startsWith("/model")) refreshModel();
@@ -479,6 +500,7 @@ export function App() {
   // The feedback form (Help > Send Feedback, and Report this error). main.js takes the screenshot before the form
   // is drawn, and keeps the data. ts: for a model error, the answer where the conversation stops.
   const [feedbackForm, setFeedbackForm] = useState(undefined);
+  const [diagnostics, setDiagnostics] = useState(false);
   async function openFeedback(kind, ts, err) {
     if (feedbackForm) return;
     const d = await api.feedbackOpen(kind, ts, err);
@@ -517,6 +539,7 @@ export function App() {
       case "option": return send(`/mode ${rest[0]} ${rest[1]}`);
       case "help": return send("/help");
       case "feedback": return openFeedback("feedback");
+      case "diagnostics": return setDiagnostics(true);
       case "next-area": return moveArea(1);
       case "prev-area": return moveArea(-1);
       case "sign-out": return signOut();
@@ -654,6 +677,7 @@ export function App() {
 
       {settingsOpen && <SettingsWindow onClose={() => setSettingsOpen(false)} />}
       {feedbackForm && <FeedbackForm data={feedbackForm} onClose={() => setFeedbackForm(undefined)} />}
+      {diagnostics && <Diagnostics model={model} log={log} onClose={() => setDiagnostics(false)} />}
       {history && <HistoryWindow info={info} onClose={() => setHistory(false)} onOpen={(s) => { setHistory(false); openAnySession(s); }} onDeleted={afterDelete} />}
       {linking && <LinkProject code={info.project?.split(/[\\/]/).pop()} onCancel={() => setLinking(false)}
         onPick={async (p) => { setLinking(false); await api.linkClassProject(p); setLinkTick((t) => t + 1); }} />}
@@ -1904,6 +1928,14 @@ function SettingsWindow({ onClose }) {
               <p className="muted">While you type, a fast model shows the next words in gray. Press Tab to accept them, or Escape to hide them. Each pause in typing sends one request to CatChat.</p>
             </section>
             <section>
+              <h3>Request timing</h3>
+              <label className="settings-check">
+                <input type="checkbox" checked={!!s.shareTimings} onChange={(e) => save("shareTimings", e.target.checked)} />
+                <span>Share request timing with the course staff</span>
+              </label>
+              <p className="muted">catai sends the time and the result of each model request, so the staff can find slow or stopped models. It sends no messages, no files, and no NetID.</p>
+            </section>
+            <section>
               <h3>Compaction while idle</h3>
               <label className="settings-check">
                 <input type="checkbox" checked={idle.enabled} onChange={(e) => setIdle({ enabled: e.target.checked })} />
@@ -2722,7 +2754,7 @@ function Chat({ items, busy, onShowChanges, changed, scrollTick, fileTick, resum
           </div>
         );
       })}
-      {busy && <div className="working">Working<Dots /></div>}
+      {busy && <Working toolRunning={items.some((it) => it.kind === "tool" && it.running)} />}
       {queued?.length > 0 && (
         <div className="queued">
           {queued.map((q, i) => <div key={i} className="msg user queued-msg">{q.startsWith(FILE_PREFIX) ? shortText(q) : q}</div>)}
@@ -2893,7 +2925,7 @@ function Item({ it, onShowChanges, changed, fileTick, widgets, onWidgetAnswer, o
       )}
       {it.error && (it.error === "Stopped." || !onReport ? <div className="notice error">{it.error}</div> : (
         <div className="notice-row">
-          <div className="notice error">{it.error}</div>
+          <ModelError text={it.error} />
           <ReportButton onClick={() => onReport({ text: `Model or server error${model ? ` (model ${model})` : ""}:\n${it.error}` }, it.ts)} />
         </div>
       ))}
@@ -2912,6 +2944,9 @@ export function FeedbackForm({ data, onClose }) {
   const [conv, setConv] = useState(false);
   const [shot, setShot] = useState(false);
   const [contact, setContact] = useState(false);
+  // The request log has no text, so it is ticked at the start. The raw stream has model output, so it is not.
+  const [reqLog, setReqLog] = useState(!!data.requestLog);
+  const [raw, setRaw] = useState(false);
   const [show, setShow] = useState(data.trace ? "error" : data.conversation ? "conversation" : data.screenshot ? "screenshot" : undefined);
   const [expanded, setExpanded] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -2921,7 +2956,7 @@ export function FeedbackForm({ data, onClose }) {
   const send = async () => {
     setBusy(true);
     setError("");
-    const r = await api.feedbackSend({ text, conversation: conv, screenshot: shot, contact });
+    const r = await api.feedbackSend({ text, conversation: conv, screenshot: shot, contact, requestLog: reqLog, samples: raw });
     setBusy(false);
     // A failed send keeps the text, so the student can try again.
     if (r.error) setError(r.error); else setSent(r.id);
@@ -2950,6 +2985,14 @@ export function FeedbackForm({ data, onClose }) {
                 <div className="feedback-check"><label><input type="checkbox" checked={shot} disabled={busy} onChange={(e) => { setShot(e.target.checked); if (e.target.checked) setShow("screenshot"); }} />
                   Attach a screenshot of this window</label> <button type="button" className="btn small" onClick={() => setShow("screenshot")}>Preview</button></div>
               )}
+              {data.requestLog && (
+                <div className="feedback-check"><label><input type="checkbox" checked={reqLog} disabled={busy} onChange={(e) => { setReqLog(e.target.checked); if (e.target.checked) setShow("requests"); }} />
+                  Attach the request log (timing only, no messages)</label> <button type="button" className="btn small" onClick={() => setShow("requests")}>Preview</button></div>
+              )}
+              {data.samples && (
+                <div className="feedback-check"><label><input type="checkbox" checked={raw} disabled={busy} onChange={(e) => { setRaw(e.target.checked); if (e.target.checked) setShow("raw"); }} />
+                  Attach the raw stream of the last requests (has model output)</label> <button type="button" className="btn small" onClick={() => setShow("raw")}>Preview</button></div>
+              )}
               {data.netid && (
                 <div className="feedback-check"><label><input type="checkbox" checked={contact} disabled={busy} onChange={(e) => setContact(e.target.checked)} />
                   You can contact me (NetID: {data.netid})</label></div>
@@ -2958,8 +3001,9 @@ export function FeedbackForm({ data, onClose }) {
               {error && <p className="error">{error}</p>}
             </div>
             {show && (
-              <div className="feedback-preview" aria-label={show === "error" ? "Error preview" : show === "conversation" ? "Conversation preview" : "Screenshot preview"}>
-                {show === "error" ? <pre className="feedback-trace">{data.trace}</pre> : show === "conversation" ? <>
+              <div className="feedback-preview" aria-label={show === "error" ? "Error preview" : show === "requests" ? "Request log preview" : show === "raw" ? "Raw stream preview" : show === "conversation" ? "Conversation preview" : "Screenshot preview"}>
+                {show === "error" ? <pre className="feedback-trace">{data.trace}</pre> : show === "requests" ? <pre className="feedback-trace">{data.requestLog}</pre>
+                  : show === "raw" ? <pre className="feedback-trace">{data.samples}</pre> : show === "conversation" ? <>
                   <pre>{preview}</pre>
                   {lines.length > 30 && <button type="button" className="btn small" onClick={() => setExpanded((v) => !v)}>{expanded ? "Show less" : `Show all (${lines.length} lines)`}</button>}
                 </> : <img src={data.screenshot} alt="Screenshot of this window" />}
@@ -3135,6 +3179,165 @@ function Composer({ busy, onSend, onStop, editorText, clearEditorText, canUndo, 
 
 // ".", "..", "...", "." again: the model is still working.
 const Dots = () => <span className="dots" aria-hidden="true">...</span>;
+
+// A model error in plain words, with the full text under "Details". explainError (chat.js) knows the CatChat errors.
+function ModelError({ text }) {
+  const plainText = explainError(text);
+  if (!plainText) return <div className="notice error">{text}</div>;
+  return (
+    <div className="notice error">
+      <div>{plainText}</div>
+      <details className="error-details"><summary>Details</summary><pre>{text}</pre></details>
+    </div>
+  );
+}
+
+// A re-render each second while the component shows.
+function useTick(ms = 1000) {
+  const [, setT] = useState(0);
+  useEffect(() => { const id = setInterval(() => setT((t) => t + 1), ms); return () => clearInterval(id); }, [ms]);
+}
+const clock = (ms) => { const s = Math.max(0, Math.round(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
+
+// "Working 0:42". If catatui sends nothing for 20 seconds, say so: the model is slow, or the stream stopped.
+// The student can then use Stop, or Help > Diagnostics. A running tool sends no events, so then there is no warning.
+// After RETRY_MS with no data, "Stop and Retry" stops the request and asks the model to continue.
+const QUIET_MS = 20_000;
+const RETRY_MS = 120_000;
+export const RETRY_PROMPT = "Continue. Your last answer stopped before it was complete.";
+function Working({ toolRunning }) {
+  useTick();
+  const [retrying, setRetrying] = useState(false);
+  const now = Date.now();
+  const quiet = activity.last ? now - activity.last : 0;
+  const retry = async () => {
+    setRetrying(true);
+    await api.command({ type: "abort" });
+    // Wait until pi stops, else pi queues the prompt.
+    for (let i = 0; i < 40 && (await api.command({ type: "get_state" })).data?.isStreaming; i++) await new Promise((ok) => setTimeout(ok, 250));
+    await api.command({ type: "prompt", message: RETRY_PROMPT });
+    setRetrying(false);
+  };
+  return (
+    <div className="working">Working{activity.since ? ` ${clock(now - activity.since)}` : ""}<Dots />
+      {quiet >= QUIET_MS && !toolRunning && <span className="working-quiet"> No data from the model for {clock(quiet)}. The model can be busy. To stop, use Stop. For details, use Help &gt; Diagnostics.</span>}
+      {quiet >= RETRY_MS && !toolRunning && (
+        <span className="working-retry">The model stopped sending. <button className="btn small" disabled={retrying} onClick={retry}>{retrying ? "Retrying..." : "Stop and Retry"}</button></span>
+      )}
+    </div>
+  );
+}
+
+const ms = (v) => (v == null ? "" : v >= 10_000 ? `${(v / 1000).toFixed(0)} s` : v >= 1000 ? `${(v / 1000).toFixed(1)} s` : `${v} ms`);
+const num = (v) => (v == null ? "" : v >= 10_000 ? `${Math.round(v / 1000)}k` : String(v));
+const rawThinking = (r) => Object.entries(r.fields ?? {}).filter(([k]) => k.startsWith("reasoning")).reduce((n, [, v]) => n + v, 0);
+// A request with a problem: an error, a long stop in the stream, or thinking from the server that the screen did not get.
+function requestFlag(r) {
+  if (r.error || (r.status && r.status >= 400)) return "bad";
+  if (r.maxGapMs >= 20_000 || (rawThinking(r) > 200 && r.uiThinkingChars < rawThinking(r) / 2)) return "warn";
+  return "";
+}
+const samplesText = (samples) => samples.map((s) => [`== ${s.t} id=${s.id} model=${s.model}`, ...s.first,
+  ...(s.dropped ? [`... ${s.dropped} chunks not kept ...`] : []), ...s.last].join("\n")).join("\n\n");
+// The same line as requestLine in src/catatui/diag.ts.
+function requestText(r) {
+  const f = Object.entries(r.fields ?? {}).map(([k, v]) => `${k}=${v}`).join(" ");
+  return `${r.t} id=${r.id ?? "-"} ${r.live ? "RUNNING " : ""}model=${r.model} status=${r.status ?? "-"} max_tokens=${r.maxTokens} payload=${r.payloadKB}KB msgs=${r.messages} ` +
+    `ttfb=${r.ttfbMs ?? "-"} first=${r.firstChunkMs ?? "-"} thinking@${r.firstThinkingMs ?? "-"} text@${r.firstTextMs ?? "-"} total=${r.durationMs ?? "-"} ` +
+    `chunks=${r.chunks} maxGap=${r.maxGapMs} ${f} tools=${r.toolCallDeltas} ui_thinking=${r.uiThinkingChars} ui_text=${r.uiTextChars} ` +
+    `finish=${r.finish ?? "-"} tokens=${r.promptTokens ?? "-"}/${r.completionTokens ?? "-"} stop=${r.stopReason ?? "-"}${r.error ? ` error=${r.error}` : ""}`;
+}
+
+// Help > Diagnostics: the model requests (reqlog.ts), the errors, and a network test. See src/md/features/diagnostics.md.
+// "Copy all" puts a text report on the clipboard, for a message to the course staff. It has no message text.
+function Diagnostics({ model, log, onClose }) {
+  const [tab, setTab] = useState("requests");
+  const [data, setData] = useState({ requests: [], live: [], mainErrors: [] });
+  const [net, setNet] = useState(undefined);
+  const [testing, setTesting] = useState(false);
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    let on = true;
+    const read = async () => { const d = await api.diagRead(); if (on) setData(d); };
+    read();
+    const id = setInterval(read, 1000);
+    return () => { on = false; clearInterval(id); };
+  }, []);
+  const rows = [...data.live, ...data.requests.slice().reverse()];
+  const errors = [...windowErrors.map((e) => ({ ...e, from: "window" })), ...(data.mainErrors ?? []).map((e) => ({ ...e, from: "app" }))]
+    .sort((a, b) => (a.at < b.at ? 1 : -1));
+  const test = async () => { setTesting(true); setNet(await api.diagNetwork(model?.id)); setTesting(false); };
+  const report = () => [
+    `catai diagnostics ${new Date().toISOString()}`, `model: ${model?.id ?? "-"}`, `log folder: ${data.dir}`, "",
+    "== Requests (newest first) ==", ...rows.slice(0, 50).map(requestText), "",
+    "== Network ==", ...(net?.results ?? []).map((r) => `${r.label}: ${r.ms} ms ${r.status ?? ""} ${r.error ?? r.note ?? ""}`), net?.error ?? "", "",
+    "== Raw stream ==", samplesText(data.samples ?? []), "",
+    "== Errors ==", ...errors.map((e) => `${e.at} [${e.from}] ${e.text}`), data.crash ? `last crash: ${data.crash}` : "", "",
+    "== catatui stderr (last lines) ==", log.split("\n").slice(-40).join("\n"),
+  ].join("\n");
+  const copy = async () => { await navigator.clipboard.writeText(report()); setCopied(true); setTimeout(() => setCopied(false), 2000); };
+  return (
+    <div className="overlay" onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); onClose(); } }}>
+      <div className="window diagnostics" role="dialog" aria-modal="true" aria-label="Diagnostics">
+        <div className="window-title"><img src={logo} alt="" /><span>Diagnostics</span></div>
+        <div className="diag-tabs" role="tablist">
+          {[["requests", `Requests (${rows.length})`], ["errors", `Errors (${errors.length})`], ["network", "Network"], ["raw", "Raw stream"], ["stderr", "catatui output"]].map(([k, label]) => (
+            <button key={k} role="tab" aria-selected={tab === k} className={`btn small${tab === k ? " primary" : ""}`} onClick={() => setTab(k)}>{label}</button>
+          ))}
+        </div>
+        <div className="window-body diag-body">
+          {tab === "requests" && (rows.length === 0 ? <p>No model requests yet. Send a message, then look again.</p> : (
+            <table className="diag-table">
+              <thead><tr><th>Start</th><th title="X-Catai-Request-Id: give it to the CatChat staff to find the request">ID</th><th>Model</th><th>Status</th><th title="Time to the HTTP answer">Answer</th><th title="Time to the first chunk">First</th><th>Total</th><th title="The longest time with no chunk">Max gap</th><th>Chunks</th><th title="Thinking characters: from the server / on the screen">Thinking</th><th>Text</th><th>Max tokens</th><th>Result</th></tr></thead>
+              <tbody>
+                {rows.map((r, i) => (
+                  <tr key={i} className={`${requestFlag(r)}${r.live ? " live" : ""}`} title={requestText(r)}>
+                    <td>{new Date(r.t).toLocaleTimeString()}</td><td className="diag-id">{r.id ?? ""}</td><td>{r.model}</td><td>{r.status ?? (r.live ? "..." : "")}</td>
+                    <td>{ms(r.ttfbMs)}</td><td>{ms(r.firstChunkMs)}</td><td>{ms(r.durationMs)}</td><td>{ms(r.maxGapMs)}{r.live && r.gapMs >= 5000 ? ` (now ${ms(r.gapMs)})` : ""}</td><td>{r.chunks}</td>
+                    <td>{num(rawThinking(r))} / {num(r.uiThinkingChars)}</td><td>{num(r.fields?.content ?? 0)}</td><td>{num(r.maxTokens)}</td>
+                    <td className="diag-result">{r.live ? "Running" : r.error ? r.error.slice(0, 160) : `${r.stopReason ?? ""}${r.finish ? ` (${r.finish})` : ""}`}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ))}
+          {tab === "errors" && (errors.length === 0 && !data.crash ? <p>No errors since catai started.</p> : (
+            <div className="diag-errors">
+              {data.crash && <pre className="notice error">{data.crash}</pre>}
+              {errors.map((e, i) => <pre key={i} className="notice error">{new Date(e.at).toLocaleTimeString()} [{e.from}] {e.text}</pre>)}
+            </div>
+          ))}
+          {tab === "network" && (
+            <div className="diag-net">
+              <p>The test gets the model list 3 times, then asks {model?.id ?? "the model"} for a 1-token answer. The 1-token time includes the wait on the model server.</p>
+              <div><button className="btn primary" onClick={test} disabled={testing}>{testing ? "Testing..." : "Test the connection"}</button></div>
+              {net?.error && <p className="error">{net.error}</p>}
+              {net?.results && (
+                <table className="diag-table"><tbody>
+                  {net.results.map((r, i) => <tr key={i} className={r.error || r.status >= 400 ? "bad" : r.ms > 5000 ? "warn" : ""}><td>{r.label}</td><td>{ms(r.ms)}</td><td>{r.status ?? ""}</td><td className="diag-result">{r.error ?? r.note}</td></tr>)}
+                </tbody></table>
+              )}
+              {net?.api && <p className="muted small">Server: {net.api}</p>}
+            </div>
+          )}
+          {tab === "raw" && (
+            <div className="diag-net">
+              <p>The first and the last 20 raw chunks from CatChat for the last 5 requests. They contain the model output. They stay on this computer, unless you attach them to a report.</p>
+              <pre className="feedback-trace diag-stderr">{samplesText(data.samples ?? []) || "(no requests yet)"}</pre>
+            </div>
+          )}
+          {tab === "stderr" && <pre className="feedback-trace diag-stderr">{log || "(no output)"}</pre>}
+        </div>
+        <div className="window-buttons">
+          <button className="btn" onClick={() => api.diagOpenFolder()}>Open the Log Folder</button>
+          <span className="spacer" />
+          <button className="btn" onClick={copy}>{copied ? "Copied" : "Copy All"}</button>
+          <button className="btn primary default" autoFocus onClick={onClose}>Close</button>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 // The text of the last answer, for the suggestions (the student often answers it).
 function lastAssistantText(items) {

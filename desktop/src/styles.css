@@ -1135,3 +1135,26 @@ body.resizing webview { pointer-events: none; }
 .feedback-trace { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 .error-screen-buttons { display: flex; gap: .6rem; }
 .feedback-check .btn { flex: none; white-space: nowrap; }
+
+/* Help > Diagnostics (App.jsx Diagnostics) */
+.working-quiet { display: block; color: var(--warn); margin-top: .2rem; }
+.window.diagnostics { width: min(84rem, 100%); height: min(46rem, 100%); }
+.diag-tabs { display: flex; gap: .4rem; padding: .6rem 1rem 0; }
+.diag-body { flex: 1; overflow: auto; }
+.diag-table { border-collapse: collapse; font-size: .8rem; width: 100%; }
+.diag-table th, .diag-table td { text-align: left; padding: .2rem .45rem; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.diag-table th { position: sticky; top: 0; background: var(--panel); }
+.diag-table td.diag-result { white-space: normal; min-width: 14rem; }
+.diag-table tr.bad td { color: var(--err); }
+.diag-table tr.warn td { color: var(--warn); }
+.diag-table tr.live td { font-style: italic; }
+.diag-errors { display: flex; flex-direction: column; gap: .4rem; }
+.diag-errors pre { white-space: pre-wrap; margin: 0; }
+.diag-net { display: flex; flex-direction: column; gap: .6rem; }
+.diag-stderr { white-space: pre-wrap; margin: 0; }
+.working-retry { display: block; margin-top: .3rem; color: var(--warn); }
+.working-retry .btn { margin-left: .4rem; }
+.diag-table td.diag-id { font-family: ui-monospace, monospace; font-size: .75rem; }
+.error-details { margin-top: .35rem; }
+.error-details summary { cursor: pointer; font-size: .85rem; }
+.error-details pre { white-space: pre-wrap; margin: .3rem 0 0; font-size: .8rem; }

@@ -9,6 +9,7 @@ catatui compacts the context when the student is away, so the next prompt does n
 - During the compaction, the status `idle-compact` is "Compacting while idle...". After it, a notice gives the context percent before and after.
 - If the compaction stops, or there is nothing to compact, there is no notice. Other errors show a notice.
 - After a compaction, pi does not know the token count until the next response. So the timer does not compact again.
+- A change to a model with a smaller context window: if the context is more than 75% of the new window (`switchLimit`), catatui compacts at once. The status `switch-compact` is "Compacting for the new model...". The desktop app waits for this compaction before it sends a prompt. The idle setting does not apply to it.
 
 ## Setting
 
