@@ -5,6 +5,7 @@ import 'package:catai/app_state.dart';
 import 'package:catai/auth.dart';
 import 'package:catai/chat_screen.dart';
 import 'package:catai/chats.dart';
+import 'package:catai/demo_tools.dart';
 import 'package:catai/main.dart';
 import 'package:catai/sign_in_screen.dart';
 import 'package:catai/theme.dart';
@@ -478,6 +479,18 @@ void main() {
     app.busy = false;
   });
 
+  testWidgets('the drawer has Settings, with About and Diagnostics', (tester) async {
+    await start(tester);
+    await tester.tap(find.byTooltip('Open navigation menu'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Settings'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ChatDrawer), findsNothing);
+    expect(find.text('About'), findsOneWidget);
+    expect(find.text('Advanced'), findsOneWidget);
+    expect(find.text('See why CatChat does not answer'), findsOneWidget);
+  });
+
   testWidgets('the chat menu in the drawer deletes a chat', (tester) async {
     await start(tester);
     await ask(tester, 'Who is the MSU mascot?');
@@ -586,10 +599,12 @@ void main() {
 
     app = AppState(secrets: MemorySecrets(), store: ChatStore(dir), client: app.client, demo: true);
     await start(tester);
-    expect(find.text('DEMO'), findsOneWidget);
+    // The badge of the top bar, and the badge of the Today card.
+    expect(find.text('Hello, Alex'), findsOneWidget);
+    expect(find.text('DEMO'), findsNWidgets(2));
     expect(find.text('Demo: the student data is mock data.'), findsOneWidget);
-    // The starter prompts are the seven demo questions. A tap puts the full question in the message box.
-    expect(find.byType(ActionChip), findsNWidgets(7));
+    // The starter prompts are the demo questions. A tap puts the full question in the message box.
+    expect(find.byType(ActionChip), findsNWidgets(demoQuestions.length));
     expect(find.text('Quiz me'), findsNothing);
     await tester.tap(find.text('Spring CS classes'));
     await tester.pump();
@@ -598,7 +613,7 @@ void main() {
     await shot(tester, 'demo-empty');
     await tester.tap(find.byTooltip('Open navigation menu'));
     await tester.pumpAndSettle();
-    expect(find.text('DEMO'), findsNWidgets(2));
+    expect(find.text('DEMO'), findsNWidgets(3));
   });
 
   testWidgets('an answer shows a row for each mock tool that the model called', (tester) async {

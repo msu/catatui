@@ -17,7 +17,9 @@ import 'demo_tools.dart';
 import 'demo_widgets.dart';
 import 'feedback.dart';
 import 'markdown.dart';
+import 'settings_screen.dart';
 import 'sign_in_screen.dart';
+import 'today_card.dart';
 import 'voice.dart';
 
 class ChatScreen extends StatefulWidget {
@@ -41,7 +43,14 @@ class _ChatScreenState extends State<ChatScreen> {
   final _scaffold = GlobalKey<ScaffoldState>();
   bool _drawerOpen = false;
   // The system can end the app in the background with no warning, so the open chat is saved when the app leaves the front.
-  late final _lifecycle = AppLifecycleListener(onInactive: () => app.saveNow(), onPause: () => app.saveNow(), onResume: () => app.refreshModelsIfMissing());
+  late final _lifecycle = AppLifecycleListener(
+    onInactive: () => app.saveNow(),
+    onPause: () {
+      app.leftFront();
+      app.saveNow();
+    },
+    onResume: () => app.refreshModelsIfMissing(),
+  );
 
   AppState get app => widget.app;
 
@@ -165,7 +174,8 @@ class _ChatScreenState extends State<ChatScreen> {
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Image.asset('assets/logo.png', height: 96, semanticLabel: 'catai logo'),
+                            if (app.demo) ...[TodayCard(tools: app.demoTools!, onAsk: _start), const SizedBox(height: 16)],
+                            Image.asset('assets/logo.png', height: app.demo ? 56 : 96, semanticLabel: 'catai logo'),
                             const SizedBox(height: 12),
                             Text('Ask CatChat a question.', style: theme.textTheme.titleMedium),
                             if (app.demo) ...[const SizedBox(height: 6), Text('Demo: the student data is mock data.', style: theme.textTheme.bodySmall)],
@@ -672,6 +682,14 @@ class _ChatDrawerState extends State<ChatDrawer> {
               ),
             ),
             const Divider(height: 1),
+            ListTile(
+              leading: const Icon(Icons.settings_outlined),
+              title: const Text('Settings'),
+              onTap: () {
+                final navigator = Navigator.of(context)..pop();
+                navigator.push(MaterialPageRoute<void>(builder: (_) => SettingsScreen(app: app)));
+              },
+            ),
             ListTile(
               leading: const Icon(Icons.flag_outlined),
               title: const Text('Report a Problem'),

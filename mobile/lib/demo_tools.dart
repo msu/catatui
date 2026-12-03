@@ -25,6 +25,11 @@ const demoSystemPrompt =
     'Today is $demoWeekday, $demoToday. Each date in the tool results has its weekday in a field that ends in "_weekday": use it, and do not calculate weekdays. "This fall" is Fall 2026 (the current term). "Next spring" is Spring 2027.\n\n'
     'For a question about classes, sections, professors, course outlines, a vet school, formal verification, '
     'research labs, clubs, or campus activities, call a tool first. Use only the data from the tools for such facts. '
+    'The same for work that is due, deadlines, the bill, registration, holds, scholarships, dining, CatCash, buses, parking, '
+    'opening hours, and tutoring: call the tool. Never give a date, a time, or an amount of money that is not in a tool result. '
+    'For money, registration and scholarship answers, name the MSU office from the tool result as the place to confirm it.\n'
+    'If the student has trouble with food, money, housing, stress, or safety, call basic_needs and give the places from it, in a kind and short answer. '
+    'If the student may be in danger or writes about self-harm, give the "if_in_danger" line of basic_needs first.\n'
     'If the tools do not have the data, say so. Do not invent professors, times, requirements, or events.\n'
     'Use the names of people. For a person whose pronouns you do not know, use they.\n'
     'Copy course codes, names, and numbers exactly from the tool results (for example "PHSX 220", not "PHYSX 220").\n\n'
@@ -43,7 +48,18 @@ const demoQuestions = <String, String>{
   'Vet school': 'I want to get into vet school. What does Cascade Ridge College of Veterinary Medicine require, and what classes here can help me become a qualified applicant?',
   'Formal verification': 'What classes and labs can I join that will help my career in formal verification?',
   'Campus activities': 'What activities are happening at Montana State this week?',
+  'Due this week': 'What is due this week?',
+  'Deadlines': 'What deadlines are coming up for me?',
+  'Lunch now': 'What is open for lunch now, and what is my CatCash balance?',
+  'Tutoring for M 221': 'Where can I get help with M 221 today?',
 };
+
+// The questions of the Today card on the empty chat (demo mode).
+const todayQuestions = (
+  due: 'What is due this week?',
+  deadlines: 'What deadlines are coming up for me?',
+  dining: 'What is open for lunch now, and what is my CatCash balance?',
+);
 
 Map<String, dynamic> _tool(String name, String description, [Map<String, dynamic> properties = const {}]) => {
   'type': 'function',
@@ -152,6 +168,52 @@ class DemoTools {
     _tool('campus_activities', 'Activities at Montana State (mock): events with date, time, place, and cost; student clubs; and recreation.', {
       'category': {'type': 'string', 'description': 'One of: Social, Career, Athletics, Outdoors, Academic, Campus, Clubs, Arts, Recreation. Empty: all.'},
     }),
+    _tool(
+      'due_this_week',
+      'The student\'s assignments, quizzes and exams (mock, from Canvas) that are late or due in the next 7 days, with the class, the due date and the points.',
+    ),
+    _tool(
+      'my_deadlines',
+      'The dates that matter for this student in the next months (mock): registration, money, parking, and term dates. "mine" is true for a date with something that the student must do.',
+    ),
+    _tool(
+      'bill_status',
+      'The student\'s bill (mock): the amount, the due date, the expected financial aid, and if the bill is confirmed. At MSU each student must confirm the bill each term, also with a zero balance.',
+    ),
+    _tool(
+      'registration_status',
+      'Registration for next term (mock): when the student\'s window opens and why, the advisor PIN, holds that stop registration, and the steps.',
+    ),
+    _tool(
+      'scholarship_status',
+      'The student\'s WUE scholarship (mock): the rules to keep it (GPA, credits a year), where the student stands, and the FAFSA and scholarship dates.',
+    ),
+    _tool(
+      'dining',
+      'Dining at MSU (sample data): the dining halls and cafes with today\'s hours and menus, and the student\'s meal plan and CatCash balance.',
+      {
+        'place': {'type': 'string', 'description': 'A part of the name of one place, for example "Miller". Empty: all places.'},
+      },
+    ),
+    _tool(
+      'campus_hours',
+      'Opening hours today and this week (sample data) of the library, the recreation center, Student Health, the UIT Service Desk, and the student success center. With study rooms and how busy the recreation center is.',
+      {
+        'place': {'type': 'string', 'description': 'A part of the name, for example "library". Empty: all places.'},
+      },
+    ),
+    _tool('getting_around', 'The next Streamline buses from campus, and parking: the student\'s permit, open spaces by lot, and permit dates (sample data).'),
+    _tool(
+      'tutoring_help',
+      'Where the student can get free help with a class (sample data): SmartyCats tutoring, the Math and Stat Center, the Writing Center, with place, hours and today\'s drop-in times.',
+      {
+        'course': {'type': 'string', 'description': 'A course code, for example "M 221". Empty: all help centers.'},
+      },
+    ),
+    _tool(
+      'basic_needs',
+      'Help at MSU for food, money, stress, a crisis, a disability, or safety: the place, hours and phone for each, and the line to give first when the student may be in danger.',
+    ),
   ];
 
   // One mock data file, for example "classes". The Classes screen reads it too.
@@ -223,6 +285,36 @@ class DemoTools {
         case 'student_profile':
           final data = Map<String, dynamic>.of(await file('profile'))..remove('mock_note');
           return ToolResult('student profile', _text(data));
+        case 'due_this_week':
+          return ToolResult('work due this week', _text(await dueThisWeek()));
+        case 'my_deadlines':
+          final data = await file('services');
+          return ToolResult('deadlines', _text({'today': data['today'], 'deadlines': data['deadlines']}));
+        case 'bill_status':
+          return ToolResult('bill', _text((await file('services'))['bill']));
+        case 'registration_status':
+          return ToolResult('registration', _text((await file('services'))['registration']));
+        case 'scholarship_status':
+          return ToolResult('scholarship', _text((await file('services'))['scholarship']));
+        case 'dining':
+          final dining = (await file('campus'))['dining'] as Map<String, dynamic>;
+          final place = _arg(args, 'place');
+          return ToolResult(
+            place.isEmpty ? 'dining' : 'dining ($place)',
+            _text({...dining, 'halls': _named(dining['halls'], 'name', place), 'retail': _named(dining['retail'], 'name', place)}),
+          );
+        case 'campus_hours':
+          final place = _arg(args, 'place');
+          return ToolResult(
+            place.isEmpty ? 'campus hours' : 'hours ($place)',
+            _text({'today': demoToday, 'hours': _named((await file('campus'))['hours'], 'place', place)}),
+          );
+        case 'getting_around':
+          return ToolResult('buses and parking', _text((await file('campus'))['getting_around']));
+        case 'tutoring_help':
+          return await _tutoring(_arg(args, 'course'));
+        case 'basic_needs':
+          return ToolResult('help at MSU', _text((await file('campus'))['basic_needs']));
       }
       return ToolResult(name, 'There is no tool with the name "$name".');
     } catch (e) {
@@ -256,6 +348,48 @@ class DemoTools {
       return ToolResult(label, _text({'result': 'No sections for these filters.', 'terms_in_the_catalog': all, 'hint': 'Try with fewer filters.'}));
     }
     return ToolResult(label, _text({'today': catalog['today'], 'terms': terms}));
+  }
+
+  // The rows whose name has the words. No words, or no row with them: all rows.
+  static List<dynamic> _named(Object? rows, String key, String words) {
+    final all = rows as List<dynamic>;
+    if (words.isEmpty) return all;
+    final found = [
+      for (final row in all)
+        if ('${(row as Map)[key]}'.toLowerCase().contains(words.toLowerCase())) row,
+    ];
+    return found.isEmpty ? all : found;
+  }
+
+  // The work that is late or due in the next 7 days. The Today card shows the count.
+  Future<Map<String, dynamic>> dueThisWeek() async {
+    final deadlines = (await file('classes'))['deadlines'] as Map<String, dynamic>;
+    final work = [
+      for (final w in (deadlines['work'] as List).cast<Map<String, dynamic>>())
+        if ((w['in_days'] as num) <= 7 && w['status'] != 'done' && w['status'] != 'graded' && w['status'] != 'submitted') w,
+    ];
+    return {'today': deadlines['today'], 'late': work.where((w) => (w['in_days'] as num) < 0).length, 'work': work};
+  }
+
+  Future<ToolResult> _tutoring(String course) async {
+    final centers = ((await file('campus'))['tutoring'] as List).cast<Map<String, dynamic>>();
+    if (course.isEmpty) return ToolResult('tutoring', _text({'help_centers': centers}));
+    final found = [
+      for (final c in centers)
+        if ((c['courses'] as List).any((k) => _norm('$k') == _norm(course))) c,
+    ];
+    final label = 'tutoring for ${course.toUpperCase()}';
+    if (found.isEmpty) {
+      return ToolResult(
+        label,
+        _text({
+          'result': 'No help center lists $course.',
+          'try': 'Ask the professor about office hours, or ask at the Allen Yarnell Center for Student Success.',
+          'help_centers': centers,
+        }),
+      );
+    }
+    return ToolResult(label, _text({'course': course, 'help_centers': found}));
   }
 
   Future<ToolResult> _activities(String category) async {

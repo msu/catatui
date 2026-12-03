@@ -20,6 +20,24 @@ class ApiError implements Exception {
   String toString() => message;
 }
 
+// The times of one chat request, for Diagnostics. It has no text of the student and no key.
+class RequestTrace {
+  RequestTrace(this.model);
+  final String model;
+  final _clock = Stopwatch()..start();
+
+  int get elapsedMs => _clock.elapsedMilliseconds;
+  // The HTTP status, and the time until the server answered with it.
+  int? status;
+  int? headersMs;
+  // The time until the first text of the answer.
+  int? firstTextMs;
+  // The number of the request at CatChat (x-litellm-call-id), so that MSU can find it in the server log.
+  String? callId;
+  int lines = 0;
+  bool timedOut = false;
+}
+
 class CatChat {
   CatChat(this.client, {this.chatTimeout = const Duration(minutes: 3)});
   final http.Client client;
@@ -43,7 +61,13 @@ class CatChat {
   // The answer, one part at a time: text parts, and at the end the tool calls of the model (if it made any).
   // To stop, cancel the subscription: this closes the connection at once.
   // The thinking of the model (reasoning_content) is not in the stream.
-  Stream<ChatEvent> chat({required String key, required String model, required List<Map<String, dynamic>> messages, List<Map<String, dynamic>>? tools}) {
+  Stream<ChatEvent> chat({
+    required String key,
+    required String model,
+    required List<Map<String, dynamic>> messages,
+    List<Map<String, dynamic>>? tools,
+    RequestTrace? trace,
+  }) {
     StreamSubscription<String>? lines;
     var cancelled = false;
     final calls = ToolCallParts();
@@ -61,6 +85,7 @@ class CatChat {
       idle?.cancel();
       idle = Timer(chatTimeout, () {
         if (cancelled || out.isClosed) return;
+        trace?.timedOut = true;
         cancelled = true;
         abortRequest();
         lines?.cancel();
@@ -83,6 +108,10 @@ class CatChat {
           ..headers.addAll(_headers(key))
           ..body = jsonEncode({'model': model, 'messages': messages, 'stream': true, if (tools != null && tools.isNotEmpty) 'tools': tools});
         final res = await client.send(req);
+        trace
+          ?..status = res.statusCode
+          ..headersMs = trace.elapsedMs
+          ..callId = res.headers['x-litellm-call-id'];
         if (cancelled) {
           res.stream.listen(null).cancel();
           return;
@@ -95,6 +124,7 @@ class CatChat {
             .listen(
               (line) {
                 wait();
+                trace?.lines++;
                 try {
                   calls.add(line);
                   final part = deltaFrom(line);
@@ -103,6 +133,7 @@ class CatChat {
                     lines?.cancel();
                     finish();
                   } else {
+                    trace?.firstTextMs ??= trace.elapsedMs;
                     out.add(TextEvent(part));
                   }
                 } catch (e, s) {

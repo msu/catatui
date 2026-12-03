@@ -11,6 +11,7 @@ import 'auth.dart';
 import 'chats.dart';
 import 'config.dart';
 import 'demo_tools.dart';
+import 'diagnostics.dart';
 import 'feedback.dart';
 import 'voice.dart';
 
@@ -34,8 +35,10 @@ class AppState extends ChangeNotifier {
     this.demo = demoBuild,
     AssetLoader? assets,
     ProblemLog? problems,
+    RequestLog? requests,
     Voice Function()? newVoice,
   }) : api = CatChat(client),
+       requests = requests ?? RequestLog(),
        newVoice = newVoice ?? PhoneVoice.new,
        problems = problems ?? ProblemLog(),
        demoTools = demo ? DemoTools(assets ?? rootBundle.loadString) : null;
@@ -67,6 +70,19 @@ class AppState extends ChangeNotifier {
   static const spokenNote =
       ' The student talks to you and hears your answer read aloud. Answer in one to three short sentences, in plain words. '
       'Do not use markdown, lists, tables, code or formulas.';
+
+  // The last chat requests, for Diagnostics (diagnostics.dart): times and results, no message text.
+  final RequestLog requests;
+  // The question that waits for its answer: its clock, its requests to CatChat, and what happened to it.
+  Stopwatch? _asked;
+  int? _firstTextMs;
+  final _traces = <RequestTrace>[];
+  bool _leftFront = false;
+
+  // The screen calls it when the app leaves the front: an answer that stops then has a known reason.
+  void leftFront() {
+    if (busy) _leftFront = true;
+  }
 
   // The errors that the app showed, and the saved reports of Report a Problem (feedback.dart).
   final ProblemLog problems;
@@ -148,6 +164,7 @@ class AppState extends ChangeNotifier {
     if (owner != null && await secrets.read('owner') == null) await secrets.write('owner', owner);
     chats = await store.list();
     await problems.load();
+    await requests.load();
     loaded = true;
     notifyListeners();
     if (credential != null) await refreshModels();
@@ -183,6 +200,7 @@ class AppState extends ChangeNotifier {
     await secrets.delete('owner');
     await store.clear();
     await problems.clear();
+    await requests.clear();
     chats = [];
     chat = Chat.create();
     models = [];
@@ -290,6 +308,10 @@ class AppState extends ChangeNotifier {
     chat.messages.add(answer);
     if (!chats.contains(chat)) chats.insert(0, chat);
     _answerMessage = answer;
+    _asked = Stopwatch()..start();
+    _firstTextMs = null;
+    _traces.clear();
+    _leftFront = false;
     busy = true;
     notifyListeners();
     // The question is on the phone at once: if the app ends during the answer, the chat is still there.
@@ -304,8 +326,10 @@ class AppState extends ChangeNotifier {
     final tools = demoTools;
     final start = answer.text.length;
     var calls = <ToolCall>[];
+    final trace = RequestTrace(model);
+    _traces.add(trace);
     _answer = api
-        .chat(key: key, model: model, messages: messages, tools: tools == null ? null : DemoTools.specs)
+        .chat(key: key, model: model, messages: messages, tools: tools == null ? null : DemoTools.specs, trace: trace)
         .listen(
           (event) {
             switch (event) {
@@ -313,6 +337,7 @@ class AppState extends ChangeNotifier {
                 // No empty lines at the start of an answer.
                 final joined = answer.text + text;
                 answer.text = joined.trim().isEmpty ? '' : (answer.text.trim().isEmpty ? joined.trimLeft() : joined);
+                if (answer.text.isNotEmpty) _firstTextMs ??= _asked?.elapsedMilliseconds;
                 notifyListeners();
               case ToolCallsEvent(calls: final asked):
                 calls = asked;
@@ -369,6 +394,7 @@ class AppState extends ChangeNotifier {
   Future<void> _finish(Object? e, {bool stopped = false}) async {
     final answer = _answerMessage;
     final finished = chat;
+    _logRequest(e, stopped: stopped, empty: answer != null && answer.text.isEmpty && answer.plan == null);
     _answer = null;
     _answerMessage = null;
     busy = false;
@@ -403,6 +429,46 @@ class AppState extends ChangeNotifier {
     notifyListeners();
     // The app started with no network: the answer shows that CatChat is there now, so get the model list.
     if (e == null && !stopped) refreshModelsIfMissing();
+  }
+
+  // One line in the request log for the question that ends now.
+  void _logRequest(Object? e, {required bool stopped, required bool empty}) {
+    final asked = _asked;
+    if (asked == null || _traces.isEmpty) return;
+    _asked = null;
+    final last = _traces.last;
+    final first = _firstTextMs;
+    final String result;
+    if (stopped) {
+      result = RequestResult.stopped;
+    } else if (last.timedOut) {
+      result = RequestResult.timedOut;
+    } else if (e != null || empty) {
+      result = RequestResult.failed;
+    } else {
+      result = first != null && first > RequestResult.slowAfter.inMilliseconds ? RequestResult.slow : RequestResult.answered;
+    }
+    final String? error;
+    if (e == null) {
+      error = empty && !stopped ? 'empty answer' : null;
+    } else if (e is ApiError) {
+      error = e.message;
+    } else {
+      error = e is Unauthorized ? 'the key was not accepted' : noConnection(e).message;
+    }
+    requests.add({
+      'time': stamp(DateTime.now()),
+      'model': last.model,
+      'result': result,
+      'total_ms': asked.elapsedMilliseconds,
+      'first_text_ms': ?first,
+      'headers_ms': ?_traces.first.headersMs,
+      'status': ?last.status,
+      'rounds': _traces.length,
+      'call': ?last.callId,
+      'error': ?error,
+      if (_leftFront) 'background': true,
+    });
   }
 
   // After a start with no network the app has no model list (the saved model still works for the chat).

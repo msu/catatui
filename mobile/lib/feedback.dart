@@ -14,6 +14,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'app_state.dart';
 import 'config.dart';
+import 'diagnostics.dart';
 
 // The recent errors of the app and the saved reports. With no file (the tests), all of it is in memory.
 class ProblemLog {
@@ -93,6 +94,10 @@ String problemReport({required AppState app, required String note, required Stri
     'Recent errors:',
     if (app.problems.errors.isEmpty) 'none',
     for (final e in app.problems.errors.reversed) '${e['time']} [${e['model']}] ${e['text']}',
+    '',
+    'Recent chats (times only, newest first):',
+    if (app.requests.entries.isEmpty) 'none',
+    for (final e in app.requests.entries.reversed.take(10)) requestLine(e),
     if (withChat) ...['', 'The chat:', app.chat.toMarkdown()],
   ];
   return lines.join('\n');
