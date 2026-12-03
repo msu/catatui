@@ -4,7 +4,7 @@ import 'dart:convert';
 import 'dart:io';
 
 class Message {
-  Message(this.role, this.text, {List<String>? lookups, this.plan, this.cut}) : lookups = lookups ?? [];
+  Message(this.role, this.text, {List<String>? lookups, this.plan, this.cut, this.model}) : lookups = lookups ?? [];
   final String role; // "user" or "assistant"
   String text;
   // Demo mode: one line for each mock tool that the model called for this answer, for example "catalog (Spring 2027, CSCI)".
@@ -17,15 +17,20 @@ class Message {
   // the screen, or the phone ended it), or "length" (the model reached its limit). The chat screen offers Continue.
   String? cut;
 
+  // The id of the model that wrote the answer. The chat screen shows its name under the answer.
+  String? model;
+
   // The message for CatChat.
   Map<String, dynamic> toJson() => {'role': role, 'content': text};
 
   // The message in the chat file.
-  Map<String, dynamic> toFile() => {...toJson(), if (lookups.isNotEmpty) 'lookups': lookups, 'plan': ?plan, 'cut': ?cut};
+  Map<String, dynamic> toFile() => {...toJson(), if (lookups.isNotEmpty) 'lookups': lookups, 'plan': ?plan, 'cut': ?cut, 'model': ?model};
 }
 
 class Chat {
-  Chat({required this.id, List<Message>? messages, DateTime? updated}) : messages = messages ?? [], updated = updated ?? DateTime.now();
+  Chat({required this.id, List<Message>? messages, DateTime? updated, this.name, this.pinned = false})
+    : messages = messages ?? [],
+      updated = updated ?? DateTime.now();
 
   factory Chat.create() => Chat(id: DateTime.now().microsecondsSinceEpoch.toString());
 
@@ -33,8 +38,18 @@ class Chat {
   final List<Message> messages;
   DateTime updated;
 
-  // The start of the first message.
+  // The name that the student gave the chat (Rename). Null: the title is the start of the first message.
+  String? name;
+
+  // A pinned chat stays at the top of the list.
+  bool pinned;
+
+  // The order of the list: the pinned chats first, then the newest first.
+  static int order(Chat a, Chat b) => a.pinned != b.pinned ? (a.pinned ? -1 : 1) : b.updated.compareTo(a.updated);
+
+  // The name, or the start of the first message.
   String get title {
+    if (name != null && name!.trim().isNotEmpty) return name!.trim();
     if (messages.isEmpty) return 'New Chat';
     final line = messages.first.text.trim().replaceAll(RegExp(r'\s+'), ' ');
     return line.length > 50 ? '${line.substring(0, 50)}...' : line;
@@ -64,6 +79,8 @@ class Chat {
     'v': fileVersion,
     'id': id,
     'updated': updated.toIso8601String(),
+    'name': ?name,
+    if (pinned) 'pinned': true,
     'messages': [
       for (final m in messages)
         if (m.role != 'assistant' || m.text.isNotEmpty || m.plan != null || m.lookups.isNotEmpty) m.toFile(),
@@ -77,6 +94,8 @@ class Chat {
     return Chat(
       id: j['id'] as String,
       updated: DateTime.parse(j['updated'] as String),
+      name: j['name'] as String?,
+      pinned: j['pinned'] == true,
       messages: [
         for (final m in j['messages'] as List<dynamic>)
           Message(
@@ -85,6 +104,7 @@ class Chat {
             lookups: (m['lookups'] as List<dynamic>?)?.cast<String>(),
             plan: m['plan'] as Map<String, dynamic>?,
             cut: m['cut'] as String?,
+            model: m['model'] as String?,
           ),
       ],
     );
@@ -107,7 +127,7 @@ class ChatStore {
         chats.add(Chat.decode(await f.readAsString()));
       } catch (_) {}
     }
-    chats.sort((a, b) => b.updated.compareTo(a.updated));
+    chats.sort(Chat.order);
     return chats;
   }
 
@@ -133,6 +153,26 @@ class ChatStore {
   Future<void> delete(String id) => _inOrder(() async {
     final f = _file(id);
     if (await f.exists()) await f.delete();
+  });
+
+  // The text in the message box that was not sent. One text for the app, in a file next to the chats, so that it
+  // is still there when the phone ends the app in the background.
+  File get _draft => File('${dir.path}/draft.txt');
+  Future<String> readDraft() async {
+    try {
+      return await _draft.exists() ? await _draft.readAsString() : '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  Future<void> saveDraft(String text) => _inOrder(() async {
+    if (text.trim().isEmpty) {
+      if (await _draft.exists()) await _draft.delete();
+    } else {
+      await dir.create(recursive: true);
+      await _draft.writeAsString(text);
+    }
   });
 
   Future<void> clear() => _inOrder(() async {

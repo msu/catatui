@@ -170,12 +170,29 @@ The fake end points of the demo. Only in demo mode. See [mobile-demo.md](mobile-
 - Copy shows no "Copied" on Android: Android 13 and later shows its own message, and the two covered the message box.
 - A phone on its side with the keyboard up has no room for the error text: the error shows when the keyboard closes. Before, the message box left the screen.
 - Large text: the drawer pins Settings, Report a Problem and Sign Out only when the height divided by the text scale is 500 or more; the drawer head has no DEMO badge above a scale of 1.3; the "Connection check" heading and its button are a Wrap; the closed Today line has up to four lines.
+- Background: an answer goes on while catai is not on the screen (`lib/answer_keep_alive.dart`, channel `catai/answer_keep_alive`, no package).
+  - Android: `AnswerKeepAliveService`, a foreground service of the type `shortService`. It starts when the app leaves the screen while an answer comes (`onHide`), not with each question, so there is no notification for each question. It stops when the answer ends or the app comes back. Android gives it about 3 minutes, the time limit of an answer. It needs no new permission. The sign-in service is not used for this: its type and its text are for the sign-in.
+  - iOS: `beginBackgroundTask` in `AppDelegate.swift`, from the start of an answer to its end (Apple: begin before the work). iOS gives about 30 seconds; the time is not in Apple's documents.
+  - After that time, or when the phone refuses, the answer stops as before: the mark "stopped early", and Continue.
+  - Tested on the Android emulator, 2026-12-03: Home 4 s after the start of a 900-word answer; the service was in the foreground; 35 s later the answer was complete with no error. Not tested: iOS on a phone (the simulator is not a proof), a locked screen, a change of network.
+- Rename and Pin in the menu of a chat. The name (`name`, at most 80 characters) and the pin are in the chat file. An empty name gives the first title again. Pinned chats are first in the list (`Chat.order`). Rename and Pin do not change the date of the chat.
+- The model that wrote an answer is in the chat file (`model` on the message), and its name shows next to the buttons of the answer.
+- Draft: each chat has its own text in the message box while the app runs. The text of the open chat is saved (`draft.txt` next to the chats) when the app leaves the front, and it is there at the next start. Sign Out deletes it.
+- Under the message box: "CatChat can be wrong. Check important facts." (`canBeWrong`). The CatChat page of MSU says that CatChat is experimental and can be inaccurate; MSU can change the words.
+- The system prompt (not in demo mode) has the weekday, says that CatChat cannot search the web or see MSU systems, that its MSU facts can be old, and that it must not invent sources. Reviews of campus assistants name old office hours and sources that do not exist.
+- While an answer comes, the screen is told of new text at once and then at most each 60 ms (`_textCame` in `app_state.dart`). Before, each piece of text built the whole chat screen again: 21 to 131 ms for one build in a test, with up to 100 pieces in a second (`tmp/research/2026-12-03-round5-performance.md`).
+- Start time: the read of all chat files is not the slow part (190 ms for 1000 chats on the Mac). The 12 to 15 s start and the 300 MB are from the debug build; a release build had 88 MB. Not measured: the start of a release build on a phone.
 
 ## Not Done
 
+From the research of 2026-12-03 (`tmp/research/2026-12-03-round5-trust.md`), each needs a word from MSU:
+
+- A first-run note on privacy: is a chat used for training, who can see it, how long is it kept.
+- Thumbs down on an answer. It needs `feedbackEmail`, or a place on a server for the reports.
+- A warning before a text that is too long for the model. It needs the context size of each model.
+
 From the device tests of 2026-12-03:
 
-- An answer that continues while the app is not on the screen (Android: a foreground service; iOS: a background task of about 30 s). Now the answer stops, and Continue goes on with it.
 - The fit of a table for each table. Now one table with more than three columns makes each table of that answer scroll to the side. A table that scrolls has no fade at its edge.
 - A model with no name in `modelNote` shows its id as the name in the model menu.
 - Diagnostics in airplane mode on the Android emulator says "no web addresses", not "offline" (the emulator keeps a network interface). Not checked on a real phone.
@@ -183,8 +200,6 @@ From the device tests of 2026-12-03:
 
 From the on-device review of 2026-11-18 (`tmp/ui-review-mirror-2026-11-18.md`):
 
-- Rename of a chat. The chat name is the start of the first message.
-- The model name with each old answer. The chat file does not keep the model.
 
 ## Tested
 

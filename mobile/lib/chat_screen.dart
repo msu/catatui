@@ -11,6 +11,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'answer_keep_alive.dart';
 import 'app_state.dart';
 import 'auth.dart';
 import 'chats.dart';
@@ -55,12 +56,18 @@ class _ChatScreenState extends State<ChatScreen> {
   bool _drawerOpen = false;
   // The system can end the app in the background with no warning, so the open chat is saved when the app leaves the front.
   late final _lifecycle = AppLifecycleListener(
-    onInactive: () => app.saveNow(),
+    onInactive: () {
+      app.saveNow();
+      // A text that was not sent is still there after the phone ends the app.
+      app.saveDraft(_input.text);
+    },
+    onHide: () => answerKeepAliveHidden(true, busy: app.busy),
     onPause: () {
       app.leftFront();
       app.saveNow();
     },
     onResume: () {
+      answerKeepAliveHidden(false, busy: app.busy);
       app.cameBack();
       app.refreshModelsIfMissing();
     },
@@ -72,7 +79,21 @@ class _ChatScreenState extends State<ChatScreen> {
   void initState() {
     super.initState();
     _lifecycle;
+    _input.text = app.draft;
+    _shown = app.chat;
     app.addListener(_keepAwake);
+    app.addListener(_chatChanged);
+  }
+
+  // Each chat has its own text in the message box: the text of one chat does not go to a new chat, and it is
+  // there again when the student comes back to the chat.
+  late Chat _shown;
+  final _drafts = <Chat, String>{};
+  void _chatChanged() {
+    if (identical(app.chat, _shown)) return;
+    _drafts[_shown] = _input.text;
+    _shown = app.chat;
+    _input.text = _drafts.remove(_shown) ?? '';
   }
 
   // The screen stays on while an answer comes: when the phone locks, the answer stops. At most 5 minutes.
@@ -82,6 +103,7 @@ class _ChatScreenState extends State<ChatScreen> {
   void _keepAwake() {
     if (app.busy == _awake) return;
     _awake = app.busy;
+    answerKeepAliveBusy(_awake);
     // For a screen reader: one sentence when the wait starts and one when it ends. The text of the answer is not
     // read while it comes, because each new word would start the reading again.
     if (mounted) {
@@ -99,6 +121,7 @@ class _ChatScreenState extends State<ChatScreen> {
   @override
   void dispose() {
     app.removeListener(_keepAwake);
+    app.removeListener(_chatChanged);
     _awakeLimit?.cancel();
     if (_awake) WakelockPlus.disable().catchError((_) {});
     _lifecycle.dispose();
@@ -113,6 +136,7 @@ class _ChatScreenState extends State<ChatScreen> {
     HapticFeedback.lightImpact();
     if (!app.send(_input.text)) return;
     _input.clear();
+    app.saveDraft('');
     // The student can be far up in the chat: the new question shows.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_list.hasClients) _list.jumpTo(0);
@@ -365,6 +389,19 @@ class _ChatScreenState extends State<ChatScreen> {
                   ],
                 ),
               ),
+              // Always there, not only at the first start: a wrong answer with no warning is the first complaint
+              // about each assistant. Not on a phone on its side with the keyboard up: no room.
+              if (errorRoom >= 48)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+                  child: Text(
+                    canBeWrong,
+                    textAlign: TextAlign.center,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                  ),
+                ),
             ],
           ),
         ),
@@ -619,6 +656,20 @@ class MessageView extends StatelessWidget {
                       ],
                     ),
                   if (onRegenerate != null) IconButton(onPressed: onRegenerate, tooltip: 'Regenerate answer', iconSize: 18, icon: const Icon(Icons.refresh)),
+                  // The model that wrote the answer: the answers of two models are not the same.
+                  if (message.model != null && message.text.isNotEmpty)
+                    Flexible(
+                      child: Padding(
+                        padding: const EdgeInsets.only(left: 8),
+                        child: Text(
+                          modelName(message.model!),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          semanticsLabel: 'Model: ${modelName(message.model!)}',
+                          style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                        ),
+                      ),
+                    ),
                 ],
               ),
           ],
@@ -697,6 +748,44 @@ class _EditQuestionDialogState extends State<EditQuestionDialog> {
       actions: [
         TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Cancel')),
         FilledButton(onPressed: _input.text.trim().isEmpty ? null : () => Navigator.of(context).pop(_input.text.trim()), child: const Text('Ask Again')),
+      ],
+    );
+  }
+}
+
+// The dialog for a new name of a chat. An empty name gives the chat its first title again.
+class RenameChatDialog extends StatefulWidget {
+  const RenameChatDialog({super.key, required this.name});
+  final String name;
+
+  @override
+  State<RenameChatDialog> createState() => _RenameChatDialogState();
+}
+
+class _RenameChatDialogState extends State<RenameChatDialog> {
+  late final _input = TextEditingController(text: widget.name)..selection = TextSelection(baseOffset: 0, extentOffset: widget.name.length);
+
+  @override
+  void dispose() {
+    _input.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Rename chat'),
+      content: TextField(
+        controller: _input,
+        autofocus: true,
+        maxLength: 80,
+        textCapitalization: TextCapitalization.sentences,
+        decoration: const InputDecoration(labelText: 'Name'),
+        onSubmitted: (text) => Navigator.of(context).pop(text),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Cancel')),
+        FilledButton(onPressed: () => Navigator.of(context).pop(_input.text), child: const Text('Rename')),
       ],
     );
   }
@@ -888,6 +977,8 @@ class _ChatDrawerState extends State<ChatDrawer> {
                     confirmDismiss: (_) => _confirmDelete(context, c),
                     onDismissed: (_) => app.deleteChat(c),
                     child: ListTile(
+                      leading: c.pinned ? const Icon(Icons.push_pin, size: 18, semanticLabel: 'Pinned') : null,
+                      minLeadingWidth: 18,
                       title: Text(c.title, maxLines: 1, overflow: TextOverflow.ellipsis),
                       selected: identical(c, app.chat),
                       // The open chat: a tint too, not the colour of the text only.
@@ -900,15 +991,26 @@ class _ChatDrawerState extends State<ChatDrawer> {
                             // The "Copied" message is on the chat screen, under the drawer: close the drawer to show it.
                             copyText(context, action == 'copy' ? chatAsPlainText(c) : c.toMarkdown());
                             _close(context);
+                          } else if (action == 'rename') {
+                            final name = await showDialog<String>(
+                              context: context,
+                              builder: (_) => RenameChatDialog(name: c.title),
+                            );
+                            if (name != null) await app.renameChat(c, name);
+                          } else if (action == 'pin') {
+                            await app.pinChat(c, !c.pinned);
                           } else if (await _confirmDelete(context, c)) {
                             await app.deleteChat(c);
                           }
                         },
-                        itemBuilder: (_) => const [
-                          PopupMenuItem(value: 'copy', child: Text('Copy Chat')),
-                          PopupMenuItem(value: 'markdown', child: Text('Copy as Markdown')),
-                          PopupMenuDivider(),
-                          PopupMenuItem(value: 'delete', child: Text('Delete')),
+                        itemBuilder: (_) => [
+                          const PopupMenuItem(value: 'rename', child: Text('Rename')),
+                          PopupMenuItem(value: 'pin', child: Text(c.pinned ? 'Unpin' : 'Pin')),
+                          const PopupMenuDivider(),
+                          const PopupMenuItem(value: 'copy', child: Text('Copy Chat')),
+                          const PopupMenuItem(value: 'markdown', child: Text('Copy as Markdown')),
+                          const PopupMenuDivider(),
+                          const PopupMenuItem(value: 'delete', child: Text('Delete')),
                         ],
                       ),
                       onTap: () {

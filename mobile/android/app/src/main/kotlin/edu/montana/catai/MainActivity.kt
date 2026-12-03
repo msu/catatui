@@ -21,5 +21,19 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
+        // lib/answer_keep_alive.dart
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "catai/answer_keep_alive").setMethodCallHandler { call, result ->
+            when (call.method) {
+                "start" -> {
+                    AnswerKeepAliveService.start(applicationContext)
+                    result.success(null)
+                }
+                "stop" -> {
+                    AnswerKeepAliveService.stop(applicationContext)
+                    result.success(null)
+                }
+                else -> result.notImplemented()
+            }
+        }
     }
 }

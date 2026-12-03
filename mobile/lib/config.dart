@@ -106,3 +106,6 @@ String? pickModel(List<String> ids, String? saved) {
   }
   return ids.first;
 }
+
+// The line under the message box. The CatChat page of MSU says that CatChat is experimental and can be inaccurate.
+const canBeWrong = 'CatChat can be wrong. Check important facts.';

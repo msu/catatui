@@ -27,7 +27,13 @@ abstract class Secrets {
 String systemPrompt(DateTime now) =>
     'You are CatChat, an AI assistant for Montana State University students. '
     'Give clear and correct answers. Use markdown. '
-    'The date is ${now.toIso8601String().substring(0, 10)}.';
+    'Today is ${_weekdays[now.weekday - 1]}, ${now.toIso8601String().substring(0, 10)}. '
+    // Reviews of campus assistants: old office hours and people, and sources that do not exist.
+    'You cannot search the web and you cannot see MSU systems, schedules, grades or accounts. '
+    'Your knowledge of MSU offices, people, hours, dates and prices can be old: say so, and tell the student to check montana.edu. '
+    'Do not invent sources, links, quotes or citations. When you are not sure, say that you are not sure.';
+
+const _weekdays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 
 class AppState extends ChangeNotifier {
   AppState({
@@ -201,6 +207,7 @@ class AppState extends ChangeNotifier {
     }
     try {
       chats = await store.list().timeout(const Duration(seconds: 20));
+      if (credential != null) draft = await store.readDraft();
     } catch (e) {
       chats = [];
       error = 'catai could not read your saved chats. They are still on this phone. Close catai and open it again.';
@@ -298,6 +305,7 @@ class AppState extends ChangeNotifier {
     // a chat again after the files are deleted.
     chats = [];
     chat = Chat.create();
+    draft = '';
     await _forgetKey();
     await secrets.delete('model');
     await secrets.delete('owner');
@@ -344,6 +352,33 @@ class AppState extends ChangeNotifier {
     chat = Chat.create();
     error = null;
     notifyListeners();
+  }
+
+  // The name of a chat. An empty name gives the chat its first title again (the start of the first message).
+  Future<void> renameChat(Chat c, String name) async {
+    final text = name.trim().replaceAll(RegExp(r'\s+'), ' ');
+    c.name = text.isEmpty ? null : (text.length > 80 ? text.substring(0, 80) : text);
+    notifyListeners();
+    if (chats.contains(c)) await _save(c, touch: false);
+  }
+
+  Future<void> pinChat(Chat c, bool pinned) async {
+    c.pinned = pinned;
+    chats.sort(Chat.order);
+    notifyListeners();
+    if (chats.contains(c)) await _save(c, touch: false);
+  }
+
+  // The text of the message box at the last start, and its save.
+  String draft = '';
+  Future<void> saveDraft(String text) async {
+    draft = text;
+    if (credential == null) return;
+    try {
+      await store.saveDraft(text);
+    } catch (_) {
+      // A draft is not worth an error on the screen.
+    }
   }
 
   void openChat(Chat c) {
@@ -439,7 +474,7 @@ class AppState extends ChangeNotifier {
             answer.text = joinContinuation(base, more);
             _firstTextMs ??= _asked?.elapsedMilliseconds;
             if (_cameBack) _leftFront = false;
-            notifyListeners();
+            _textCame();
           },
           onError: (Object e) => _finish(e),
           onDone: () => _finish(null),
@@ -480,7 +515,7 @@ class AppState extends ChangeNotifier {
     chat.messages.add(question);
     _question = question;
     _failed = null;
-    final answer = Message('assistant', '');
+    final answer = Message('assistant', '', model: m);
     chat.messages.add(answer);
     if (!chats.contains(chat)) chats.insert(0, chat);
     _answerMessage = answer;
@@ -515,7 +550,7 @@ class AppState extends ChangeNotifier {
                 answer.text = joined.trim().isEmpty ? '' : (answer.text.trim().isEmpty ? joined.trimLeft() : joined);
                 if (answer.text.isNotEmpty) _firstTextMs ??= _asked?.elapsedMilliseconds;
                 if (_cameBack) _leftFront = false;
-                notifyListeners();
+                _textCame();
               case ToolCallsEvent(calls: final asked):
                 calls = asked;
             }
@@ -570,7 +605,30 @@ class AppState extends ChangeNotifier {
     await _finish(null, stopped: true, left: left);
   }
 
+  // New text of the answer: the screen is told at once, and then at most each 60 ms. A model sends up to 100
+  // pieces of text in a second, and each one made the whole chat screen build again (heat, battery, slow scroll).
+  static const textEvery = Duration(milliseconds: 60);
+  Timer? _textTimer;
+  bool _textWaits = false;
+  void _textCame() {
+    if (_textTimer != null) {
+      _textWaits = true;
+      return;
+    }
+    notifyListeners();
+    _textTimer = Timer(textEvery, () {
+      _textTimer = null;
+      if (_textWaits) {
+        _textWaits = false;
+        _textCame();
+      }
+    });
+  }
+
   Future<void> _finish(Object? e, {bool stopped = false, bool left = false}) async {
+    _textTimer?.cancel();
+    _textTimer = null;
+    _textWaits = false;
     final answer = _answerMessage;
     final finished = chat;
     _logRequest(e, stopped: stopped, empty: answer != null && answer.text.isEmpty && answer.plan == null);
@@ -626,7 +684,7 @@ class AppState extends ChangeNotifier {
     notifyListeners();
     // Not a chat that was deleted, and not after Sign Out.
     if (chats.contains(finished)) await _save(finished);
-    chats.sort((a, b) => b.updated.compareTo(a.updated));
+    chats.sort(Chat.order);
     notifyListeners();
     // The app started with no network: the answer shows that CatChat is there now, so get the model list.
     if (e == null && !stopped) refreshModelsIfMissing();
