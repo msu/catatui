@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 // @ts-ignore: plain JavaScript module of the desktop app
-import { closeDialog, initialState, itemsFromMessages, plain, reduce, toolSummary, widgetAnswer } from "../desktop/src/chat.ts";
+import { closeDialog, explainError, initialState, itemsFromMessages, plain, reduce, toolSummary, widgetAnswer } from "../desktop/src/chat.ts";
 
 const run = (records: any[], state: any = initialState) => records.reduce(reduce, state);
 
@@ -128,4 +128,12 @@ test("widgetAnswer, toolSummary, plain", () => {
   assert.equal(toolSummary("server", { action: "start", command: "npm run dev" }), "start: npm run dev");
   assert.equal(toolSummary("http", { url: "https://x.org" }), "GET https://x.org");
   assert.equal(plain("\x1b[33mwarn\x1b[0m"), "warn");
+});
+
+test("explainError: plain words for the CatChat errors of 2026-12-02", () => {
+  assert.match(explainError("400: litellm.BadRequestError: max_tokens=878590 cannot be greater than max_model_len=max_total_tokens=262144")!, /answer length/);
+  assert.match(explainError("400: litellm.ContextWindowExceededError: This model's maximum context length is 262144 tokens.")!, /too large for the model/);
+  assert.match(explainError("429 Too Many Requests")!, /Wait one minute/);
+  assert.match(explainError("TypeError: fetch failed")!, /cannot connect/);
+  assert.equal(explainError("Something new"), undefined);
 });

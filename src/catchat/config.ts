@@ -29,6 +29,17 @@ export const GIT_REMOTE_TOOLS = ["git_clone", "git_pull", "git_push"];
 export const DEFAULT_CONTEXT_WINDOW = 32768;
 export const DEFAULT_MAX_TOKENS = 8192;
 
+// The most output tokens that CatChat CLI asks for in one request (max_tokens). CatChat reports the full context window
+// as the max output, so pi asked for up to 878590 tokens. Then a model with a smaller window (a LiteLLM fallback)
+// refused the request, and a thinking loop could run for a very long time.
+export const MAX_OUTPUT_TOKENS = 32768;
+
+// The most context tokens that CatChat CLI reports for a model. pi compacts when the context passes the window less
+// 16384 (its reserve), so with 80000, pi compacts at about 64k tokens, also in the middle of a run. A large context
+// makes each answer slow, because the model reads all of it again: on 2026-12-02, chats of about 123k tokens
+// waited many minutes in an exam. This is also the window for the /context grid and the footer percent.
+export const MAX_CONTEXT_WINDOW = 80_000;
+
 // pi selects this model after /login catchat.
 // This must be the exact CatChat model id. If CatChat renames it, pi asks the student to use /model after /login.
 export const DEFAULT_MODEL = "Qwen3.8-27B";

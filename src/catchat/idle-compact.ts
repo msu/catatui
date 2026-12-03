@@ -7,6 +7,8 @@ import { readSettings } from "./settings.ts";
 export const IDLE_DEFAULTS = { enabled: true, minutes: 10, percent: 50 };
 // The status while the compaction runs. The desktop app reads this key: a new prompt stops the compaction first.
 export const IDLE_STATUS = "idle-compact";
+// The status while a compaction for a model change runs. The desktop app waits for it before it sends a prompt.
+export const SWITCH_STATUS = "switch-compact";
 
 export type IdleSettings = typeof IDLE_DEFAULTS;
 
@@ -21,6 +23,9 @@ export function idleSettings(raw: unknown): IdleSettings {
     percent: num(s.percent, IDLE_DEFAULTS.percent, 100),
   };
 }
+
+// The most context tokens for a model change with no compaction: the window less room for an answer and a margin.
+export const switchLimit = (window: number) => Math.floor(window * 0.75);
 
 // Errors that are not failures: the student stopped it, or there is nothing to compact.
 const QUIET = /cancelled|aborted|Already compacted|Nothing to compact/i;
@@ -69,6 +74,25 @@ export function registerIdleCompact(pi: ExtensionAPI) {
     return { action: "continue" };
   });
   pi.on("agent_start", async () => stop());
+
+  // A change to a model with a smaller context window: if the context does not fit with room for an answer, compact
+  // now. Else the next request fails with ContextWindowExceededError (seen 2026-12-02, Qwen 1M to Qwen 262k).
+  pi.on("model_select", async (event, ctx) => {
+    const window = event.model.contextWindow;
+    const before = event.previousModel?.contextWindow;
+    if (!window || !before || window >= before || !ctx.isIdle()) return;
+    const tokens = ctx.getContextUsage()?.tokens;
+    if (tokens == null || tokens <= switchLimit(window)) return;
+    ctx.ui.setStatus(SWITCH_STATUS, "Compacting for the new model...");
+    ctx.ui.notify(`The chat (${Math.round(tokens / 1000)}k tokens) is too large for ${event.model.id}. CatChat CLI compacts it now.`, "info");
+    ctx.compact({
+      onComplete: () => ctx.ui.setStatus(SWITCH_STATUS, undefined),
+      onError: (error) => {
+        ctx.ui.setStatus(SWITCH_STATUS, undefined);
+        if (!QUIET.test(error.message)) ctx.ui.notify(`Compaction failed: ${error.message}. Start a new chat for ${event.model.id}.`, "error");
+      },
+    });
+  });
   // After a session change, the old ctx is stale.
   pi.on("session_shutdown", async () => stop());
 }

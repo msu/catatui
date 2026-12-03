@@ -2,7 +2,7 @@
 // /v1/model/info can give limits and features, but it can be hidden from students, so all of it is optional.
 
 import type { ProviderModelConfig } from "@earendil-works/pi-coding-agent";
-import { CATCHAT_API, DEFAULT_CONTEXT_WINDOW, DEFAULT_MAX_TOKENS, HIDDEN_MODELS, MODEL_NOTES } from "./config.ts";
+import { CATCHAT_API, DEFAULT_CONTEXT_WINDOW, DEFAULT_MAX_TOKENS, HIDDEN_MODELS, MAX_CONTEXT_WINDOW, MAX_OUTPUT_TOKENS, MODEL_NOTES } from "./config.ts";
 
 interface ModelInfo {
   model_name?: string;
@@ -37,8 +37,8 @@ export async function fetchModels(key: string, signal: AbortSignal): Promise<Pro
       reasoning: i.supports_reasoning ?? /gpt-oss|qwen3|deepseek-r1/i.test(id),
       input: i.supports_vision ? ["text", "image"] : ["text"],
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-      contextWindow: i.max_input_tokens ?? DEFAULT_CONTEXT_WINDOW,
-      maxTokens: i.max_output_tokens ?? i.max_tokens ?? DEFAULT_MAX_TOKENS,
+      contextWindow: Math.min(i.max_input_tokens ?? DEFAULT_CONTEXT_WINDOW, MAX_CONTEXT_WINDOW),
+      maxTokens: Math.min(i.max_output_tokens ?? i.max_tokens ?? DEFAULT_MAX_TOKENS, MAX_OUTPUT_TOKENS),
       compat: { supportsDeveloperRole: false, maxTokensField: "max_tokens" },
     } satisfies ProviderModelConfig;
   });

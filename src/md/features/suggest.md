@@ -26,7 +26,7 @@ While the student types, a fast model completes the message. The rest of the mes
 
 ## Setting
 
-`"suggest"` in `~/.catchat/catchat.json` (`settings.ts`). On by default.
+`"suggest"` in `~/.catchat/catchat.json` (`settings.ts`). Off by default since 0.9.2. Each pause in typing sends one request to CatChat, and in an exam on 2026-12-02 these requests added load.
 
 - Terminal: `/suggest on` or `/suggest off`.
 - Desktop app: Settings (CatChat Desktop menu > Settings on macOS, File > Settings on Windows).

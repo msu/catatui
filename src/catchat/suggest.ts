@@ -11,8 +11,10 @@ const SUGGEST_MODEL = "gemma4-31B-it";
 // The pause in typing before a request.
 export const SUGGEST_DELAY_MS = 450;
 
-// "suggest" in catchat.json: on by default. false turns it off.
-export const suggestOn = () => readSettings().suggest !== false;
+// "suggest" in catchat.json: off by default. true turns it on.
+// Off by default since 0.9.2: on 2026-12-02 a class sent one request for each pause in typing, and it added load
+// to CatChat during an exam. The student turns it on with /suggest on or in the CatChat Desktop Settings.
+export const suggestOn = () => readSettings().suggest === true;
 
 // Only for a message of 3 or more characters, and not for /commands or !shell commands.
 export const wantsSuggestion = (text: string) => text.trim().length >= 3 && !/^\s*[/!]/.test(text);

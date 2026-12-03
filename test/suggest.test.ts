@@ -34,7 +34,12 @@ test("wantsSuggestion: 3 or more characters, not /commands or !shell", () => {
   assert.equal(wantsSuggestion("run"), true);
 });
 
+test("suggestions are off by default", () => {
+  assert.equal(suggestOn(), false);
+});
+
 test("the suggestion shows after a pause, Tab accepts it, and Escape hides it", async (t) => {
+  writeSetting("suggest", true);
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const { e, asked } = editor();
   type(e, "run");

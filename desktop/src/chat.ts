@@ -334,3 +334,32 @@ function addSavedToolResult(toolsById: Map<string, Item>, message: Message): voi
     Object.assign(item, { result: { content: message.content, details: message.details }, isError: message.isError });
   }
 }
+
+// A model error from CatChat in plain words: what failed and what to do. undefined: no known error, so the app
+// shows the full text only. The full text stays under "Details" (App.tsx ModelError).
+const EXPLAIN: [RegExp, string][] = [
+  // Before the context rule: this error also names max_model_len.
+  [/max_tokens=\d+ cannot be greater|max_tokens.*too large/i,
+    "The model refused the answer length. Update CatChat Desktop. If the error stays, start a new chat."],
+  [/ContextWindowExceeded|maximum context length|max_model_len|context_length_exceeded/i,
+    "This chat is too large for the model. Use /compact, or start a new chat. If you changed the model, change back or start a new chat."],
+  [/\b429\b|rate.?limit|too many requests/i,
+    "CatChat has too many requests now. Wait one minute, then try again."],
+  [/\b(502|503|504)\b|bad gateway|service unavailable|gateway time-?out|overloaded/i,
+    "The CatChat model server is busy or down. Wait one minute, then try again, or select a different model."],
+  [/\b401\b|Authentication Error|invalid api key|token_not_found/i,
+    "Your CatChat sign-in is not valid. Sign out, then sign in again."],
+  [/fetch failed|ECONNRESET|ECONNREFUSED|ENOTFOUND|ETIMEDOUT|network|socket hang up/i,
+    "CatChat Desktop cannot connect to CatChat. Check your internet connection (and the MSU VPN, if you use it), then try again."],
+  [/idle timeout|timed out|timeout/i,
+    "The model stopped sending data. Try again. If it happens again, select a different model, and use Help > Diagnostics."],
+];
+export function explainError(text: unknown): string | undefined {
+  const t = String(text ?? "");
+  for (const [re, msg] of EXPLAIN) {
+    if (re.test(t)) {
+      return msg;
+    }
+  }
+  return undefined;
+}

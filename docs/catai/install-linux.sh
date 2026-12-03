@@ -17,7 +17,7 @@
 set -eu
 
 # The commit to install. Keep it the same as in install.sh and install.ps1.
-COMMIT="f645b1f9712ca24785e09bf1370e214abe36189e"
+COMMIT="c69768e16adde87c521ee857893a32812680abe4"
 REPO="https://codeload.github.com/msu/catatui/tar.gz/$COMMIT"
 SITE="${CATATUI_SITE:-https://catatui.cs.montana.edu}"
 APP="${CATATUI_APP:-$HOME/.catatui/app}"
