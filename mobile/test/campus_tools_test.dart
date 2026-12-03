@@ -141,7 +141,7 @@ void main() {
         home: Scaffold(
           body: Padding(
             padding: const EdgeInsets.all(16),
-            child: TodayCard(tools: cardTools, onAsk: asked.add),
+            child: TodayCard(tools: cardTools, onAsk: asked.add, open: true),
           ),
         ),
       ),
@@ -164,6 +164,38 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('the Today card starts as one line, opens on a tap, and tells the app', (tester) async {
+    final files = <String, String>{};
+    for (final name in ['classes', 'services', 'campus', 'profile']) {
+      files['assets/demo/$name.json'] = File('assets/demo/$name.json').readAsStringSync();
+    }
+    final opened = <bool>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Column(
+            children: [TodayCard(tools: DemoTools((path) async => files[path]!), onAsk: (_) {}, onOpen: opened.add)],
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Today · 1 class · 7 due'), findsOneWidget);
+    expect(find.text('Hello, Alex'), findsNothing);
+    expect(find.text('Due this week'), findsNothing);
+    // One line: the card is not much higher than its 44 point row.
+    expect(tester.getSize(find.byType(TodayCard)).height, lessThan(70));
+
+    await tester.tap(find.textContaining('Today · 1 class'));
+    await tester.pumpAndSettle();
+    expect(find.text('Hello, Alex'), findsOneWidget);
+    expect(find.text('Due this week'), findsOneWidget);
+    await tester.tap(find.textContaining('TODAY · Tuesday'));
+    await tester.pumpAndSettle();
+    expect(find.text('Hello, Alex'), findsNothing);
+    expect(opened, [true, false]);
+  });
+
   testWidgets('with no data the Today card shows nothing, and is not an error', (tester) async {
     await tester.pumpWidget(
       MaterialApp(
@@ -175,5 +207,12 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('TODAY'), findsNothing);
     expect(tester.takeException(), isNull);
+  });
+
+  test('clockTimes gives AM and PM, as the answers of CatChat do', () {
+    expect(clockTimes('13:40-14:55'), '1:40 PM-2:55 PM');
+    expect(clockTimes('10:00-10:50'), '10:00 AM-10:50 AM');
+    expect(clockTimes('12:00-12:50, lab 0:15'), '12:00 PM-12:50 PM, lab 12:15 AM');
+    expect(clockTimes('no time'), 'no time');
   });
 }

@@ -9,8 +9,11 @@ import 'demo_tools.dart';
 import 'demo_widgets.dart';
 
 class TodayCard extends StatefulWidget {
-  const TodayCard({super.key, required this.tools, required this.onAsk});
+  const TodayCard({super.key, required this.tools, required this.onAsk, this.open = false, this.onOpen});
   final DemoTools tools;
+  // The card starts as one line. A tap opens it, and the app keeps the choice (onOpen).
+  final bool open;
+  final void Function(bool open)? onOpen;
   // Puts a question in the message box.
   final void Function(String question) onAsk;
 
@@ -20,6 +23,12 @@ class TodayCard extends StatefulWidget {
 
 class _TodayCardState extends State<TodayCard> {
   late final Future<Map<String, dynamic>> _data = _load();
+  late bool _open = widget.open;
+
+  void _toggle() {
+    setState(() => _open = !_open);
+    widget.onOpen?.call(_open);
+  }
 
   // The letter of a weekday in a class time ("TR 13:40-14:55"): Tuesday is T, Thursday is R.
   static const _dayLetter = {'Monday': 'M', 'Tuesday': 'T', 'Wednesday': 'W', 'Thursday': 'R', 'Friday': 'F'};
@@ -64,15 +73,18 @@ class _TodayCardState extends State<TodayCard> {
       builder: (context, snapshot) {
         // No card while the data loads, or when it does not load: the chat works without it.
         final data = snapshot.data;
-        if (data == null) return const SizedBox.shrink();
+        // While the data loads the card has its height already, so the screen does not jump when it comes.
+        if (data == null) return SizedBox(height: snapshot.hasError ? 0 : 54);
         final classes = (data['classes'] as List).cast<Map<String, dynamic>>();
         final deadline = data['deadline'] as Map<String, dynamic>;
         final late = data['late'] as int;
         final date = DateTime.parse(demoToday);
+        final count = '${classes.length} ${classes.length == 1 ? 'class' : 'classes'}';
+        final cash = '\$${(data['catcash'] as num).toStringAsFixed(2)}';
         return Container(
           width: double.infinity,
           constraints: const BoxConstraints(maxWidth: 520),
-          padding: const EdgeInsets.all(14),
+          padding: const EdgeInsets.fromLTRB(14, 4, 6, 4),
           decoration: BoxDecoration(
             color: theme.colorScheme.surfaceContainerLowest,
             borderRadius: BorderRadius.circular(14),
@@ -81,48 +93,69 @@ class _TodayCardState extends State<TodayCard> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      'TODAY · $demoWeekday, ${_months[date.month - 1]} ${date.day}',
-                      style: theme.textTheme.labelMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant, letterSpacing: 0.8),
+              // One line when closed: the card must not take the screen from the chat.
+              Semantics(
+                button: true,
+                label: _open ? 'Today. Show less' : 'Today: $count, ${data['due']} due this week. Show more',
+                excludeSemantics: true,
+                child: InkWell(
+                  onTap: _toggle,
+                  borderRadius: BorderRadius.circular(10),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(minHeight: 44),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            _open ? 'TODAY · $demoWeekday, ${_months[date.month - 1]} ${date.day}' : 'Today · $count · ${data['due']} due · CatCash $cash',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: _open
+                                ? theme.textTheme.labelMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant, letterSpacing: 0.8)
+                                : theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
+                          ),
+                        ),
+                        // The closed line has no badge: the top bar has one, and the line needs the room.
+                        if (_open) const DemoBadge(),
+                        Padding(padding: const EdgeInsets.symmetric(horizontal: 6), child: Icon(_open ? Icons.expand_less : Icons.expand_more)),
+                      ],
                     ),
                   ),
-                  const DemoBadge(),
-                ],
+                ),
               ),
-              const SizedBox(height: 6),
-              Text('Hello, ${data['name']}', style: theme.textTheme.titleLarge),
-              const SizedBox(height: 4),
-              if (classes.isEmpty)
-                Text('No classes today.', style: theme.textTheme.bodyMedium)
-              else
+              if (_open) Text('Hello, ${data['name']}', style: theme.textTheme.titleLarge),
+              if (_open) const SizedBox(height: 4),
+              if (_open && classes.isEmpty) Text('No classes today.', style: theme.textTheme.bodyMedium),
+              if (_open)
                 for (final c in classes)
                   Padding(
                     padding: const EdgeInsets.only(top: 2),
-                    child: Text('${c['code']} · ${'${c['meets']}'.split(' ').skip(1).join(' ')} · ${c['room']}', style: theme.textTheme.bodyMedium),
+                    child: Text('${c['code']} · ${clockTimes('${c['meets']}'.split(' ').skip(1).join(' '))} · ${c['room']}', style: theme.textTheme.bodyMedium),
                   ),
-              const SizedBox(height: 10),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  TodayTile(
-                    value: '${data['due']}',
-                    label: 'Due this week',
-                    note: late > 0 ? '$late late' : null,
-                    onTap: () => widget.onAsk(todayQuestions.due),
+              if (_open) const SizedBox(height: 10),
+              if (_open)
+                Padding(
+                  padding: const EdgeInsets.only(right: 8, bottom: 10),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      TodayTile(
+                        value: '${data['due']}',
+                        label: 'Due this week',
+                        note: late > 0 ? '$late late' : null,
+                        onTap: () => widget.onAsk(todayQuestions.due),
+                      ),
+                      const SizedBox(width: 8),
+                      TodayTile(
+                        value: deadline.isEmpty ? 'None' : _short('${deadline['date']}'),
+                        label: 'Next deadline',
+                        onTap: () => widget.onAsk(todayQuestions.deadlines),
+                      ),
+                      const SizedBox(width: 8),
+                      TodayTile(value: cash, label: 'CatCash', onTap: () => widget.onAsk(todayQuestions.dining)),
+                    ],
                   ),
-                  const SizedBox(width: 8),
-                  TodayTile(
-                    value: deadline.isEmpty ? 'None' : _short('${deadline['date']}'),
-                    label: 'Next deadline',
-                    onTap: () => widget.onAsk(todayQuestions.deadlines),
-                  ),
-                  const SizedBox(width: 8),
-                  TodayTile(value: '\$${(data['catcash'] as num).toStringAsFixed(2)}', label: 'CatCash', onTap: () => widget.onAsk(todayQuestions.dining)),
-                ],
-              ),
+                ),
             ],
           ),
         );
@@ -184,3 +217,12 @@ class TodayTile extends StatelessWidget {
     );
   }
 }
+
+final _time24 = RegExp(r'\b([01]?\d|2[0-3]):([0-5]\d)\b');
+
+// "13:40-14:55" as "1:40 PM-2:55 PM": the answers of CatChat use AM and PM, so the card does too.
+String clockTimes(String text) => text.replaceAllMapped(_time24, (m) {
+  final hour = int.parse(m[1]!);
+  final twelve = hour % 12 == 0 ? 12 : hour % 12;
+  return '$twelve:${m[2]} ${hour < 12 ? 'AM' : 'PM'}';
+});

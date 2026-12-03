@@ -20,6 +20,7 @@ const demoSystemPrompt =
     'Give clear and correct answers. Use markdown, and tables for lists of classes or events.\n\n'
     'The app is in DEMO MODE. All student and university data comes from tools with MOCK DATA. '
     'Say one time in the conversation, in your answer after the lookups, that the data is mock data for a demo. '
+    'Say it only in an answer that uses data from a tool: an answer from your own knowledge has no such note. '
     'Do not write text before you call a tool.\n'
     'The student is Alex Rivera (mock student), a junior in Computer Science, BS.\n'
     'Today is $demoWeekday, $demoToday. Each date in the tool results has its weekday in a field that ends in "_weekday": use it, and do not calculate weekdays. "This fall" is Fall 2026 (the current term). "Next spring" is Spring 2027.\n\n'

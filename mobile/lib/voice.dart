@@ -173,6 +173,8 @@ class VoiceTalk extends ChangeNotifier {
   }
 
   Future<void> listen() async {
+    // The sheet is closed: the microphone must not start again.
+    if (_disposed) return;
     final turn = ++_turn;
     heard = '';
     problem = null;
@@ -240,13 +242,13 @@ class VoiceTalk extends ChangeNotifier {
       case VoiceState.listening:
         _wait(_turn);
       case VoiceState.thinking:
-        _turn++;
+        final turn = ++_turn;
         await app.stop();
-        await listen();
+        if (turn == _turn && !_disposed) await listen();
       case VoiceState.speaking:
-        _turn++;
+        final turn = ++_turn;
         await voice.stopSpeaking();
-        await listen();
+        if (turn == _turn && !_disposed) await listen();
     }
   }
 

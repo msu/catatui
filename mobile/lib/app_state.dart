@@ -1,6 +1,7 @@
 // The state of the app: the sign-in, the models, the chats, and the answer that comes.
 
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart' show rootBundle;
@@ -65,6 +66,13 @@ class AppState extends ChangeNotifier {
   Chat chat = Chat.create();
   bool busy = false;
 
+  // The Today card of the empty chat is open (not one line). The app keeps the choice of the student.
+  bool todayOpen = false;
+  Future<void> setTodayOpen(bool open) async {
+    todayOpen = open;
+    await secrets.write('today_open', open ? 'yes' : 'no');
+  }
+
   // The microphone and the voice of the phone, for the voice conversation (voice.dart). The tests give a fake one.
   final Voice Function() newVoice;
   static const spokenNote =
@@ -81,8 +89,14 @@ class AppState extends ChangeNotifier {
 
   // The screen calls it when the app leaves the front: an answer that stops then has a known reason.
   void leftFront() {
-    if (busy) _leftFront = true;
+    if (!busy) return;
+    _leftFront = true;
+    _cameBack = false;
   }
+
+  // The app is at the front again. If the answer goes on after this, a later error is not from the time off the screen.
+  bool _cameBack = false;
+  void cameBack() => _cameBack = true;
 
   // The errors that the app showed, and the saved reports of Report a Problem (feedback.dart).
   final ProblemLog problems;
@@ -153,21 +167,94 @@ class AppState extends ChangeNotifier {
     if (asked.isEmpty) return false;
     // No model list: send gives the error, and the chat keeps the old question and answer.
     if (model == null) return send(asked);
-    chat.messages.removeRange(chat.messages.indexOf(question), chat.messages.length);
-    return send(asked);
+    final at = chat.messages.indexOf(question);
+    final old = chat.messages.sublist(at);
+    chat.messages.removeRange(at, chat.messages.length);
+    if (!send(asked)) {
+      chat.messages.addAll(old);
+      return false;
+    }
+    // If the new answer does not come (no network, an error, Stop before the first word), the old question and
+    // answer come back: a tap on Regenerate with CatChat down must not delete a good answer.
+    _replaced = (at: at, old: old);
+    return true;
   }
 
+  ({int at, List<Message> old})? _replaced;
+
+  // Each step of the start is guarded: a step that fails must not leave the start screen for ever.
+  // (Reviews of similar apps: a spinner with no end after an update is a top reason for one star.)
   Future<void> load() async {
-    credential = Credential.decode(await secrets.read('catchat'));
-    model = await secrets.read('model');
-    final owner = credential?.owner;
-    if (owner != null && await secrets.read('owner') == null) await secrets.write('owner', owner);
-    chats = await store.list();
-    await problems.load();
-    await requests.load();
+    try {
+      await _loadSecrets().timeout(const Duration(seconds: 10));
+    } catch (e) {
+      // The saved sign-in cannot be read (for example after a restore of the phone): the student signs in again.
+      // A read that ends after this must not sign the student in behind the message.
+      _secretsTooLate = true;
+      credential = null;
+      notice = savedSignInLost;
+      problems.noteError('The saved sign-in could not be read (${e.runtimeType}).', null);
+    }
+    try {
+      chats = await store.list().timeout(const Duration(seconds: 20));
+    } catch (e) {
+      chats = [];
+      error = 'catai could not read your saved chats. They are still on this phone. Close catai and open it again.';
+      problems.noteError('The saved chats could not be read (${e.runtimeType}).', null);
+    }
+    try {
+      await problems.load();
+      await requests.load();
+    } catch (_) {
+      // The logs are not needed for a chat.
+    }
     loaded = true;
     notifyListeners();
+    final chatProblem = error;
     if (credential != null) await refreshModels();
+    // The model list came: that must not hide the message about the chats.
+    if (chatProblem != null && error == null) {
+      error = chatProblem;
+      notifyListeners();
+    }
+  }
+
+  bool _secretsTooLate = false;
+
+  Future<void> _loadSecrets() async {
+    final saved = Credential.decode(await secrets.read('catchat'));
+    final savedModel = await secrets.read('model');
+    final open = await secrets.read('today_open') == 'yes';
+    if (_secretsTooLate) return;
+    credential = saved;
+    model = savedModel;
+    todayOpen = open;
+    final owner = credential?.owner;
+    if (owner != null && await secrets.read('owner') == null) await secrets.write('owner', owner);
+  }
+
+  static const savedSignInLost = 'catai could not read your saved sign-in. Sign in again. Your chats are still on this phone.';
+  static const busyNow = 'CatChat is busy right now. Try again in a minute, or select another model.';
+  static const serviceProblem = 'CatChat has a problem right now. It is not your phone. Try again later.';
+  static const stoppedOffScreen = 'The answer stopped because catai was not on the screen. Keep catai open while it answers, then try again.';
+  static const appProblem = 'catai had a problem. Try again, or report the problem.';
+
+  // The error for the student: what happened, whose side it is on, and one thing to do. The text of the server and
+  // of the exception goes to the problem log (Report a Problem), not on the screen.
+  String plainError(Object e, {bool leftFront = false}) {
+    if (e is ApiError) {
+      if (e.message == CatChat.timeoutMessage) return leftFront ? stoppedOffScreen : e.message;
+      // Only the kind of the answer goes in the log. The text of the server can repeat the words of the student.
+      problems.noteError(e.status == null ? 'CatChat sent an error in its answer.' : 'CatChat answered with HTTP ${e.status}.', model);
+      final status = e.status;
+      if (status == 429 || status == 503) return busyNow;
+      if (status == null || status >= 500) return e.message.startsWith('CatChat error') || status != null ? serviceProblem : e.message;
+      return 'CatChat could not answer this (error $status). Try again, or report the problem.';
+    }
+    if (leftFront) return stoppedOffScreen;
+    if (e is SocketException || e is http.ClientException || e is TimeoutException || e is TlsException) return noConnection(e).message;
+    problems.noteError('App error: ${e.runtimeType}', model);
+    return appProblem;
   }
 
   // A new key for the same student keeps the chats. The chats of a different student go first.
@@ -177,9 +264,14 @@ class AppState extends ChangeNotifier {
       final last = await secrets.read('owner');
       if (last != null && last != owner) {
         await stop();
-        await store.clear();
         chats = [];
         chat = Chat.create();
+        await store.clear();
+        // The saved reports can have the text of a chat, and the request log has the times of the other student.
+        await problems.clear();
+        await requests.clear();
+        await secrets.delete('model');
+        model = null;
       }
       await secrets.write('owner', owner);
     }
@@ -195,14 +287,16 @@ class AppState extends ChangeNotifier {
   Future<void> signOut() async {
     // Wait for the save of the chat that was answering, so it cannot be written after the chats are deleted.
     await stop();
+    // The chats leave the app before the first wait: a save from the app going to the background cannot write
+    // a chat again after the files are deleted.
+    chats = [];
+    chat = Chat.create();
     await _forgetKey();
     await secrets.delete('model');
     await secrets.delete('owner');
     await store.clear();
     await problems.clear();
     await requests.clear();
-    chats = [];
-    chat = Chat.create();
     models = [];
     model = null;
     error = null;
@@ -227,7 +321,7 @@ class AppState extends ChangeNotifier {
       await _forgetKey();
       notice = keyStopped;
     } catch (e) {
-      if (!quiet) error = e is ApiError ? e.message : noConnection(e).message;
+      if (!quiet) error = plainError(e);
     }
     notifyListeners();
   }
@@ -269,13 +363,14 @@ class AppState extends ChangeNotifier {
 
   // Saves the chat that is open, with the part of the answer that came. The screen calls it when the app
   // goes to the background: the system can end the app there with no warning.
+  // touch: false: the chat did not change, so it keeps its date and its place in the list.
   Future<void> saveNow() async {
-    if (chats.contains(chat) && chat.messages.isNotEmpty) await _save(chat);
+    if (chats.contains(chat) && chat.messages.isNotEmpty) await _save(chat, touch: busy);
   }
 
-  Future<void> _save(Chat c) async {
+  Future<void> _save(Chat c, {bool touch = true}) async {
     try {
-      await store.save(c);
+      await store.save(c, touch: touch);
     } catch (_) {
       // A full disk must not stop the chat.
     }
@@ -300,6 +395,7 @@ class AppState extends ChangeNotifier {
       for (final old in chat.messages) old.toJson(),
       {'role': 'user', 'content': text},
     ];
+    _replaced = null;
     final question = Message('user', text);
     chat.messages.add(question);
     _question = question;
@@ -338,6 +434,7 @@ class AppState extends ChangeNotifier {
                 final joined = answer.text + text;
                 answer.text = joined.trim().isEmpty ? '' : (answer.text.trim().isEmpty ? joined.trimLeft() : joined);
                 if (answer.text.isNotEmpty) _firstTextMs ??= _asked?.elapsedMilliseconds;
+                if (_cameBack) _leftFront = false;
                 notifyListeners();
               case ToolCallsEvent(calls: final asked):
                 calls = asked;
@@ -411,6 +508,16 @@ class AppState extends ChangeNotifier {
         failed = true;
       }
     }
+    // Regenerate or Edit with no new answer: the old question and answer come back.
+    final replaced = _replaced;
+    _replaced = null;
+    var restored = false;
+    if (replaced != null && (answer == null || (answer.text.isEmpty && answer.plan == null)) && replaced.at <= finished.messages.length) {
+      finished.messages
+        ..removeRange(replaced.at, finished.messages.length)
+        ..addAll(replaced.old);
+      restored = true;
+    }
     if (e is Unauthorized) {
       await _forgetKey();
       notice = keyStopped;
@@ -418,10 +525,11 @@ class AppState extends ChangeNotifier {
       // The same question again gives the same error: no Try Again.
       error = chatTooLong;
     } else if (e != null) {
-      error = e is ApiError ? e.message : noConnection(e).message;
+      error = plainError(e, leftFront: _leftFront);
       failed = true;
     }
-    _failed = failed ? question : null;
+    // After a restore the question that failed is not in the chat: Try Again has nothing to send.
+    _failed = failed && !restored ? question : null;
     notifyListeners();
     // Not a chat that was deleted, and not after Sign Out.
     if (chats.contains(finished)) await _save(finished);
@@ -452,9 +560,12 @@ class AppState extends ChangeNotifier {
     if (e == null) {
       error = empty && !stopped ? 'empty answer' : null;
     } else if (e is ApiError) {
-      error = e.message;
+      // The kind of the error only: the text of the server can repeat the words of the student.
+      error = e.status != null ? 'HTTP ${e.status}' : (e.message == CatChat.timeoutMessage ? 'no answer in time' : 'error in the answer');
+    } else if (e is Unauthorized) {
+      error = 'the key was not accepted';
     } else {
-      error = e is Unauthorized ? 'the key was not accepted' : noConnection(e).message;
+      error = _leftFront ? 'the app left the screen' : 'no connection (${e.runtimeType})';
     }
     requests.add({
       'time': stamp(DateTime.now()),

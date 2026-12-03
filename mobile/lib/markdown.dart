@@ -76,7 +76,7 @@ void copyText(BuildContext context, String text) {
   Clipboard.setData(ClipboardData(text: text));
   ScaffoldMessenger.of(context)
     ..hideCurrentSnackBar()
-    ..showSnackBar(const SnackBar(content: Text('Copied'), duration: Duration(seconds: 1)));
+    ..showSnackBar(const SnackBar(content: Text('Copied'), duration: Duration(seconds: 3)));
 }
 
 // A code block: the language name, a Copy button, and the code in a monospace font. A long line scrolls to the side.
@@ -103,18 +103,20 @@ class CodeBlockBuilder extends MarkdownElementBuilder {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Padding(
-            padding: const EdgeInsets.only(left: 12),
-            child: Row(
-              children: [
-                Expanded(child: Text(language, style: theme.textTheme.labelMedium)),
-                TextButton.icon(
-                  onPressed: () => copyText(context, code),
-                  icon: const Icon(Icons.copy, size: 16),
-                  label: const Text('Copy'),
-                  style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
-                ),
-              ],
+          // The language name and the Copy button are not a part of the answer: a selection does not take them.
+          SelectionContainer.disabled(
+            child: Padding(
+              padding: const EdgeInsets.only(left: 12),
+              child: Row(
+                children: [
+                  Expanded(child: Text(language, style: theme.textTheme.labelMedium)),
+                  TextButton.icon(
+                    onPressed: () => copyText(context, code),
+                    icon: const Icon(Icons.copy, size: 16),
+                    label: Text('Copy', semanticsLabel: language.isEmpty ? 'Copy code' : 'Copy $language code'),
+                  ),
+                ],
+              ),
             ),
           ),
           SingleChildScrollView(
@@ -164,11 +166,21 @@ String fixMath(String text) {
   final lines = text.split('\n');
   final out = <String>[];
   var fence = false;
+  // Inside a formula that started in the middle of a line ("The energy is $$"): its end mark on a line of its
+  // own is the end, not the start of a new formula.
+  var open = false;
   for (var i = 0; i < lines.length; i++) {
     if (_fence.hasMatch(lines[i])) fence = !fence;
+    final marks = fence ? 0 : r'$$'.allMatches(lines[i]).length;
+    if (open) {
+      out.add(lines[i]);
+      if (marks.isOdd) open = false;
+      continue;
+    }
     final start = fence ? null : _blockStart.firstMatch(lines[i]);
     if (start == null) {
       out.add(lines[i]);
+      if (marks.isOdd) open = true;
       continue;
     }
     final close = start[1] == r'$$' ? r'$$' : r'\]';
@@ -226,10 +238,11 @@ class MathBuilder extends MarkdownElementBuilder {
       textStyle: style,
       onErrorFallback: (_) => Text(display ? '\$\$$tex\$\$' : '\$$tex\$', style: style?.copyWith(fontFamily: monoFont)),
     );
-    // A long formula scrolls to the side.
+    if (!display) return inlineFormula(tex, math);
+    // A long formula on its own line scrolls to the side.
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
-      padding: display ? const EdgeInsets.symmetric(vertical: 6) : EdgeInsets.zero,
+      padding: const EdgeInsets.symmetric(vertical: 6),
       child: Semantics(
         label: 'Formula: $tex',
         child: ExcludeSemantics(child: math),
@@ -237,3 +250,35 @@ class MathBuilder extends MarkdownElementBuilder {
     );
   }
 }
+
+// The number of columns of the widest table in the text. A table of up to three columns fits the width of a phone
+// with its text wrapped in the cells. A wider table keeps its columns and scrolls to the side.
+int widestTable(String text) {
+  final lines = text.split('\n');
+  var widest = 0;
+  for (var i = 0; i + 1 < lines.length; i++) {
+    if (!lines[i].contains('|') || !_divider.hasMatch(lines[i + 1]) || !lines[i + 1].contains('-')) continue;
+    var cells = lines[i].trim().split(_pipe).length;
+    if (lines[i].trim().startsWith('|')) cells--;
+    if (lines[i].trim().endsWith('|')) cells--;
+    if (cells > widest) widest = cells;
+  }
+  return widest;
+}
+
+// A formula in a line of text. It is a part of the text of the paragraph (a Text with one WidgetSpan, which
+// flutter_markdown joins with the text before and after it). As a widget of its own, the text after a formula
+// started on a new line.
+Widget inlineFormula(String tex, Widget math) => Text.rich(
+  TextSpan(
+    children: [
+      WidgetSpan(
+        alignment: PlaceholderAlignment.middle,
+        child: Semantics(
+          label: 'Formula: $tex',
+          child: ExcludeSemantics(child: math),
+        ),
+      ),
+    ],
+  ),
+);

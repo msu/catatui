@@ -164,7 +164,8 @@ class _ReportProblemDialogState extends State<ReportProblemDialog> {
       }
     }
     if (!opened) await Clipboard.setData(ClipboardData(text: report));
-    navigator.pop();
+    // The dialog can be closed already (a tap outside it): then there is nothing to close.
+    if (mounted) navigator.pop();
     _say(
       messenger,
       opened

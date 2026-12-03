@@ -53,4 +53,11 @@ void main() {
       allOf(contains('<p><math display="true">a=1</math></p>'), contains('<p><math display="true">b=2</math></p>')),
     );
   });
+
+  test('widestTable counts the columns of the widest table', () {
+    expect(widestTable('No table here. A | B is only text.'), 0);
+    expect(widestTable('| A | B |\n|---|---|\n| 1 | 2 |'), 2);
+    expect(widestTable('A | B | C\n---|---|---\n1 | 2 | 3'), 3);
+    expect(widestTable('| A | B |\n|---|---|\n| 1 | 2 |\n\ntext\n\n| A | B | C | D | E |\n|---|---|---|---|---|\n| 1 | 2 | 3 | 4 | 5 |'), 5);
+  });
 }

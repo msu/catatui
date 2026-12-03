@@ -1,9 +1,12 @@
 // The chat screen: the messages, the message box, the model menu, and the drawer with the saved chats.
 
 // flutter_markdown_plus uses the old material library, so the app uses it too. See src/md/features/mobile.md.
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -13,6 +16,7 @@ import 'auth.dart';
 import 'chats.dart';
 import 'classes_screen.dart';
 import 'config.dart';
+import 'copy_text.dart';
 import 'demo_tools.dart';
 import 'demo_widgets.dart';
 import 'feedback.dart';
@@ -21,6 +25,8 @@ import 'settings_screen.dart';
 import 'sign_in_screen.dart';
 import 'today_card.dart';
 import 'voice.dart';
+
+import 'package:wakelock_plus/wakelock_plus.dart';
 
 class ChatScreen extends StatefulWidget {
   const ChatScreen({super.key, required this.app});
@@ -49,7 +55,10 @@ class _ChatScreenState extends State<ChatScreen> {
       app.leftFront();
       app.saveNow();
     },
-    onResume: () => app.refreshModelsIfMissing(),
+    onResume: () {
+      app.cameBack();
+      app.refreshModelsIfMissing();
+    },
   );
 
   AppState get app => widget.app;
@@ -58,10 +67,30 @@ class _ChatScreenState extends State<ChatScreen> {
   void initState() {
     super.initState();
     _lifecycle;
+    app.addListener(_keepAwake);
+  }
+
+  // The screen stays on while an answer comes: when the phone locks, the answer stops. At most 5 minutes.
+  bool _awake = false;
+  Timer? _awakeLimit;
+  void _keepAwake() {
+    if (app.busy == _awake) return;
+    _awake = app.busy;
+    // For a screen reader: one sentence when the wait starts and one when it ends. The text of the answer is not
+    // read while it comes, because each new word would start the reading again.
+    if (mounted) {
+      SemanticsService.sendAnnouncement(View.of(context), _awake ? 'CatChat is thinking.' : (app.error ?? 'The answer is ready.'), TextDirection.ltr);
+    }
+    _awakeLimit?.cancel();
+    if (_awake) _awakeLimit = Timer(const Duration(minutes: 5), () => WakelockPlus.disable().catchError((_) {}));
+    WakelockPlus.toggle(enable: _awake).catchError((_) {});
   }
 
   @override
   void dispose() {
+    app.removeListener(_keepAwake);
+    _awakeLimit?.cancel();
+    if (_awake) WakelockPlus.disable().catchError((_) {});
     _lifecycle.dispose();
     _input.dispose();
     _inputFocus.dispose();
@@ -124,8 +153,10 @@ class _ChatScreenState extends State<ChatScreen> {
     final messages = app.chat.messages;
     final credential = app.credential;
     // Android Back with the drawer open closes the drawer. Without this, the first Back after a start closed the app.
+    // A wide window (a phone on its side, a tablet) has the chat list next to the chat, and no drawer.
+    final wide = MediaQuery.sizeOf(context).width >= ChatLayout.wideAt;
     return PopScope(
-      canPop: !_drawerOpen,
+      canPop: wide || !_drawerOpen,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) _scaffold.currentState?.closeDrawer();
       },
@@ -143,132 +174,153 @@ class _ChatScreenState extends State<ChatScreen> {
           style: TextButton.styleFrom(foregroundColor: Colors.white),
           icon: const Icon(Icons.arrow_drop_down),
           iconAlignment: IconAlignment.end,
-          label: Text(app.model == null ? 'No model' : modelName(app.model!), overflow: TextOverflow.ellipsis),
+          label: Text(
+            app.model == null ? 'No model' : modelName(app.model!),
+            overflow: TextOverflow.ellipsis,
+            semanticsLabel: 'Model: ${app.model == null ? 'none' : modelName(app.model!)}. Change model',
+          ),
         ),
         actions: [
           if (app.demo) const Center(child: DemoBadge(playsVideo: true)),
           IconButton(onPressed: app.newChat, tooltip: 'New Chat', icon: const Icon(Icons.add_comment_outlined)),
         ],
       ),
-      drawer: ChatDrawer(app: app, onStart: _start),
+      drawer: MediaQuery.sizeOf(context).width >= ChatLayout.wideAt ? null : ChatDrawer(app: app, onStart: _start),
       body: SafeArea(
-        child: Column(
-          children: [
-            if (credential != null && credential.expiresSoon)
-              MaterialBanner(
-                content: Text('Your CatChat key expires ${credential.expiresIn}.'),
-                actions: [
-                  TextButton(
-                    onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => SignInScreen(app: app, renewing: true))),
-                    child: const Text('Get a New Key'),
-                  ),
-                ],
-              ),
-            Expanded(
-              child: messages.isEmpty
-                  ? Center(
-                      // reverse: with the keyboard up, the bottom (the starter prompts) stays on the screen, and the logo scrolls off.
-                      child: SingleChildScrollView(
-                        reverse: true,
-                        padding: const EdgeInsets.all(16),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            if (app.demo) ...[TodayCard(tools: app.demoTools!, onAsk: _start), const SizedBox(height: 16)],
-                            Image.asset('assets/logo.png', height: app.demo ? 56 : 96, semanticLabel: 'catai logo'),
-                            const SizedBox(height: 12),
-                            Text('Ask CatChat a question.', style: theme.textTheme.titleMedium),
-                            if (app.demo) ...[const SizedBox(height: 6), Text('Demo: the student data is mock data.', style: theme.textTheme.bodySmall)],
-                            const SizedBox(height: 16),
-                            Wrap(
-                              alignment: WrapAlignment.center,
-                              spacing: 8,
-                              runSpacing: 4,
-                              children: [
-                                for (final s in (app.demo ? demoQuestions : _starters).entries)
-                                  ActionChip(label: Text(s.key), onPressed: () => _start(s.value)),
+        child: ChatLayout(
+          panel: ChatDrawer(app: app, onStart: _start, panel: true),
+          child: Column(
+            children: [
+              if (credential != null && credential.expiresSoon)
+                MaterialBanner(
+                  content: Text('Your CatChat key expires ${credential.expiresIn}.'),
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => SignInScreen(app: app, renewing: true))),
+                      child: const Text('Get a New Key'),
+                    ),
+                  ],
+                ),
+              Expanded(
+                child: messages.isEmpty
+                    ? Center(
+                        // reverse: with the keyboard up, the bottom (the starter prompts) stays on the screen, and the logo scrolls off.
+                        child: SingleChildScrollView(
+                          reverse: true,
+                          padding: const EdgeInsets.all(16),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (app.demo) ...[
+                                TodayCard(tools: app.demoTools!, onAsk: _start, open: app.todayOpen, onOpen: app.setTodayOpen),
+                                const SizedBox(height: 16),
                               ],
-                            ),
-                          ],
+                              // With the Today card there is no logo: the first screen is for the chat, not for the brand.
+                              if (!app.demo) Image.asset('assets/logo.png', height: 96, semanticLabel: 'catai logo'),
+                              if (!app.demo) const SizedBox(height: 12),
+                              Text('Ask CatChat a question.', style: theme.textTheme.titleMedium),
+                              if (app.demo) ...[const SizedBox(height: 6), Text('Demo: the student data is mock data.', style: theme.textTheme.bodySmall)],
+                              const SizedBox(height: 16),
+                              StarterChips(questions: app.demo ? demoQuestions : _starters, onStart: _start),
+                            ],
+                          ),
+                        ),
+                      )
+                    // The list is in reverse, so it stays at the bottom while the answer comes.
+                    // shrinkWrap and the top alignment put a short chat at the top of the screen.
+                    : Align(
+                        alignment: Alignment.topCenter,
+                        child: ListView.builder(
+                          reverse: true,
+                          shrinkWrap: true,
+                          padding: const EdgeInsets.all(12),
+                          itemCount: messages.length,
+                          itemBuilder: (_, i) {
+                            final m = messages[messages.length - 1 - i];
+                            final waits = i == 0 && app.waitingForPlan;
+                            return MessageView(
+                              message: m,
+                              thinking: app.busy && i == 0 && m.text.isEmpty && !waits,
+                              complete: !(app.busy && i == 0),
+                              onPlan: waits ? app.answerPlan : null,
+                              // The last question and the last answer only: a change there loses no later message.
+                              onEdit: app.canAskAgain && identical(m, app.lastQuestion) ? () => _edit(m) : null,
+                              onRegenerate: app.canAskAgain && i == 0 && m.role == 'assistant' ? app.askAgain : null,
+                            );
+                          },
                         ),
                       ),
-                    )
-                  // The list is in reverse, so it stays at the bottom while the answer comes.
-                  // shrinkWrap and the top alignment put a short chat at the top of the screen.
-                  : Align(
-                      alignment: Alignment.topCenter,
-                      child: ListView.builder(
-                        reverse: true,
-                        shrinkWrap: true,
-                        padding: const EdgeInsets.all(12),
-                        itemCount: messages.length,
-                        itemBuilder: (_, i) {
-                          final m = messages[messages.length - 1 - i];
-                          final waits = i == 0 && app.waitingForPlan;
-                          return MessageView(
-                            message: m,
-                            thinking: app.busy && i == 0 && m.text.isEmpty && !waits,
-                            complete: !(app.busy && i == 0),
-                            onPlan: waits ? app.answerPlan : null,
-                            // The last question and the last answer only: a change there loses no later message.
-                            onEdit: app.canAskAgain && identical(m, app.lastQuestion) ? () => _edit(m) : null,
-                            onRegenerate: app.canAskAgain && i == 0 && m.role == 'assistant' ? app.askAgain : null,
-                          );
-                        },
+              ),
+              if (app.error != null)
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                  // The text has the full width, and a limit on its height: at the largest text size a row with
+                  // the two buttons next to it left no room for the chat.
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      ConstrainedBox(
+                        constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.3),
+                        child: SingleChildScrollView(
+                          child: Semantics(
+                            liveRegion: true,
+                            child: Text(app.error!, style: TextStyle(color: theme.colorScheme.error)),
+                          ),
+                        ),
                       ),
-                    ),
-            ),
-            if (app.error != null)
+                      Wrap(
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          if (app.canRetry) TextButton.icon(onPressed: app.retry, icon: const Icon(Icons.refresh), label: const Text('Try Again')),
+                          TextButton.icon(onPressed: () => showReportProblem(context, app), icon: const Icon(Icons.flag_outlined), label: const Text('Report')),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
               Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                padding: const EdgeInsets.fromLTRB(12, 4, 8, 8),
                 child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
                     Expanded(
-                      child: Text(app.error!, style: TextStyle(color: theme.colorScheme.error)),
+                      // Not a stop for the Tab key: the message box after it is.
+                      child: Focus(
+                        canRequestFocus: false,
+                        skipTraversal: true,
+                        onKeyEvent: _onKey,
+                        child: TextField(
+                          controller: _input,
+                          focusNode: _inputFocus,
+                          minLines: 1,
+                          maxLines: 6,
+                          textCapitalization: TextCapitalization.sentences,
+                          decoration: InputDecoration(
+                            hintText: 'Message CatChat',
+                            hintMaxLines: 1,
+                            filled: true,
+                            fillColor: theme.colorScheme.surfaceContainer,
+                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(24)),
+                            contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                          ),
+                        ),
+                      ),
                     ),
-                    if (app.canRetry) TextButton.icon(onPressed: app.retry, icon: const Icon(Icons.refresh), label: const Text('Try Again')),
-                    IconButton(onPressed: () => showReportProblem(context, app), tooltip: 'Report this problem', icon: const Icon(Icons.flag_outlined)),
+                    const SizedBox(width: 4),
+                    if (!app.busy) IconButton(onPressed: () => showVoiceSheet(context, app), tooltip: 'Talk to CatChat', icon: const Icon(Icons.mic_none)),
+                    app.busy
+                        ? IconButton.filled(
+                            onPressed: _stop,
+                            tooltip: 'Stop',
+                            style: IconButton.styleFrom(backgroundColor: theme.colorScheme.error, foregroundColor: theme.colorScheme.onError),
+                            icon: const Icon(Icons.stop),
+                          )
+                        : IconButton.filled(onPressed: _send, tooltip: 'Send', icon: const Icon(Icons.arrow_upward)),
                   ],
                 ),
               ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 4, 8, 8),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Expanded(
-                    child: Focus(
-                      onKeyEvent: _onKey,
-                      child: TextField(
-                        controller: _input,
-                        focusNode: _inputFocus,
-                        minLines: 1,
-                        maxLines: 6,
-                        textCapitalization: TextCapitalization.sentences,
-                        decoration: InputDecoration(
-                          hintText: 'Message CatChat',
-                          filled: true,
-                          fillColor: theme.colorScheme.surfaceContainer,
-                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(24)),
-                          contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 4),
-                  if (!app.busy) IconButton(onPressed: () => showVoiceSheet(context, app), tooltip: 'Talk to CatChat', icon: const Icon(Icons.mic_none)),
-                  app.busy
-                      ? IconButton.filled(
-                          onPressed: _stop,
-                          tooltip: 'Stop',
-                          style: IconButton.styleFrom(backgroundColor: theme.colorScheme.error, foregroundColor: theme.colorScheme.onError),
-                          icon: const Icon(Icons.stop),
-                        )
-                      : IconButton.filled(onPressed: _send, tooltip: 'Send', icon: const Icon(Icons.arrow_upward)),
-                ],
-              ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -314,8 +366,9 @@ class ModelSheet extends StatelessWidget {
               for (final id in models)
                 ListTile(
                   title: Text(modelName(id)),
-                  subtitle: Text([?modelNotes[id], id].join('\n')),
-                  isThreeLine: modelNotes[id] != null,
+                  // A model with no name has its id as the title: not two times.
+                  subtitle: modelNote(id) == null ? null : Text(modelNote(id)!),
+                  isThreeLine: false,
                   selected: id == app.model,
                   selectedTileColor: Theme.of(sheet).colorScheme.secondary.withValues(alpha: 0.15),
                   trailing: id == app.model ? const Icon(Icons.check_circle, semanticLabel: 'Current model') : null,
@@ -362,14 +415,20 @@ class MessageView extends StatelessWidget {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
-          Container(
-            margin: EdgeInsets.only(left: 48, top: 6, bottom: onEdit == null ? 6 : 0),
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-            decoration: BoxDecoration(color: theme.colorScheme.primaryContainer, borderRadius: BorderRadius.circular(16)),
-            child: SelectableText(message.text, style: TextStyle(color: theme.colorScheme.onPrimaryContainer, fontSize: 16)),
+          // "You asked" before the text, for a screen reader: the colour and the side of a bubble say nothing to it.
+          Semantics(
+            container: true,
+            label: 'You asked',
+            child: Container(
+              margin: EdgeInsets.only(left: 48, top: 6, bottom: onEdit == null ? 6 : 0),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              decoration: BoxDecoration(color: theme.colorScheme.primaryContainer, borderRadius: BorderRadius.circular(16)),
+              child: SelectionArea(
+                child: Text(message.text, style: TextStyle(color: theme.colorScheme.onPrimaryContainer, fontSize: 16)),
+              ),
+            ),
           ),
-          if (onEdit != null)
-            IconButton(onPressed: onEdit, tooltip: 'Edit question', visualDensity: VisualDensity.compact, iconSize: 18, icon: const Icon(Icons.edit_outlined)),
+          if (onEdit != null) IconButton(onPressed: onEdit, tooltip: 'Edit question', iconSize: 18, icon: const Icon(Icons.edit_outlined)),
         ],
       );
     }
@@ -408,68 +467,126 @@ class MessageView extends StatelessWidget {
     }
     // flutter_markdown shows HTML in the answer as text.
     final code = TextStyle(fontFamily: monoFont, fontSize: 14, backgroundColor: theme.colorScheme.surfaceContainer);
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          ...lookups,
-          if (message.plan != null) PlanCard(plan: message.plan!, onAnswer: onPlan),
-          if (message.text.isNotEmpty)
-            // SelectionArea makes the text selectable with a long press. With selectable text widgets (selectable: true),
-            // a drag on a wide table or a long code line selects text and does not scroll.
-            SelectionArea(
-              child: MarkdownBody(
-                data: fixMath(fixTables(message.text)),
-                builders: {'pre': CodeBlockBuilder(), 'math': MathBuilder()},
-                inlineSyntaxes: [MathSyntax()],
-                // The app does not load a picture from a web address in an answer: it shows the address as a link.
-                // ignore: deprecated_member_use
-                imageBuilder: (uri, _, alt) => ImageLink(uri: uri, alt: alt),
-                onTapLink: (_, href, _) {
-                  final uri = href == null ? null : Uri.tryParse(href);
-                  if (uri != null && (uri.scheme == 'https' || uri.scheme == 'http')) launchUrl(uri, mode: LaunchMode.externalApplication);
-                },
-                styleSheet: MarkdownStyleSheet.fromTheme(theme).copyWith(
-                  p: theme.textTheme.bodyLarge,
-                  code: code,
-                  // CodeBlockBuilder draws the box of a code block.
-                  codeblockDecoration: const BoxDecoration(),
-                  codeblockPadding: EdgeInsets.zero,
-                  // A wide table scrolls to the side.
-                  tableColumnWidth: const IntrinsicColumnWidth(),
-                  tableCellsPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                  tableBorder: TableBorder.all(color: theme.dividerColor),
-                  tableHead: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.bold),
-                  tableBody: theme.textTheme.bodyMedium,
+    // explicitChildNodes: the parts of the answer are nodes of their own, in their order. Without it the label took
+    // loose words of the answer out of order, and a double tap on the answer opened a link in it.
+    return Semantics(
+      container: true,
+      explicitChildNodes: true,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // A heading with no size: a screen reader can jump from answer to answer.
+            Semantics(header: true, label: 'CatChat answered', child: const SizedBox(width: 1, height: 1)),
+            ...lookups,
+            if (message.plan != null) PlanCard(plan: message.plan!, onAnswer: onPlan),
+            if (message.text.isNotEmpty)
+              // SelectionArea makes the text selectable with a long press. With selectable text widgets (selectable: true),
+              // a drag on a wide table or a long code line selects text and does not scroll.
+              // Not while the answer comes: a rebuild during a selection can break the selection (Flutter issue 195521).
+              AnswerSelection(
+                on: complete,
+                child: MarkdownBody(
+                  data: fixMath(fixTables(message.text)),
+                  builders: {'pre': CodeBlockBuilder(), 'math': MathBuilder()},
+                  inlineSyntaxes: [MathSyntax()],
+                  // The app does not load a picture from a web address in an answer: it shows the address as a link.
+                  // ignore: deprecated_member_use
+                  imageBuilder: (uri, _, alt) => ImageLink(uri: uri, alt: alt),
+                  onTapLink: (_, href, _) {
+                    final uri = href == null ? null : Uri.tryParse(href);
+                    if (uri != null && (uri.scheme == 'https' || uri.scheme == 'http')) launchUrl(uri, mode: LaunchMode.externalApplication);
+                  },
+                  styleSheet: MarkdownStyleSheet.fromTheme(theme).copyWith(
+                    p: theme.textTheme.bodyLarge,
+                    a: TextStyle(color: theme.colorScheme.primary, decoration: TextDecoration.underline),
+                    code: code,
+                    // CodeBlockBuilder draws the box of a code block.
+                    codeblockDecoration: const BoxDecoration(),
+                    codeblockPadding: EdgeInsets.zero,
+                    // A wide table scrolls to the side.
+                    // Up to three columns: the table fits the screen, with the text wrapped in the cells.
+                    // More columns: each is as wide as its text, and the table scrolls to the side.
+                    tableColumnWidth: widestTable(message.text) <= 3 ? const FlexColumnWidth() : const IntrinsicColumnWidth(),
+                    tableCellsPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                    tableBorder: TableBorder.all(color: theme.dividerColor),
+                    tableHead: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.bold),
+                    tableBody: theme.textTheme.bodyMedium,
+                  ),
                 ),
               ),
-            ),
-          if (complete && (message.text.isNotEmpty || onRegenerate != null))
-            Row(
-              children: [
-                if (message.text.isNotEmpty)
-                  IconButton(
-                    onPressed: () => copyText(context, message.text),
-                    tooltip: 'Copy answer',
-                    visualDensity: VisualDensity.compact,
-                    iconSize: 18,
-                    icon: const Icon(Icons.copy),
-                  ),
-                if (onRegenerate != null)
-                  IconButton(
-                    onPressed: onRegenerate,
-                    tooltip: 'Regenerate answer',
-                    visualDensity: VisualDensity.compact,
-                    iconSize: 18,
-                    icon: const Icon(Icons.refresh),
-                  ),
-              ],
-            ),
-        ],
+            if (complete && (message.text.isNotEmpty || onRegenerate != null))
+              Row(
+                children: [
+                  if (message.text.isNotEmpty)
+                    // The copy is plain text: no ** or ## in it. The markdown is in the menu next to it.
+                    IconButton(
+                      onPressed: () => copyText(context, toPlainText(message.text)),
+                      tooltip: 'Copy answer',
+                      iconSize: 18,
+                      icon: const Icon(Icons.copy),
+                    ),
+                  if (message.text.isNotEmpty)
+                    PopupMenuButton<String>(
+                      tooltip: 'More for this answer',
+                      icon: const Icon(Icons.more_horiz, size: 18),
+                      onSelected: (action) {
+                        if (action == 'markdown') {
+                          copyText(context, message.text);
+                        } else {
+                          Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => SelectTextScreen(text: toPlainText(message.text))));
+                        }
+                      },
+                      itemBuilder: (_) => const [
+                        PopupMenuItem(value: 'select', child: Text('Select Text')),
+                        PopupMenuItem(value: 'markdown', child: Text('Copy as Markdown')),
+                      ],
+                    ),
+                  if (onRegenerate != null) IconButton(onPressed: onRegenerate, tooltip: 'Regenerate answer', iconSize: 18, icon: const Icon(Icons.refresh)),
+                ],
+              ),
+          ],
+        ),
       ),
     );
   }
+}
+
+// The starter prompts of the empty chat. A few wrap in the middle. Many are one row that scrolls to the side,
+// so they take one line of the screen and not six.
+class StarterChips extends StatelessWidget {
+  const StarterChips({super.key, required this.questions, required this.onStart});
+  final Map<String, String> questions;
+  final void Function(String text) onStart;
+
+  @override
+  Widget build(BuildContext context) {
+    final chips = [for (final q in questions.entries) ActionChip(label: Text(q.key), onPressed: () => onStart(q.value))];
+    if (chips.length <= 4) return Wrap(alignment: WrapAlignment.center, spacing: 8, runSpacing: 4, children: chips);
+    // The right end of the row fades out: a sign that there are more prompts to the side.
+    return ShaderMask(
+      blendMode: BlendMode.dstIn,
+      shaderCallback: (box) => const LinearGradient(colors: [Colors.white, Colors.white, Colors.transparent], stops: [0, 0.92, 1]).createShader(box),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.only(right: 48),
+        child: Row(
+          children: [for (final chip in chips) Padding(padding: const EdgeInsets.only(right: 8), child: chip)],
+        ),
+      ),
+    );
+  }
+}
+
+// Makes an answer selectable when it is complete.
+class AnswerSelection extends StatelessWidget {
+  const AnswerSelection({super.key, required this.on, required this.child});
+  final bool on;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => on ? SelectionArea(child: child) : child;
 }
 
 // The dialog of Edit question. It gives the new text, or null for Cancel.
@@ -494,7 +611,14 @@ class _EditQuestionDialogState extends State<EditQuestionDialog> {
   Widget build(BuildContext context) {
     return AlertDialog(
       title: const Text('Edit question'),
-      content: TextField(controller: _input, autofocus: true, minLines: 1, maxLines: 6, textCapitalization: TextCapitalization.sentences),
+      content: TextField(
+        controller: _input,
+        autofocus: true,
+        minLines: 1,
+        maxLines: 6,
+        textCapitalization: TextCapitalization.sentences,
+        decoration: const InputDecoration(labelText: 'Your question'),
+      ),
       actions: [
         TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Cancel')),
         FilledButton(onPressed: _input.text.trim().isEmpty ? null : () => Navigator.of(context).pop(_input.text.trim()), child: const Text('Ask Again')),
@@ -504,7 +628,9 @@ class _EditQuestionDialogState extends State<EditQuestionDialog> {
 }
 
 class ChatDrawer extends StatefulWidget {
-  const ChatDrawer({super.key, required this.app, this.onStart});
+  const ChatDrawer({super.key, required this.app, this.onStart, this.panel = false});
+  // True: the list is a fixed part of a wide screen, not a drawer that closes.
+  final bool panel;
   final AppState app;
   // Puts text in the message box of the chat screen (demo mode: Advising).
   final void Function(String text)? onStart;
@@ -519,6 +645,11 @@ class _ChatDrawerState extends State<ChatDrawer> {
 
   // The words in the search box. The list shows the chats that have them.
   final _search = TextEditingController();
+
+  // Closes the drawer. The fixed list of a wide screen stays.
+  void _close(BuildContext context) {
+    if (!widget.panel) Navigator.of(context).pop();
+  }
 
   @override
   void dispose() {
@@ -564,146 +695,192 @@ class _ChatDrawerState extends State<ChatDrawer> {
       for (final c in app.chats)
         if (c.matches(_search.text)) c,
     ];
-    return Drawer(
-      child: SafeArea(
-        child: Column(
-          children: [
-            // One list for the head, the menu and the chats: on a short screen (landscape) all of it scrolls.
-            Expanded(
-              child: ListView(
-                padding: EdgeInsets.zero,
-                children: [
+    // Settings, Report a Problem and Sign Out stay at the bottom of a high drawer. In the fixed panel of a wide
+    // window, and on a low screen (a phone on its side), they are the end of the list: with the keyboard up
+    // there is no room for three fixed rows.
+    final pinned = !widget.panel && MediaQuery.sizeOf(context).height >= 500;
+    final footer = <Widget>[
+      const Divider(height: 1),
+      ListTile(
+        leading: const Icon(Icons.settings_outlined),
+        title: const Text('Settings'),
+        onTap: () {
+          final navigator = Navigator.of(context);
+          _close(context);
+          navigator.push(MaterialPageRoute<void>(builder: (_) => SettingsScreen(app: app)));
+        },
+      ),
+      ListTile(
+        leading: const Icon(Icons.flag_outlined),
+        title: const Text('Report a Problem'),
+        // The dialog and its message are on the chat screen, so the drawer closes first.
+        onTap: () {
+          final screen = Navigator.of(context).context;
+          _close(context);
+          showReportProblem(screen, app);
+        },
+      ),
+      ListTile(leading: const Icon(Icons.logout), title: const Text('Sign Out'), onTap: () => _signOut(context)),
+    ];
+    final list = SafeArea(
+      child: Column(
+        children: [
+          // One list for the head, the menu and the chats: on a short screen (landscape) all of it scrolls.
+          Expanded(
+            child: ListView(
+              padding: EdgeInsets.zero,
+              children: [
+                ListTile(
+                  leading: Image.asset('assets/logo.png', height: 40, semanticLabel: 'catai logo'),
+                  title: Text('catai', style: theme.textTheme.titleLarge),
+                  subtitle: app.credential?.user == null ? null : Text(app.credential!.user!),
+                  trailing: app.demo ? const DemoBadge(playsVideo: true) : null,
+                ),
+                ListTile(
+                  leading: const Icon(Icons.add_comment_outlined),
+                  title: const Text('New Chat'),
+                  onTap: () {
+                    app.newChat();
+                    _close(context);
+                  },
+                ),
+                if (app.demo)
                   ListTile(
-                    leading: Image.asset('assets/logo.png', height: 40, semanticLabel: 'catai logo'),
-                    title: Text('catai', style: theme.textTheme.titleLarge),
-                    subtitle: app.credential?.user == null ? null : Text(app.credential!.user!),
-                    trailing: app.demo ? const DemoBadge(playsVideo: true) : null,
-                  ),
-                  ListTile(
-                    leading: const Icon(Icons.add_comment_outlined),
-                    title: const Text('New Chat'),
-                    onTap: () {
+                    leading: const Icon(Icons.menu_book_outlined),
+                    title: const Text('Classes'),
+                    subtitle: const Text('Grades and work due, mock data'),
+                    onTap: () async {
+                      final navigator = Navigator.of(context);
+                      _close(context);
+                      final course = await navigator.push<String>(MaterialPageRoute(builder: (_) => ClassesScreen(tools: app.demoTools!)));
+                      if (course == null) return;
                       app.newChat();
-                      Navigator.of(context).pop();
+                      onStart?.call('In $course: ');
                     },
                   ),
-                  if (app.demo)
-                    ListTile(
-                      leading: const Icon(Icons.menu_book_outlined),
-                      title: const Text('Classes'),
-                      subtitle: const Text('Grades and work due, mock data'),
-                      onTap: () async {
-                        final navigator = Navigator.of(context)..pop();
-                        final course = await navigator.push<String>(MaterialPageRoute(builder: (_) => ClassesScreen(tools: app.demoTools!)));
-                        if (course == null) return;
-                        app.newChat();
-                        onStart?.call('In $course: ');
-                      },
-                    ),
-                  if (app.demo)
-                    ListTile(
-                      leading: const Icon(Icons.school_outlined),
-                      title: const Text('Advising'),
-                      subtitle: const Text('Plan your classes with mock data'),
-                      onTap: () {
-                        app.newChat();
-                        Navigator.of(context).pop();
-                        onStart?.call('Help me plan my classes for Spring 2027.');
-                      },
-                    ),
-                  const Divider(height: 1),
-                  if (app.chats.isEmpty)
-                    Padding(
-                      padding: const EdgeInsets.all(24),
-                      child: Center(child: Text('No saved chats', style: theme.textTheme.bodySmall)),
-                    )
-                  else
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
-                      child: TextField(
-                        controller: _search,
-                        onChanged: (_) => setState(() {}),
-                        textInputAction: TextInputAction.search,
-                        decoration: InputDecoration(
-                          hintText: 'Search chats',
-                          isDense: true,
-                          prefixIcon: const Icon(Icons.search),
-                          suffixIcon: _search.text.isEmpty
-                              ? null
-                              : IconButton(tooltip: 'Clear search', icon: const Icon(Icons.clear), onPressed: () => setState(_search.clear)),
-                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(24)),
-                        ),
+                if (app.demo)
+                  ListTile(
+                    leading: const Icon(Icons.school_outlined),
+                    title: const Text('Advising'),
+                    subtitle: const Text('Plan your classes with mock data'),
+                    onTap: () {
+                      app.newChat();
+                      _close(context);
+                      onStart?.call('Help me plan my classes for Spring 2027.');
+                    },
+                  ),
+                const Divider(height: 1),
+                if (app.chats.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Center(child: Text('No saved chats', style: theme.textTheme.bodySmall)),
+                  )
+                else
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+                    child: TextField(
+                      controller: _search,
+                      onChanged: (_) => setState(() {}),
+                      textInputAction: TextInputAction.search,
+                      decoration: InputDecoration(
+                        hintText: 'Search chats',
+                        isDense: true,
+                        prefixIcon: const Icon(Icons.search),
+                        suffixIcon: _search.text.isEmpty
+                            ? null
+                            : IconButton(tooltip: 'Clear search', icon: const Icon(Icons.clear), onPressed: () => setState(_search.clear)),
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(24)),
                       ),
                     ),
-                  if (app.chats.isNotEmpty && found.isEmpty)
-                    Padding(
-                      padding: const EdgeInsets.all(24),
-                      child: Center(child: Text('No chat has these words', style: theme.textTheme.bodySmall)),
+                  ),
+                if (app.chats.isNotEmpty && found.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Center(child: Text('No chat has these words', style: theme.textTheme.bodySmall)),
+                  ),
+                for (final c in found)
+                  Dismissible(
+                    key: ValueKey(c.id),
+                    direction: DismissDirection.endToStart,
+                    background: Container(
+                      color: theme.colorScheme.error,
+                      alignment: Alignment.centerRight,
+                      padding: const EdgeInsets.only(right: 16),
+                      child: Icon(Icons.delete, color: theme.colorScheme.onError, semanticLabel: 'Delete'),
                     ),
-                  for (final c in found)
-                    Dismissible(
-                      key: ValueKey(c.id),
-                      direction: DismissDirection.endToStart,
-                      background: Container(
-                        color: theme.colorScheme.error,
-                        alignment: Alignment.centerRight,
-                        padding: const EdgeInsets.only(right: 16),
-                        child: Icon(Icons.delete, color: theme.colorScheme.onError, semanticLabel: 'Delete'),
-                      ),
-                      confirmDismiss: (_) => _confirmDelete(context, c),
-                      onDismissed: (_) => app.deleteChat(c),
-                      child: ListTile(
-                        title: Text(c.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-                        selected: identical(c, app.chat),
-                        trailing: PopupMenuButton<String>(
-                          tooltip: 'Chat menu',
-                          icon: const Icon(Icons.more_horiz),
-                          onSelected: (action) async {
-                            if (action == 'copy') {
-                              // The "Copied" message is on the chat screen, under the drawer: close the drawer to show it.
-                              copyText(context, c.toMarkdown());
-                              Navigator.of(context).pop();
-                            } else if (await _confirmDelete(context, c)) {
-                              await app.deleteChat(c);
-                            }
-                          },
-                          itemBuilder: (_) => const [
-                            PopupMenuItem(value: 'copy', child: Text('Copy Chat')),
-                            PopupMenuItem(value: 'delete', child: Text('Delete')),
-                          ],
-                        ),
-                        onTap: () {
-                          app.openChat(c);
-                          Navigator.of(context).pop();
+                    confirmDismiss: (_) => _confirmDelete(context, c),
+                    onDismissed: (_) => app.deleteChat(c),
+                    child: ListTile(
+                      title: Text(c.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+                      selected: identical(c, app.chat),
+                      // The open chat: a tint too, not the colour of the text only.
+                      selectedTileColor: theme.colorScheme.secondary.withValues(alpha: 0.15),
+                      trailing: PopupMenuButton<String>(
+                        tooltip: 'Chat menu',
+                        icon: const Icon(Icons.more_horiz),
+                        onSelected: (action) async {
+                          if (action == 'copy' || action == 'markdown') {
+                            // The "Copied" message is on the chat screen, under the drawer: close the drawer to show it.
+                            copyText(context, action == 'copy' ? chatAsPlainText(c) : c.toMarkdown());
+                            _close(context);
+                          } else if (await _confirmDelete(context, c)) {
+                            await app.deleteChat(c);
+                          }
                         },
+                        itemBuilder: (_) => const [
+                          PopupMenuItem(value: 'copy', child: Text('Copy Chat')),
+                          PopupMenuItem(value: 'markdown', child: Text('Copy as Markdown')),
+                          PopupMenuDivider(),
+                          PopupMenuItem(value: 'delete', child: Text('Delete')),
+                        ],
                       ),
+                      onTap: () {
+                        app.openChat(c);
+                        _close(context);
+                      },
                     ),
-                ],
-              ),
+                  ),
+                if (!pinned) ...footer,
+              ],
             ),
-            const Divider(height: 1),
-            ListTile(
-              leading: const Icon(Icons.settings_outlined),
-              title: const Text('Settings'),
-              onTap: () {
-                final navigator = Navigator.of(context)..pop();
-                navigator.push(MaterialPageRoute<void>(builder: (_) => SettingsScreen(app: app)));
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.flag_outlined),
-              title: const Text('Report a Problem'),
-              // The dialog and its message are on the chat screen, so the drawer closes first.
-              onTap: () {
-                final screen = Navigator.of(context).context;
-                Navigator.of(context).pop();
-                showReportProblem(screen, app);
-              },
-            ),
-            ListTile(leading: const Icon(Icons.logout), title: const Text('Sign Out'), onTap: () => _signOut(context)),
-          ],
-        ),
+          ),
+          if (pinned) ...footer,
+        ],
       ),
+    );
+    return widget.panel ? Material(color: theme.colorScheme.surface, child: list) : Drawer(child: list);
+  }
+}
+
+// The chat with a limit on its width, so that a line of text is not too long to read. On a wide window the
+// chat list is a fixed panel on the left.
+class ChatLayout extends StatelessWidget {
+  const ChatLayout({super.key, required this.panel, required this.child});
+  final Widget panel;
+  final Widget child;
+
+  // The width of the window, in points, from which the chat list is next to the chat: a phone on its side, a tablet.
+  static const wideAt = 700.0;
+  static const panelWidth = 300.0;
+  // About 80 characters of text in a line.
+  static const chatWidth = 760.0;
+
+  @override
+  Widget build(BuildContext context) {
+    final chat = Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: chatWidth),
+        child: child,
+      ),
+    );
+    // The same Row and the same key in both layouts: a turn of the phone does not build the chat again.
+    final wide = MediaQuery.sizeOf(context).width >= wideAt;
+    return Row(
+      children: [
+        if (wide) SizedBox(width: panelWidth, child: panel),
+        if (wide) const VerticalDivider(width: 1),
+        Expanded(key: const ValueKey('chat'), child: chat),
+      ],
     );
   }
 }

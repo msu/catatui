@@ -14,8 +14,10 @@ class Unauthorized implements Exception {
 }
 
 class ApiError implements Exception {
-  ApiError(this.message);
+  ApiError(this.message, {this.status});
   final String message;
+  // The HTTP status, when the error is an answer of CatChat.
+  final int? status;
   @override
   String toString() => message;
 }
@@ -53,7 +55,7 @@ class CatChat {
   Future<List<String>> models(String key) async {
     final res = await client.get(Uri.parse('$catchatApi/v1/models'), headers: _headers(key)).timeout(const Duration(seconds: 15));
     if (res.statusCode == 401) throw Unauthorized();
-    if (res.statusCode != 200) throw ApiError('CatChat did not return a model list (HTTP ${res.statusCode}).');
+    if (res.statusCode != 200) throw ApiError('CatChat did not return a model list (HTTP ${res.statusCode}).', status: res.statusCode);
     final data = (jsonDecode(res.body) as Map<String, dynamic>)['data'] as List<dynamic>;
     return visibleModels(data.map((m) => (m as Map<String, dynamic>)['id'] as String));
   }
@@ -117,7 +119,7 @@ class CatChat {
           return;
         }
         if (res.statusCode == 401) throw Unauthorized();
-        if (res.statusCode != 200) throw ApiError(errorMessage(res.statusCode, await res.stream.bytesToString()));
+        if (res.statusCode != 200) throw ApiError(errorMessage(res.statusCode, await res.stream.bytesToString()), status: res.statusCode);
         lines = res.stream
             .transform(utf8.decoder)
             .transform(const LineSplitter())

@@ -140,7 +140,7 @@ void main() {
     app.send('Again');
     await idle(app);
     e = app.requests.entries.last;
-    expect([e['result'], e['status'], e['error']], [RequestResult.failed, 500, 'CatChat error (HTTP 500): Model is down']);
+    expect([e['result'], e['status'], e['error']], [RequestResult.failed, 500, 'HTTP 500']);
 
     chatStatus = 200;
     final open = StreamController<List<int>>();
@@ -333,7 +333,8 @@ void main() {
     await tester.scrollUntilVisible(find.text('Copy Report'), 300, scrollable: find.byType(Scrollable).first);
     expect(find.textContaining('Answered ·'), findsOneWidget);
     expect(find.textContaining('Failed ·'), findsOneWidget);
-    expect(find.textContaining('CatChat error (HTTP 500): Model is down'), findsOneWidget);
+    expect(find.textContaining('HTTP 500'), findsWidgets);
+    expect(find.textContaining('Model is down'), findsNothing);
     await tester.tap(find.text('Problems only'));
     await tester.pumpAndSettle();
     expect(find.textContaining('Answered ·'), findsNothing);

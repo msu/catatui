@@ -217,7 +217,11 @@ void main() {
     chatBody = Stream.value(utf8.encode('{"error":{"message":"Model is down"}}'));
     app.send('Hi');
     await idle(app);
-    expect(app.error, 'CatChat error (HTTP 500): Model is down');
+    // Plain words on the screen. The text of the server is in the problem log.
+    expect(app.error, AppState.serviceProblem);
+    // The log has the kind of the error, not the text of the server: that text can repeat the words of the student.
+    expect(app.problems.errors.map((e) => e['text']), contains('CatChat answered with HTTP 500.'));
+    expect(app.problems.errors.map((e) => e['text']).join(' '), isNot(contains('Model is down')));
     expect(app.chat.messages.map((m) => m.role), ['user']);
     expect(app.credential, isNotNull);
   });

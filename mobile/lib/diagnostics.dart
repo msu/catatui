@@ -66,9 +66,9 @@ abstract final class RequestResult {
 // "4.2 s", "1 min 5 s".
 String seconds(num? ms) {
   if (ms == null) return 'no time';
-  final s = ms / 1000;
-  if (s < 60) return '${s.toStringAsFixed(s < 10 ? 1 : 0)} s';
-  return '${s ~/ 60} min ${(s % 60).round()} s';
+  if (ms < 9950) return '${(ms / 1000).toStringAsFixed(1)} s';
+  final s = (ms / 1000).round();
+  return s < 60 ? '$s s' : '${s ~/ 60} min ${s % 60} s';
 }
 
 // One line for a request in a report.
@@ -151,6 +151,10 @@ class Diagnostics extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    // A model test that runs: close its connection, so the model stops its work.
+    _test?.cancel();
+    if (_testDone?.isCompleted == false) _testDone!.complete();
+    _coolTimer?.cancel();
     super.dispose();
   }
 
@@ -333,11 +337,22 @@ class Diagnostics extends ChangeNotifier {
           },
           cancelOnError: true,
         );
+    _test = answer;
+    _testDone = done;
     await done.future;
     giveUp.cancel();
+    _test = null;
+    _testDone = null;
     testing = false;
+    // The button says "Wait N s": show it as ready again when the wait is over.
+    _coolTimer?.cancel();
+    _coolTimer = Timer(modelCoolDown + const Duration(seconds: 1), _changed);
     _changed();
   }
+
+  StreamSubscription<ChatEvent>? _test;
+  Completer<void>? _testDone;
+  Timer? _coolTimer;
 
   static String _traceDetail(RequestTrace t) => [
     'Model ${t.model}.',

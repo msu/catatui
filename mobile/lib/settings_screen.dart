@@ -21,28 +21,31 @@ class SettingsScreen extends StatelessWidget {
     final key = app.credential;
     Widget head(String text) => Padding(
       padding: const EdgeInsets.fromLTRB(16, 20, 16, 4),
-      child: Text(text, style: theme.textTheme.labelLarge?.copyWith(color: theme.colorScheme.primary)),
+      child: Semantics(header: true, child: Text(text, style: theme.textTheme.labelLarge?.copyWith(color: theme.colorScheme.primary))),
     );
     return Scaffold(
       appBar: AppBar(title: const Text('Settings')),
-      body: ListView(
-        children: [
-          head('About'),
-          ListTile(title: const Text('catai'), subtitle: Text('Version $appVersion${app.demo ? ', demo with mock data' : ''}')),
-          ListTile(title: const Text('Your CatChat key'), subtitle: Text(key == null ? 'Not signed in' : 'Expires ${key.expiresIn}')),
-          const ListTile(
-            title: Text('Privacy'),
-            subtitle: Text('Your chats are saved on this phone only. Your questions go to CatChat at MSU, and to no other company.'),
-          ),
-          head('Advanced'),
-          ListTile(
-            leading: const Icon(Icons.monitor_heart_outlined),
-            title: const Text('Diagnostics'),
-            subtitle: const Text('See why CatChat does not answer'),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => DiagnosticsScreen(app: app))),
-          ),
-        ],
+      // SafeArea: on its side the phone has the camera at the left or right edge of the screen.
+      body: SafeArea(
+        child: ListView(
+          children: [
+            head('About'),
+            ListTile(title: const Text('catai'), subtitle: Text('Version $appVersion${app.demo ? ', demo with mock data' : ''}')),
+            ListTile(title: const Text('Your CatChat key'), subtitle: Text(key == null ? 'Not signed in' : 'Expires ${key.expiresIn}')),
+            const ListTile(
+              title: Text('Privacy'),
+              subtitle: Text('Your chats are saved on this phone only. Your questions go to CatChat at MSU, and to no other company.'),
+            ),
+            head('Advanced'),
+            ListTile(
+              leading: const Icon(Icons.monitor_heart_outlined),
+              title: const Text('Diagnostics'),
+              subtitle: const Text('See why CatChat does not answer'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => DiagnosticsScreen(app: app))),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -129,7 +132,7 @@ class _DiagnosticsScreenState extends State<DiagnosticsScreen> {
       child: Row(
         children: [
           Expanded(
-            child: Text(text, style: theme.textTheme.labelLarge?.copyWith(color: theme.colorScheme.primary)),
+            child: Semantics(header: true, child: Text(text, style: theme.textTheme.labelLarge?.copyWith(color: theme.colorScheme.primary))),
           ),
           ?trailing,
         ],
@@ -149,103 +152,105 @@ class _DiagnosticsScreenState extends State<DiagnosticsScreen> {
               if (!_problemsOnly || (e['result'] != RequestResult.answered && e['result'] != RequestResult.stopped)) e,
           ];
           final wait = _d.coolDown;
-          return ListView(
-            padding: const EdgeInsets.only(bottom: 24),
-            children: [
-              // The verdict: one sentence, the first thing on the screen.
-              Container(
-                margin: const EdgeInsets.fromLTRB(12, 12, 12, 0),
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                  color: theme.colorScheme.surfaceContainerLowest,
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: colour, width: 2),
-                ),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Icon(icon, color: colour, size: 32, semanticLabel: word),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(sentence, style: theme.textTheme.titleMedium),
-                          const SizedBox(height: 4),
-                          Text(checked == null ? 'The check runs now.' : 'Checked at ${stamp(checked).substring(11)}', style: theme.textTheme.bodySmall),
-                        ],
+          return SafeArea(
+            child: ListView(
+              padding: const EdgeInsets.only(bottom: 24),
+              children: [
+                // The verdict: one sentence, the first thing on the screen.
+                Container(
+                  margin: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.surfaceContainerLowest,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: colour, width: 2),
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(icon, color: colour, size: 32, semanticLabel: word),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(sentence, style: theme.textTheme.titleMedium),
+                            const SizedBox(height: 4),
+                            Text(checked == null ? 'The check runs now.' : 'Checked at ${stamp(checked).substring(11)}', style: theme.textTheme.bodySmall),
+                          ],
+                        ),
                       ),
-                    ),
-                  ],
-                ),
-              ),
-              head(
-                'Connection check',
-                trailing: TextButton.icon(onPressed: _d.running ? null : _check, icon: const Icon(Icons.refresh), label: const Text('Check Again')),
-              ),
-              for (final c in _d.checks) CheckRow(check: c),
-              CheckRow(
-                check: _d.modelAnswers,
-                action: TextButton(
-                  onPressed: _d.canTestModel ? _d.testModel : null,
-                  child: Text(wait == null ? 'Test ${app.model == null ? 'Model' : modelName(app.model!)}' : 'Wait ${wait.inSeconds} s'),
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 0),
-                child: Text(
-                  'The model test sends the words "${Diagnostics.testPrompt}", not your chat. It is work for a shared model, so it runs only when you tap it.',
-                  style: theme.textTheme.bodySmall,
-                ),
-              ),
-              head(
-                'Recent chats',
-                trailing: all.isEmpty
-                    ? null
-                    : FilterChip(label: const Text('Problems only'), selected: _problemsOnly, onSelected: (on) => setState(() => _problemsOnly = on)),
-              ),
-              if (shown.isEmpty)
-                Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Text(
-                    all.isEmpty ? 'No chats yet. The questions that you send show here, with their times.' : 'No chat with a problem.',
-                    style: theme.textTheme.bodyMedium,
+                    ],
                   ),
                 ),
-              for (final e in shown) RequestRow(entry: e, onTap: () => _requestDetail(e)),
-              head('Share'),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                child: Wrap(
-                  spacing: 8,
-                  runSpacing: 4,
-                  children: [
-                    OutlinedButton.icon(onPressed: () => copyText(context, _d.report()), icon: const Icon(Icons.copy), label: const Text('Copy Report')),
-                    OutlinedButton.icon(
-                      onPressed: () => showReportProblem(context, app),
-                      icon: const Icon(Icons.flag_outlined),
-                      label: const Text('Report a Problem'),
+                head(
+                  'Connection check',
+                  trailing: TextButton.icon(onPressed: _d.running ? null : _check, icon: const Icon(Icons.refresh), label: const Text('Check Again')),
+                ),
+                for (final c in _d.checks) CheckRow(check: c),
+                CheckRow(
+                  check: _d.modelAnswers,
+                  action: TextButton(
+                    onPressed: _d.canTestModel ? _d.testModel : null,
+                    child: Text(wait == null ? 'Test ${app.model == null ? 'Model' : modelName(app.model!)}' : 'Wait ${wait.inSeconds} s'),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 0),
+                  child: Text(
+                    'The model test sends the words "${Diagnostics.testPrompt}", not your chat. All students share the models, so the test runs only when you tap it.',
+                    style: theme.textTheme.bodySmall,
+                  ),
+                ),
+                head(
+                  'Recent chats',
+                  trailing: all.isEmpty
+                      ? null
+                      : FilterChip(label: const Text('Problems only'), selected: _problemsOnly, onSelected: (on) => setState(() => _problemsOnly = on)),
+                ),
+                if (shown.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Text(
+                      all.isEmpty ? 'No chats yet. The questions that you send show here, with their times.' : 'No chat with a problem.',
+                      style: theme.textTheme.bodyMedium,
                     ),
-                    if (all.isNotEmpty)
-                      TextButton(
-                        onPressed: () async {
-                          await app.requests.clear();
-                          if (mounted) setState(() {});
-                        },
-                        child: const Text('Clear Recent Chats'),
+                  ),
+                for (final e in shown) RequestRow(entry: e, onTap: () => _requestDetail(e)),
+                head('Share'),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  child: Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    children: [
+                      OutlinedButton.icon(onPressed: () => copyText(context, _d.report()), icon: const Icon(Icons.copy), label: const Text('Copy Report')),
+                      OutlinedButton.icon(
+                        onPressed: () => showReportProblem(context, app),
+                        icon: const Icon(Icons.flag_outlined),
+                        label: const Text('Report a Problem'),
                       ),
-                  ],
+                      if (all.isNotEmpty)
+                        TextButton(
+                          onPressed: () async {
+                            await app.requests.clear();
+                            if (mounted) setState(() {});
+                          },
+                          child: const Text('Clear Recent Chats'),
+                        ),
+                    ],
+                  ),
                 ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-                child: Text(
-                  'Diagnostics keep times, model names and error messages for the last ${RequestLog.max} questions. '
-                  'They do not keep your messages or your key. They stay on this phone, and nothing is sent if you do not share it.',
-                  style: theme.textTheme.bodySmall,
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+                  child: Text(
+                    'Diagnostics keep times, model names and error messages for the last ${RequestLog.max} questions. '
+                    'They do not keep your messages or your key. They stay on this phone, and nothing is sent if you do not share it.',
+                    style: theme.textTheme.bodySmall,
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           );
         },
       ),

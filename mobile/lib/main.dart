@@ -1,6 +1,7 @@
 // catai for phones: a CatChat chat client for MSU students. See src/md/features/mobile.md.
 
 import 'dart:io';
+import 'dart:ui';
 
 // flutter_markdown_plus uses the old material library, so the app uses it too. See src/md/features/mobile.md.
 // ignore: deprecated_member_use
@@ -31,7 +32,14 @@ class PhoneSecrets implements Secrets {
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  final documents = await getApplicationDocumentsDirectory();
+  final Directory documents;
+  try {
+    documents = await getApplicationDocumentsDirectory().timeout(const Duration(seconds: 10));
+  } catch (e) {
+    // With no folder for its files the app cannot work. A screen says so: not an empty start screen for ever.
+    runApp(StartProblemApp(detail: '${e.runtimeType}', retry: main));
+    return;
+  }
   final app = AppState(
     secrets: PhoneSecrets(),
     store: ChatStore(Directory('${documents.path}/chats')),
@@ -39,8 +47,60 @@ Future<void> main() async {
     problems: ProblemLog(File('${documents.path}/problems.json')),
     requests: RequestLog(File('${documents.path}/requests.json')),
   );
+  // An error that the code did not expect goes in the problem log, so that Report a Problem has it.
+  // Only the kind of the error: its text can have words of a chat in it.
+  final shown = FlutterError.onError;
+  FlutterError.onError = (details) {
+    app.problems.noteError('App error: ${details.exception.runtimeType} in ${details.library ?? 'the app'}', app.model);
+    shown?.call(details);
+  };
+  PlatformDispatcher.instance.onError = (error, stack) {
+    app.problems.noteError('App error: ${error.runtimeType}', app.model);
+    return false;
+  };
   app.load();
   runApp(CataiApp(app: app));
+}
+
+// The app could not start at all. The student can try again.
+class StartProblemApp extends StatelessWidget {
+  const StartProblemApp({super.key, required this.detail, required this.retry});
+  final String detail;
+  final VoidCallback retry;
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      title: 'catai',
+      debugShowCheckedModeBanner: false,
+      theme: msuTheme(Brightness.light),
+      darkTheme: msuTheme(Brightness.dark),
+      home: Scaffold(
+        body: SafeArea(
+          child: Center(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Builder(builder: (context) => Text('catai could not start', style: Theme.of(context).textTheme.headlineSmall)),
+                  const SizedBox(height: 12),
+                  const Text(
+                    'The phone did not give catai a place for its files. Close catai and open it again. If it happens again, restart the phone.',
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 8),
+                  Builder(builder: (context) => Text('Detail: $detail', style: Theme.of(context).textTheme.bodySmall)),
+                  const SizedBox(height: 16),
+                  FilledButton(onPressed: retry, child: const Text('Try Again')),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class CataiApp extends StatelessWidget {

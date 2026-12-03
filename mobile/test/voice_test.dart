@@ -208,7 +208,7 @@ void main() {
     reply = '{"error":{"message":"Model is down"}}';
     voice.hear!('Hello', true);
     await until(() => talk.state == VoiceState.waiting);
-    expect(talk.problem, 'CatChat error (HTTP 500): Model is down');
+    expect(talk.problem, AppState.serviceProblem);
     expect(voice.spoken, isEmpty);
     talk.dispose();
   });

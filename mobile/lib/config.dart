@@ -62,6 +62,12 @@ const modelNames = <String, String>{
 
 String modelName(String id) => modelNames[id] ?? id;
 
+// The note of a model for the student. "Unknown Model." is a note for the developers, not for the menu.
+String? modelNote(String id) {
+  final note = (modelNotes[id] ?? '').replaceFirst('Unknown Model.', '').trim();
+  return note.isEmpty ? null : note;
+}
+
 // Models for one special task. The model menu shows them last.
 final specialistModels = [RegExp('medgemma', caseSensitive: false), RegExp('goedel', caseSensitive: false), RegExp('codegemma', caseSensitive: false)];
 

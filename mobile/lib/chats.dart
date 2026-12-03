@@ -53,7 +53,11 @@ class Chat {
   ].join('\n\n');
 
   // An answer with no text yet (the model has not started) is not in the file.
+  // The version of the file format. A file with a higher number is from a newer catai: this catai leaves it alone.
+  static const fileVersion = 1;
+
   String encode() => jsonEncode({
+    'v': fileVersion,
     'id': id,
     'updated': updated.toIso8601String(),
     'messages': [
@@ -64,6 +68,8 @@ class Chat {
 
   static Chat decode(String text) {
     final j = jsonDecode(text) as Map<String, dynamic>;
+    final version = j['v'];
+    if (version is int && version > fileVersion) throw FormatException('This chat is from a newer catai (file version $version).');
     return Chat(
       id: j['id'] as String,
       updated: DateTime.parse(j['updated'] as String),
@@ -108,8 +114,9 @@ class ChatStore {
     return done;
   }
 
-  Future<void> save(Chat chat) {
-    chat.updated = DateTime.now();
+  // touch: the chat has something new, so it gets the date of now and goes to the top of the list.
+  Future<void> save(Chat chat, {bool touch = true}) {
+    if (touch) chat.updated = DateTime.now();
     return _inOrder(() async {
       await dir.create(recursive: true);
       await _file(chat.id).writeAsString(chat.encode());
