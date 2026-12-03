@@ -64,6 +64,13 @@ String sse(String text) =>
     })}\ndata: [DONE]\n';
 
 void main() {
+  test('speakable: no web address, no HTML tag and no emoji is read aloud', () {
+    expect(speakable('See https://www.montana.edu/library/hours.html for the hours.'), 'See a web address for the hours.');
+    expect(speakable('Line one<br>line two 🎉'), 'Line one line two');
+    expect(speakable('Read [the guide](https://www.montana.edu/guide).'), 'Read the guide.');
+    expect(speakable('It costs 5 > 3 and a < b.'), 'It costs 5 > 3 and a < b.');
+  });
+
   late Directory dir;
   late List<Map<String, dynamic>> requests;
   late String reply;

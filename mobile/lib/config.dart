@@ -60,7 +60,19 @@ const modelNames = <String, String>{
   'Goedel-Prover-V2': 'Goedel Prover',
 };
 
-String modelName(String id) => modelNames[id] ?? id;
+// The name of a model in the app. A model with no name here (CatChat got a new model) shows its id without the
+// parts that say nothing to a student: "Qwen/Qwen3.8-Flash-Next-FP8" is "Qwen3.8-Flash-Next".
+String modelName(String id) => modelNames[id] ?? tidyModelId(id);
+
+final _idEnd = RegExp(r'[-_.](FP8|FP16|AWQ|GGUF|GPTQ|BF16|INT[48]|[48]bit|Q[2-8](_[A-Z0-9_]+)?)$', caseSensitive: false);
+
+String tidyModelId(String id) {
+  var name = id.contains('/') ? id.substring(id.lastIndexOf('/') + 1) : id;
+  for (var i = 0; i < 2; i++) {
+    name = name.replaceFirst(_idEnd, '');
+  }
+  return name.isEmpty ? id : name;
+}
 
 // The note of a model for the student. "Unknown Model." is a note for the developers, not for the menu.
 String? modelNote(String id) {
@@ -109,3 +121,12 @@ String? pickModel(List<String> ids, String? saved) {
 
 // The line under the message box. The CatChat page of MSU says that CatChat is experimental and can be inaccurate.
 const canBeWrong = 'CatChat can be wrong. Check important facts.';
+
+// The help on the sign-in screen. Each line is a cause that was seen with this app or that IT help pages name.
+const signInHelp =
+    '• iPhone: turn off iCloud Private Relay for the sign-in (Settings, your name, iCloud, Private Relay).\n'
+    '• Turn off a content blocker or an ad blocker for the sign-in.\n'
+    '• Off campus: connect to the MSU VPN, then try again.\n'
+    '• Check that the date and the time of the phone are correct.\n'
+    '• Update the Duo Mobile app, then try again.\n'
+    '• Close the sign-in page and start again. A page that stays open for a long time stops.';

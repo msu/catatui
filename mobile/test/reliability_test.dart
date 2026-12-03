@@ -29,6 +29,22 @@ class BrokenSecrets implements Secrets {
   Future<void> delete(String name) async {}
 }
 
+// The phone reads its saved secrets, but slowly: no read ends before `release`.
+class SlowSecrets implements Secrets {
+  final values = <String, String>{};
+  final release = Completer<void>();
+  @override
+  Future<String?> read(String name) async {
+    await release.future;
+    return values[name];
+  }
+
+  @override
+  Future<void> write(String name, String value) async => values[name] = value;
+  @override
+  Future<void> delete(String name) async => values.remove(name);
+}
+
 void main() {
   late Directory dir;
   late int chatStatus;
@@ -74,6 +90,34 @@ void main() {
     expect(app.notice, AppState.savedSignInLost);
     // The reason is in the problem log, as the kind of the error only.
     expect(app.problems.errors.single['text'], 'The saved sign-in could not be read (PlatformException).');
+  });
+
+  test('a saved sign-in that is read late (a slow phone) signs the student in when it comes', () async {
+    final slow = SlowSecrets();
+    slow.values['catchat'] = Credential(key: 'sk-a', expires: DateTime.now().add(const Duration(days: 100))).encode();
+    final app = newApp(secrets: slow)..secretsWait = const Duration(milliseconds: 50);
+    await app.load();
+    // The start did not wait for ever: the sign-in screen shows, with the message.
+    expect(app.loaded, isTrue);
+    expect(app.credential, isNull);
+    expect(app.notice, AppState.savedSignInLost);
+    // The read ends: the student is signed in, and the message goes.
+    slow.release.complete();
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(app.credential?.key, 'sk-a');
+    expect(app.notice, isNull);
+    expect(app.models, isNotEmpty);
+  });
+
+  test('a late read does not sign in over a new sign-in of the student', () async {
+    final slow = SlowSecrets();
+    slow.values['catchat'] = Credential(key: 'sk-old', expires: DateTime.now().add(const Duration(days: 100))).encode();
+    final app = newApp(secrets: slow)..secretsWait = const Duration(milliseconds: 50);
+    await app.load();
+    app.credential = Credential(key: 'sk-new', expires: DateTime.now().add(const Duration(days: 100)));
+    slow.release.complete();
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(app.credential?.key, 'sk-new');
   });
 
   test('saved chats that cannot be read are not a start screen for ever', () async {

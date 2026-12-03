@@ -80,14 +80,43 @@ class _ChatScreenState extends State<ChatScreen> {
     super.initState();
     _lifecycle;
     _input.text = app.draft;
+    _input.addListener(_draftChanged);
     _shown = app.chat;
     app.addListener(_keepAwake);
     app.addListener(_chatChanged);
+    app.addListener(_holdPlace);
   }
 
   // Each chat has its own text in the message box: the text of one chat does not go to a new chat, and it is
   // there again when the student comes back to the chat.
+  // The student reads further up while the answer comes: the text that they read stays in its place. The list
+  // is in reverse (its place is a distance from the end), so without this the text moved up with each new line.
+  void _holdPlace() {
+    if (!app.busy || !_list.hasClients) return;
+    final position = _list.position;
+    final before = position.maxScrollExtent;
+    if (position.pixels < 40) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!_list.hasClients) return;
+      final more = _list.position.maxScrollExtent - before;
+      if (more > 0) _list.position.correctBy(more);
+    });
+  }
+
   late Chat _shown;
+
+  // The text is saved a second after the last key: the phone can end the app with no warning.
+  Timer? _draftTimer;
+  String _draftSaved = '';
+  void _draftChanged() {
+    if (_input.text == _draftSaved) return;
+    _draftTimer?.cancel();
+    _draftTimer = Timer(const Duration(seconds: 1), () {
+      _draftSaved = _input.text;
+      app.saveDraft(_input.text);
+    });
+  }
+
   final _drafts = <Chat, String>{};
   void _chatChanged() {
     if (identical(app.chat, _shown)) return;
@@ -122,12 +151,14 @@ class _ChatScreenState extends State<ChatScreen> {
   void dispose() {
     app.removeListener(_keepAwake);
     app.removeListener(_chatChanged);
+    app.removeListener(_holdPlace);
     _awakeLimit?.cancel();
     if (_awake) WakelockPlus.disable().catchError((_) {});
     _lifecycle.dispose();
     _input.dispose();
     _inputFocus.dispose();
     _list.dispose();
+    _draftTimer?.cancel();
     super.dispose();
   }
 
@@ -295,7 +326,9 @@ class _ChatScreenState extends State<ChatScreen> {
                               onPlan: waits ? app.answerPlan : null,
                               // The last question and the last answer only: a change there loses no later message.
                               onEdit: app.canAskAgain && identical(m, app.lastQuestion) ? () => _edit(m) : null,
-                              onRegenerate: app.canAskAgain && i == 0 && m.role == 'assistant' ? app.askAgain : null,
+                              // Also for a last question with no answer (the student went to another chat while
+                              // CatChat was thinking): without this it had no way to ask again.
+                              onRegenerate: app.canAskAgain && i == 0 && (m.role == 'assistant' || !app.canRetry) ? app.askAgain : null,
                               onContinue: app.canContinue && i == 0 && m.role == 'assistant' ? app.continueAnswer : null,
                             );
                           },
@@ -372,8 +405,11 @@ class _ChatScreenState extends State<ChatScreen> {
                         onPressed: () async {
                           _noKeyboard();
                           _voiceOpen = true;
+                          // The screen stays on for the conversation: when the phone locks, the microphone stops.
+                          WakelockPlus.enable().catchError((_) {});
                           await showVoiceSheet(context, app);
                           _voiceOpen = false;
+                          if (!_awake) WakelockPlus.disable().catchError((_) {});
                         },
                         tooltip: 'Talk to CatChat',
                         icon: const Icon(Icons.mic_none),
@@ -397,7 +433,7 @@ class _ChatScreenState extends State<ChatScreen> {
                   child: Text(
                     canBeWrong,
                     textAlign: TextAlign.center,
-                    maxLines: 2,
+                    maxLines: 3,
                     overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
                   ),
@@ -523,6 +559,7 @@ class MessageView extends StatelessWidget {
             ),
           ),
           if (onEdit != null) IconButton(onPressed: onEdit, tooltip: 'Edit question', iconSize: 18, icon: const Icon(Icons.edit_outlined)),
+          if (onRegenerate != null) IconButton(onPressed: onRegenerate, tooltip: 'Ask again', iconSize: 18, icon: const Icon(Icons.refresh)),
         ],
       );
     }

@@ -19,18 +19,27 @@ class AnswerKeepAliveService : Service() {
         private const val CHANNEL = "answers"
         private const val ID = 2
 
+        // Android ends the app when a service that was started with startForegroundService is stopped before it
+        // called startForeground. An answer can end a few milliseconds after the start. So stop() only stops a
+        // service that runs; a service that still starts sees `wanted` and stops itself after startForeground.
+        @Volatile private var wanted = false
+        @Volatile private var running: AnswerKeepAliveService? = null
+
         fun start(context: Context) {
+            wanted = true
             val intent = Intent(context, AnswerKeepAliveService::class.java)
             // Android refuses the start when the app is already in the background (ForegroundServiceStartNotAllowedException).
             // Then the answer stops as before, and the chat offers Continue.
             try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(intent) else context.startService(intent)
             } catch (_: Exception) {
+                wanted = false
             }
         }
 
         fun stop(context: Context) {
-            context.stopService(Intent(context, AnswerKeepAliveService::class.java))
+            wanted = false
+            running?.stopSelf()
         }
     }
 
@@ -62,11 +71,19 @@ class AnswerKeepAliveService : Service() {
             }
         } catch (_: Exception) {
             stopSelf()
+            return START_NOT_STICKY
         }
+        running = this
+        if (!wanted) stopSelf()
         return START_NOT_STICKY
     }
 
     // Android 14 and later: the 3 minutes are over. A service that does not stop here is an "app not responding" error.
+    override fun onDestroy() {
+        if (running === this) running = null
+        super.onDestroy()
+    }
+
     override fun onTimeout(startId: Int) {
         stopSelf()
     }

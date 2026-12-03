@@ -10,11 +10,13 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 
+import 'answer_keep_alive.dart';
 import 'app_state.dart';
 import 'chat_screen.dart';
 import 'chats.dart';
 import 'diagnostics.dart';
 import 'feedback.dart';
+import 'markdown.dart' show androidSdk;
 import 'sign_in_screen.dart';
 import 'theme.dart';
 
@@ -32,6 +34,7 @@ class PhoneSecrets implements Secrets {
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  readAndroidSdk().then((sdk) => androidSdk = sdk);
   final Directory documents;
   try {
     documents = await getApplicationDocumentsDirectory().timeout(const Duration(seconds: 10));

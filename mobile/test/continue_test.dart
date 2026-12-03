@@ -57,6 +57,33 @@ void main() {
       expect(joinContinuation('It is in the middle of the camp', 'It is in the middle of the campus.'), 'It is in the middle of the campus.');
     });
 
+    test('a quote of the answer stays; a repeat that is not complete yet shows nothing new', () {
+      const old = 'The second floor of the library is called the "Quiet floor';
+      final tail = continueAnchor(old);
+      expect(joinContinuation(old, '$tail" and the students like it.'), '$old" and the students like it.');
+      // The model has sent only the start of the repeat.
+      expect(joinContinuation(long, continueAnchor(long).substring(0, 5)), long);
+      expect(joinContinuation(long, '"${continueAnchor(long).substring(0, 20)}'), long);
+      expect(joinContinuation(long, continueAnchor(long)), long);
+    });
+
+    test('joins that a test on the iPhone simulator found with words two times', () {
+      // The model repeats from the middle of the old end, and corrects its last character.
+      const old = 'Bozeman is a Democratic town in a Republican state. Its delegates to the state legislature,';
+      expect(
+        joinContinuation(old, 'a Republican state. Its delegates to the state legislature in Helena are often in the minority.'),
+        'Bozeman is a Democratic town in a Republican state. Its delegates to the state legislature in Helena are often in the minority.',
+      );
+      // In a code block the model repeats the last word only.
+      const code = 'The data:\n```json\n{\n  "younger": [1, 2],\n  "elder';
+      expect(joinContinuation(code, '"elder": [3, 4]\n}\n```'), 'The data:\n```json\n{\n  "younger": [1, 2],\n  "elder": [3, 4]\n}\n```');
+      // Text that only looks like the old end at its start is not a repeat.
+      expect(
+        joinContinuation('The park has wolves and bears.', 'The park has wolves, and it has many more animals.'),
+        'The park has wolves and bears. The park has wolves, and it has many more animals.',
+      );
+    });
+
     test('with no repeat the new text comes after the old text, with one space', () {
       expect(joinContinuation('The library is open', 'until midnight.'), 'The library is open until midnight.');
       expect(joinContinuation('The library is open ', 'until midnight.'), 'The library is open until midnight.');
@@ -118,7 +145,8 @@ void main() {
       for (var i = 0; i < 300 && app.busy; i++) {
         await Future<void>.delayed(const Duration(milliseconds: 5));
       }
-      await Future<void>.delayed(const Duration(milliseconds: 30));
+      // The save of the chat ends a short time after the answer. The Mac can be slow when other work runs.
+      await Future<void>.delayed(const Duration(milliseconds: 150));
     }
 
     Stream<List<int>> Function() text(String body) =>

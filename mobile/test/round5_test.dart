@@ -120,6 +120,93 @@ void main() {
     expect(after.draft, '');
   });
 
+  test('the text of one student does not go to the next student', () async {
+    final secrets = MemorySecrets();
+    final app = newApp(secrets);
+    await app.load();
+    await app.signIn(Credential(key: 'sk-a', expires: DateTime.now().add(const Duration(days: 100)), user: 'n12a345_catai-mobile'));
+    await app.saveDraft('Private text of the first student');
+    // The other student signs in on the same phone.
+    await app.signIn(Credential(key: 'sk-b', expires: DateTime.now().add(const Duration(days: 100)), user: 'z98y765_catai-mobile'));
+    expect(app.draft, '');
+    expect(File('${dir.path}/chats/draft.txt').existsSync(), isFalse);
+    // After Sign Out a late save from the screen does not bring a text back.
+    await app.saveDraft('Text of the second student');
+    await app.signOut();
+    await app.saveDraft('Text of the second student');
+    expect(app.draft, '');
+    // The same student signs in again after a sign-out of the key only: the text of the file is there.
+    await app.signIn(Credential(key: 'sk-b', expires: DateTime.now().add(const Duration(days: 100)), user: 'z98y765_catai-mobile'));
+    await app.saveDraft('Mine');
+    await app.signIn(Credential(key: 'sk-c', expires: DateTime.now().add(const Duration(days: 100)), user: 'z98y765_catai-mobile'));
+    expect(app.draft, 'Mine');
+  });
+
+  test('the start opens the newest chat, also with an old pinned chat first in the list', () async {
+    final secrets = MemorySecrets();
+    await (await signedIn(secrets)).signOut();
+    final first = await signedIn(secrets);
+    first.send('Old question');
+    await idle(first);
+    final old = first.chat;
+    first.newChat();
+    first.send('New question');
+    await idle(first);
+    old.updated = DateTime.now().subtract(const Duration(days: 3));
+    await first.pinChat(old, true);
+    final next = newApp(secrets);
+    await next.load();
+    expect(next.chats.first.title, 'Old question');
+    expect(next.chat.title, 'New question');
+  });
+
+  test('the start opens the chat that was open when the app left the front, also with no new message in it', () async {
+    final secrets = MemorySecrets();
+    final app = await signedIn(secrets);
+    app.send('First question');
+    await idle(app);
+    final first = app.chat;
+    app.newChat();
+    app.send('Second question');
+    await idle(app);
+    // The student opens the older chat and reads it; the app leaves the front; the phone ends the app.
+    app.openChat(first);
+    await app.saveNow();
+    final next = newApp(secrets);
+    await next.load();
+    expect(next.chat.title, 'First question');
+    // The app left the front with a new chat open: the start is a new chat, not the newest chat.
+    app.newChat();
+    await app.saveNow();
+    final other = newApp(secrets);
+    await other.load();
+    expect(other.chat.messages, isEmpty);
+    // The note of the open chat is not a chat.
+    expect(other.chats, hasLength(2));
+  });
+
+  test('a question with no answer (the student left the chat while CatChat was thinking) can be asked again', () async {
+    final app = await signedIn();
+    app.chat.messages.add(Message('user', 'A question with no answer'));
+    expect(app.canAskAgain, isTrue);
+    expect(app.askAgain(), isTrue);
+    await idle(app);
+    expect(app.chat.messages.map((m) => m.text), ['A question with no answer', 'Hello']);
+  });
+
+  testWidgets('a last question with no answer has an Ask again button', (tester) async {
+    var taps = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: MessageView(message: Message('user', 'A question'), onRegenerate: () => taps++),
+        ),
+      ),
+    );
+    await tester.tap(find.byTooltip('Ask again'));
+    expect(taps, 1);
+  });
+
   test('the system prompt has the weekday and says what CatChat cannot know', () {
     final prompt = systemPrompt(DateTime(2026, 12, 3));
     expect(prompt, contains('Today is Thursday, 2026-12-03.'));

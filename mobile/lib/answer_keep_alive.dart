@@ -32,3 +32,13 @@ Future<void> answerKeepAliveHidden(bool hidden, {required bool busy}) async {
   if (hidden && busy) await _call('start');
   if (!hidden) await _call('stop');
 }
+
+// The version of Android (the SDK number), or null on another phone or when the phone does not say.
+Future<int?> readAndroidSdk() async {
+  if (!_android) return null;
+  try {
+    return await answerKeepAliveChannel.invokeMethod<int>('sdk');
+  } catch (_) {
+    return null;
+  }
+}

@@ -122,13 +122,21 @@ final _marks = RegExp(r'^\s{0,3}(#{1,6}|>|[-*+]|\d+\.)\s+', multiLine: true);
 final _emphasis = RegExp(r'(\*\*|__|\*|_|`|~~)');
 
 // The answer as text to read aloud: no markdown marks, and a short note for the parts that only the screen can show.
+final _address = RegExp(r'(https?://|www\.)[^\s)>\]]+');
+final _tag = RegExp(r'</?[A-Za-z][^<>\n]{0,80}>');
+final _emoji = RegExp(r'[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}\u{200D}]', unicode: true);
+
 String speakable(String answer) {
   var text = answer
       .replaceAll(_codeBlock, ' The code is on the screen. ')
       .replaceAll(_blockMath, ' The formula is on the screen. ')
       .replaceAll(_lineMath, ' a formula ')
       .replaceAll(_picture, ' ')
-      .replaceAllMapped(_link, (m) => m[1]!);
+      .replaceAllMapped(_link, (m) => m[1]!)
+      // A voice that reads "h t t p s colon slash slash" is a common complaint. The address is on the screen.
+      .replaceAll(_address, ' a web address ')
+      .replaceAll(_tag, ' ')
+      .replaceAll(_emoji, '');
   if (_tableLine.hasMatch(text)) text = '${text.replaceAll(_tableLine, '')} The table is on the screen.';
   return text.replaceAll(_marks, '').replaceAll(_emphasis, '').replaceAll(RegExp(r'[ \t]+'), ' ').replaceAll(RegExp(r' ?\n\s*'), '\n').trim();
 }

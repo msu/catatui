@@ -175,6 +175,24 @@ class ChatStore {
     }
   });
 
+  // The chat that was open when the app left the front, with the time: a start a short time later opens it again.
+  // An empty id is a new chat.
+  File get _open => File('${dir.path}/open.txt');
+  Future<void> saveOpen(String id) => _inOrder(() async {
+    await dir.create(recursive: true);
+    await _open.writeAsString('$id\n${DateTime.now().toIso8601String()}');
+  });
+
+  Future<({String id, DateTime at})?> readOpen() async {
+    try {
+      if (!await _open.exists()) return null;
+      final lines = (await _open.readAsString()).split('\n');
+      return (id: lines.first, at: DateTime.parse(lines[1]));
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<void> clear() => _inOrder(() async {
     if (await dir.exists()) await dir.delete(recursive: true);
   });

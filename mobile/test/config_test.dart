@@ -27,6 +27,10 @@ void main() {
     ]);
     expect(modelName('Qwen3.8-27B'), 'Qwen 3.8');
     expect(modelName('new-model:1b'), 'new-model:1b');
+    // A new model with no name in the app: no organisation and no file format in the menu.
+    expect(modelName('Qwen/Qwen3.8-Flash-Next-FP8'), 'Qwen3.8-Flash-Next');
+    expect(modelName('org/Some-Model-AWQ-4bit'), 'Some-Model');
+    expect(modelName('/'), '/');
   });
 
   test('modelNote is the note for the student: no developer words', () {

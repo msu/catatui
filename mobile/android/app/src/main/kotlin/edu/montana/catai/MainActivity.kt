@@ -32,6 +32,7 @@ class MainActivity : FlutterActivity() {
                     AnswerKeepAliveService.stop(applicationContext)
                     result.success(null)
                 }
+                "sdk" -> result.success(android.os.Build.VERSION.SDK_INT)
                 else -> result.notImplemented()
             }
         }

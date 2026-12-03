@@ -153,7 +153,12 @@ void main() {
     await idle(app);
     expect(app.credential, isNull);
     expect(secrets.values.containsKey('catchat'), isFalse);
-    expect(app.chat.messages.map((m) => m.role), ['user']);
+    // The question goes back to the message box: after the new sign-in the student sends it again.
+    expect(app.chat.messages, isEmpty);
+    expect(app.chats, isEmpty);
+    expect(app.draft, 'Hi');
+    expect(await ChatStore(dir).list(), isEmpty);
+    expect(await ChatStore(dir).readDraft(), 'Hi');
   });
 
   test('the question is on the phone before the answer comes, and the part answer when the app leaves the front', () async {

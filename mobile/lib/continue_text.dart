@@ -65,11 +65,34 @@ String joinContinuation(String old, String more) {
   }
   // The quotes that the model can put around the repeated ending.
   final bare = next.replaceFirst(RegExp('^["“”\']+'), '');
-  for (final candidate in [next, bare, next.trimLeft(), bare.trimLeft()]) {
-    final k = _overlap(old.trimRight(), candidate);
-    if (k >= 8 || (k > 0 && k == continueAnchor(old).length)) {
-      return old.trimRight() + candidate.substring(k).replaceFirst(RegExp('^["“”\']+(?=[\\s.,;:!?]|\$)'), '');
+  final tail = old.trimRight();
+  final quoted = bare.length != next.length;
+  for (final (candidate, wasQuoted) in [(next, false), (bare, quoted), (next.trimLeft(), false), (bare.trimLeft(), quoted)]) {
+    // The repeat is not complete yet (the text still comes): nothing new to show. Without this, the start of
+    // the repeat showed a second time after the old text.
+    if (candidate.isNotEmpty && candidate.length < 60 && (tail.endsWith(candidate) || continueAnchor(old).startsWith(candidate))) return old;
+    final k = _overlap(tail, candidate);
+    // Three characters are enough: the app asked for the repeat. A model in a code block repeats the last word only.
+    if (k >= 3 || (k > 0 && k == continueAnchor(old).length)) {
+      final rest = candidate.substring(k);
+      // The quote that closes the repeat goes only when the model opened one. A quote of the answer stays.
+      return tail + (wasQuoted ? rest.replaceFirst(RegExp('^["“”\']+(?=[\\s.,;:!?]|\$)'), '') : rest);
     }
+  }
+  // The model repeats a part of the old end, but not from the start of the 60 characters, or it corrects the
+  // last characters ("legislature," is "legislature in Helena"). The start of the new text is in the old end:
+  // the old text up to that place, then the new text.
+  for (final candidate in [next.trimLeft(), bare.trimLeft()]) {
+    if (candidate.length < 12) continue;
+    final from = tail.length > 200 ? tail.length - 200 : 0;
+    final at = tail.indexOf(candidate.substring(0, 12), from);
+    if (at < 0) continue;
+    var same = 0;
+    while (at + same < tail.length && same < candidate.length && tail.codeUnitAt(at + same) == candidate.codeUnitAt(same)) {
+      same++;
+    }
+    // At most three characters of the old end are not in the repeat.
+    if (tail.length - at - same <= 3) return tail.substring(0, at) + candidate;
   }
   if (old.endsWith('\n') || insideCodeBlock(old)) return old + next;
   final glue = old.endsWith(' ') || next.startsWith(' ') || next.startsWith('\n') ? '' : ' ';

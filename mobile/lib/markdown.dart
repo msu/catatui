@@ -74,11 +74,15 @@ String fixTables(String text) {
   return out.join('\n');
 }
 
+// The version of Android (33 is Android 13), read at the start of the app. Null: not known, or not Android.
+int? androidSdk;
+
 void copyText(BuildContext context, String text) {
   Clipboard.setData(ClipboardData(text: text));
   // Android (13 and later) shows its own message for a copy, over the bottom of the screen. A second message
   // from the app under it covered the message box, and a tap there hit the Share button of Android.
-  if (defaultTargetPlatform == TargetPlatform.android) return;
+  // Android 12 and earlier has no message of its own: there the app shows one.
+  if (defaultTargetPlatform == TargetPlatform.android && (androidSdk ?? 33) >= 33) return;
   ScaffoldMessenger.of(context)
     ..hideCurrentSnackBar()
     ..showSnackBar(const SnackBar(content: Text('Copied'), duration: Duration(seconds: 3)));

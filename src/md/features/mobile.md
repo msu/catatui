@@ -182,6 +182,26 @@ The fake end points of the demo. Only in demo mode. See [mobile-demo.md](mobile-
 - The system prompt (not in demo mode) has the weekday, says that CatChat cannot search the web or see MSU systems, that its MSU facts can be old, and that it must not invent sources. Reviews of campus assistants name old office hours and sources that do not exist.
 - While an answer comes, the screen is told of new text at once and then at most each 60 ms (`_textCame` in `app_state.dart`). Before, each piece of text built the whole chat screen again: 21 to 131 ms for one build in a test, with up to 100 pieces in a second (`tmp/research/2026-12-03-round5-performance.md`).
 - Start time: the read of all chat files is not the slow part (190 ms for 1000 chats on the Mac). The 12 to 15 s start and the 300 MB are from the debug build; a release build had 88 MB. Not measured: the start of a release build on a phone.
+- Fixes from a review of the code, 2026-12-03:
+  - The text that was not sent does not go to the next student: a sign-in of another student, a key that stopped and Sign Out clear it, and a save after Sign Out does nothing.
+  - The start opens the newest chat, not the first of the list (the first can be an old pinned chat).
+  - Android ends an app that stops a foreground service before the service called `startForeground`. An answer can end a few milliseconds after the service starts. So `stop` stops only a service that runs; a service that still starts stops itself (`wanted` in `AnswerKeepAliveService`).
+  - Continue: a quote of the answer stays; the repeat of the old end does not show a second time while it comes; no Continue for an answer that used a lookup (the request has no tool results).
+  - "Copied" shows on Android 12 and earlier (`androidSdk`, read at the start through the channel).
+- A key that CatChat refuses (HTTP 401) while a question waits: the question goes back to the message box and is there after the new sign-in. Before, it stayed in the chat with no answer and no Try Again. The app does not refuse a key by its own date: for a pasted key the date is a guess.
+- The sign-in screen has "The sign-in page does not load?" with the known causes (`signInHelp`: Private Relay, content blockers, VPN, date and time, Duo update). A sign-in error that is not a `SignInError` shows plain words; only its kind goes to the problem log.
+- Voice: a web address, an HTML tag and an emoji are not read aloud. The screen stays on while the voice sheet is open.
+- A model with no name in the app shows its id without the organisation and the file format ("Qwen3.8-Flash-Next").
+- Fixes from the test on the iPhone simulator, 2026-12-03:
+  - Continue put words two times at the join in 2 of 4 tries. Now three characters of repeat are enough, and a repeat that starts in the middle of the old end, or corrects its last characters, is found (`joinContinuation`).
+  - The start opens the chat that was open when the app left the front (`open.txt` next to the chats, with the time), also when the student only read it. With no note, the newest chat, as before.
+  - The text of the message box is also saved one second after the last key: a phone can end the app with no warning.
+  - A last question with no answer (the student went to another chat while CatChat was thinking) has an "Ask again" button.
+  - The line under the message box has up to three lines.
+- Fixes from the test on the Android emulator, 2026-12-03 (the test stopped early; its screenshots are in `tmp/coverage/2026-12-03-round6-android/`):
+  - A slow start showed "catai could not read your saved sign-in" and the sign-in screen, with the key still on the phone: the read took more than the 10 s that the start waits. Now a read that ends late signs the student in, when they did not sign in in the time between. A read that fails is as before.
+  - The student reads further up while an answer comes: the text stays in its place (`_holdPlace`). The list is in reverse, so the text moved up with each new line.
+  - Checked on the emulator after the fixes: Home 3 s after the start of a 1500-word answer, the service in the foreground, the answer complete 40 s later; the text held its place within a few pixels.
 
 ## Not Done
 
@@ -191,10 +211,16 @@ From the research of 2026-12-03 (`tmp/research/2026-12-03-round5-trust.md`), eac
 - Thumbs down on an answer. It needs `feedbackEmail`, or a place on a server for the reports.
 - A warning before a text that is too long for the model. It needs the context size of each model.
 
+From the research of 2026-12-03 (`tmp/research/2026-12-03-round6-signin-voice.md`):
+
+- Voice: a short wait ("Sending... tap to add more") before a spoken question goes. Now a pause in the speech sends it.
+- Voice on an iPhone with the silent switch on: the answer may make no sound (no audio category is set). Not tested on a phone.
+- Voice: a language setting, and "permission denied" as a different message from "no speech recognition", with a button to the Settings of the phone.
+- Diagnostics from the sign-in screen, and a link to a status page when MSU names one.
+
 From the device tests of 2026-12-03:
 
 - The fit of a table for each table. Now one table with more than three columns makes each table of that answer scroll to the side. A table that scrolls has no fade at its edge.
-- A model with no name in `modelNote` shows its id as the name in the model menu.
 - Diagnostics in airplane mode on the Android emulator says "no web addresses", not "offline" (the emulator keeps a network interface). Not checked on a real phone.
 - At the largest text size: the DEMO badge in the top bar is cut, and words break in table cells and in the Today tiles.
 

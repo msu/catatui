@@ -194,9 +194,12 @@ class AppState extends ChangeNotifier {
 
   // Each step of the start is guarded: a step that fails must not leave the start screen for ever.
   // (Reviews of similar apps: a spinner with no end after an update is a top reason for one star.)
+  // The start waits this long for the saved sign-in. The tests make it short.
+  Duration secretsWait = const Duration(seconds: 10);
+
   Future<void> load() async {
     try {
-      await _loadSecrets().timeout(const Duration(seconds: 10));
+      await _loadSecrets().timeout(secretsWait);
     } catch (e) {
       // The saved sign-in cannot be read (for example after a restore of the phone): the student signs in again.
       // A read that ends after this must not sign the student in behind the message.
@@ -215,7 +218,19 @@ class AppState extends ChangeNotifier {
     }
     // A start a short time after the last use (Android Back closes the app; the phone can end it in the
     // background) opens the chat that the student was in. A later start is a new chat.
-    if (credential != null && chats.isNotEmpty && DateTime.now().difference(chats.first.updated).abs() < reopenWithin) chat = chats.first;
+    // The chat that was open when the app left the front. With no note of that (the phone ended the app at
+    // once), the newest chat: the first of the list can be an old pinned chat.
+    if (credential != null) {
+      final open = await store.readOpen();
+      if (open != null && DateTime.now().difference(open.at).abs() < reopenWithin) {
+        for (final c in chats) {
+          if (c.id == open.id) chat = c;
+        }
+      } else {
+        final newest = chats.isEmpty ? null : chats.reduce((a, b) => a.updated.isAfter(b.updated) ? a : b);
+        if (newest != null && DateTime.now().difference(newest.updated).abs() < reopenWithin) chat = newest;
+      }
+    }
     try {
       await problems.load();
       await requests.load();
@@ -239,7 +254,20 @@ class AppState extends ChangeNotifier {
     final saved = Credential.decode(await secrets.read('catchat'));
     final savedModel = await secrets.read('model');
     final open = await secrets.read('today_open') == 'yes';
-    if (_secretsTooLate) return;
+    if (_secretsTooLate) {
+      // The read was slow, not broken (a slow phone at a start): the sign-in screen with "could not read your
+      // saved sign-in" is on the screen, and the key is there after all. The student is signed in, when they
+      // did not sign in or get another message in the time between.
+      if (saved == null || credential != null || notice != savedSignInLost) return;
+      credential = saved;
+      model = savedModel;
+      todayOpen = open;
+      notice = null;
+      draft = await store.readDraft();
+      notifyListeners();
+      await refreshModels();
+      return;
+    }
     credential = saved;
     model = savedModel;
     todayOpen = open;
@@ -289,6 +317,8 @@ class AppState extends ChangeNotifier {
       }
       await secrets.write('owner', owner);
     }
+    // The text that was not sent: of this student (from the file), or none after another student.
+    draft = await store.readDraft();
     credential = c;
     error = null;
     notice = null;
@@ -321,6 +351,8 @@ class AppState extends ChangeNotifier {
 
   Future<void> _forgetKey() async {
     credential = null;
+    // The next sign-in can be another student: the text of the message box is not for them.
+    draft = '';
     await secrets.delete('catchat');
   }
 
@@ -372,8 +404,9 @@ class AppState extends ChangeNotifier {
   // The text of the message box at the last start, and its save.
   String draft = '';
   Future<void> saveDraft(String text) async {
-    draft = text;
+    // Not after Sign Out or a key that stopped: the text must not come back for the next student.
     if (credential == null) return;
+    draft = text;
     try {
       await store.saveDraft(text);
     } catch (_) {
@@ -407,6 +440,11 @@ class AppState extends ChangeNotifier {
   // goes to the background: the system can end the app there with no warning.
   // touch: false: the chat did not change, so it keeps its date and its place in the list.
   Future<void> saveNow() async {
+    if (credential != null) {
+      try {
+        await store.saveOpen(chats.contains(chat) ? chat.id : '');
+      } catch (_) {}
+    }
     if (!chats.contains(chat) || chat.messages.isEmpty) return;
     // An answer that still comes is, in the file, an answer that stopped early. If the phone ends the app now,
     // the chat says so at the next start and offers Continue. When the answer ends, the chat is saved again.
@@ -433,6 +471,9 @@ class AppState extends ChangeNotifier {
         a != null &&
         a.cut != null &&
         a.plan == null &&
+        // Not for an answer that used a lookup (demo mode): the request to go on has no tool results, and the
+        // model would invent the data.
+        a.lookups.isEmpty &&
         a.text.trim().length >= 40 &&
         (_continued[a] ?? 0) < maxContinues;
   }
@@ -670,8 +711,26 @@ class AppState extends ChangeNotifier {
       restored = true;
     }
     if (e is Unauthorized) {
-      await _forgetKey();
+      // The changes in the app come before the first wait, so the screen never shows a state in between.
+      final forgot = _forgetKey();
       notice = keyStopped;
+      // The question got no answer: it goes back to the message box, and it is there after the new sign-in.
+      // In the chat it was a question with no answer and no Try Again. Another student does not get it: a
+      // sign-in of another student deletes the file.
+      final back = question != null && !restored && finished.messages.isNotEmpty && identical(finished.messages.last, question);
+      var empty = false;
+      if (back) {
+        finished.messages.removeLast();
+        draft = question.text;
+        empty = finished.messages.isEmpty && chats.remove(finished);
+      }
+      await forgot;
+      if (back) {
+        try {
+          await store.saveDraft(draft);
+          if (empty) await store.delete(finished.id);
+        } catch (_) {}
+      }
     } else if (e is ApiError && _contextError.hasMatch(e.message)) {
       // The same question again gives the same error: no Try Again.
       error = chatTooLong;

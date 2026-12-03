@@ -49,7 +49,9 @@ class _SignInScreenState extends State<SignInScreen> {
     } on SignInError catch (e) {
       _error = e.message;
     } catch (e) {
-      _error = 'The sign-in did not finish ($e). Try again.';
+      // The text of the error is for the developers, not for the student: only its kind goes to the problem log.
+      widget.app.problems.noteError('The sign-in did not finish (${e.runtimeType}).', null);
+      _error = 'The sign-in did not finish. Try again. If it fails again, use Report a Problem.';
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -138,6 +140,15 @@ class _SignInScreenState extends State<SignInScreen> {
                   const SizedBox(height: 16),
                   Text(networkNote, textAlign: TextAlign.center, style: theme.textTheme.bodySmall),
                   const SizedBox(height: 8),
+                  // The reasons that reviews and the IT help pages of universities name most for a sign-in page
+                  // that stays empty or goes in a circle.
+                  const ExpansionTile(
+                    title: Text('The sign-in page does not load?'),
+                    tilePadding: EdgeInsets.zero,
+                    childrenPadding: EdgeInsets.only(bottom: 8),
+                    expandedCrossAxisAlignment: CrossAxisAlignment.start,
+                    children: [Text(signInHelp)],
+                  ),
                   // A sign-in that does not work is the first problem a student can have.
                   Center(
                     child: TextButton.icon(
