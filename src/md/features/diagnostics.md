@@ -13,6 +13,7 @@ The request log records the timing of each model request. The CatChat Desktop Di
   - `fields`: the characters in each raw delta field from the server (`reasoning_content`, `reasoning`, `content`).
   - `uiThinkingChars`, `uiTextChars`: the characters that pi gave to the screen.
   - `finish`, `promptTokens`, `completionTokens`, `stopReason`, `error`.
+  - `contextWindow` (`window=` in the text line): the context window that CatChat CLI uses for the model.
 - `id`: the request id. CatChat CLI sends it to CatChat in the `X-CatChat-Request-Id` header. The User-Agent is `catchat-desktop/<version> pi/<pi version>` (or `catchat-cli/...` in the terminal). Give the id to the CatChat staff, so they can find the request in the LiteLLM logs. Ask the CatChat staff if the LiteLLM logs show this header.
 - `errorKind`: a short code for the error (`context_window`, `max_tokens`, `rate_limit`, `timeout`, `network`, `http_<status>`, `other`).
 - `logs/samples.json`: the first 20 and the last 20 raw chunks of the last 5 requests, each cut to 500 characters. They contain the model output, not the prompt. They stay on the computer, unless the student attaches them to a report.
@@ -24,6 +25,7 @@ The request log records the timing of each model request. The CatChat Desktop Di
 - A large `maxGapMs`: the server sent nothing for that time. The cause is on the server (queue or load).
 - Many raw thinking characters, but few `uiThinkingChars`: pi or the app lost the text. The cause is in the client.
 - `status` 400 with `max_tokens` near the context window: see "Max output" in [models.md](models.md).
+- `finish=length` with `max_tokens` very small and `promptTokens` near `window`: the chat was full. See "Answer room" in [models.md](models.md). If `promptTokens` is much more than `window`, the window in catatui is too small for the model.
 
 ## Diagnostics window (CatChat Desktop)
 

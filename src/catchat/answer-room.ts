@@ -1,0 +1,35 @@
+// Room for the answer. pi sets max_tokens to the free part of the context window, with a minimum of 1. On 2026-12-02
+// a full chat got max_tokens=1: the model wrote 1 thinking token, the answer stopped for length, and the run ended
+// with nothing on the screen ("stuck on thinking").
+// - Each request asks for at least MIN_ANSWER_TOKENS. pi compacts before this point (at the window less 16384), so
+//   this is a safety net. If the chat is really too large, CatChat refuses it with an error that the student sees.
+// - An answer that stops for length shows an error with what to do.
+
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+
+export const MIN_ANSWER_TOKENS = 2048;
+// An answer that stops for length with fewer output tokens than this had no room: the chat is too full.
+const NO_ROOM_TOKENS = 100;
+
+// The payload with max_tokens raised to the minimum. undefined: no change.
+export function raiseMaxTokens(payload: unknown, modelMax?: number): unknown {
+  const p = payload as { max_tokens?: number; max_completion_tokens?: number } | undefined;
+  const key = typeof p?.max_tokens === "number" ? "max_tokens" : typeof p?.max_completion_tokens === "number" ? "max_completion_tokens" : undefined;
+  if (!p || !key) return undefined;
+  const floor = Math.min(MIN_ANSWER_TOKENS, modelMax ?? MIN_ANSWER_TOKENS);
+  return (p[key] as number) < floor ? { ...p, [key]: floor } : undefined;
+}
+
+export function lengthStopText(outputTokens: number | undefined): string {
+  return (outputTokens ?? 0) < NO_ROOM_TOKENS
+    ? "The answer stopped because the chat is too full for the model. Use /compact, or start a new chat. Then send your message again."
+    : "The answer stopped because it got too long. To get the rest, send \"Continue\".";
+}
+
+export function registerAnswerRoom(pi: ExtensionAPI) {
+  pi.on("before_provider_request", (event, ctx) => raiseMaxTokens(event.payload, ctx.model?.maxTokens));
+  pi.on("message_end", (event, ctx) => {
+    const m = event.message as { role?: string; stopReason?: string; usage?: { output?: number } };
+    if (m.role === "assistant" && m.stopReason === "length") ctx.ui.notify(lengthStopText(m.usage?.output), "error");
+  });
+}

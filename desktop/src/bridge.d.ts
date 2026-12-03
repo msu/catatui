@@ -91,7 +91,7 @@ interface Window {
 
 // A request record of the request log (src/catchat/diag.ts RequestRecord).
 interface DiagRequest {
-  id?: string; t: string; pid: number; model?: string; maxTokens?: number; payloadKB?: number; messages?: number; status?: number;
+  id?: string; t: string; pid: number; model?: string; maxTokens?: number; contextWindow?: number; payloadKB?: number; messages?: number; status?: number;
   ttfbMs?: number; firstChunkMs?: number; firstThinkingMs?: number; firstTextMs?: number; durationMs?: number; chunks: number; maxGapMs: number;
   fields: Record<string, number>; toolCallDeltas: number; uiThinkingChars: number; uiTextChars: number; finish?: string;
   promptTokens?: number; completionTokens?: number; stopReason?: string; error?: string; live?: boolean; gapMs?: number;
