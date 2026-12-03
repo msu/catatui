@@ -71,6 +71,9 @@ void main() {
     expect(c.matches('  spring '), isTrue);
     expect(c.matches('csci 460'), isTrue);
     expect(c.matches('biology'), isFalse);
+    // Each word can be in a different message, in any order.
+    expect(c.matches('460 plan'), isTrue);
+    expect(c.matches('plan biology'), isFalse);
   });
 
   test('toMarkdown gives the chat as text, without empty answers', () {

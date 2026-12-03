@@ -17,6 +17,16 @@ const expiryWarning = Duration(days: 14);
 // Demo mode: the demo with mock data. A build setting: --dart-define=CATAI_DEMO=true. See src/md/features/mobile.md.
 const demoBuild = bool.fromEnvironment('CATAI_DEMO');
 
+// The version in pubspec.yaml. A test checks that the two are the same.
+const appVersion = '1.0.0+1';
+
+// Where "Report a Problem" sends its email. Empty: the mail app opens with no address, and the student adds one.
+const feedbackEmail = '';
+
+// Voice: true means the phone recognizes speech on the phone only. Where it cannot, the voice conversation says so.
+// False lets iOS and Android send the sound to Apple or Google when the phone has no speech model of its own.
+const voiceOnDeviceOnly = true;
+
 const defaultModel = 'Qwen3.8-27B';
 
 // The first match in this list becomes the model, if the student did not select one.

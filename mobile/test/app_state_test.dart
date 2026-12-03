@@ -36,12 +36,15 @@ void main() {
   late int chatStatus;
   late Stream<List<int>> chatBody;
   late List<Map<String, dynamic>> chatRequests;
+  // The model list request fails, as with no network.
+  var modelsDown = false;
 
   AppState newApp() => AppState(
     secrets: secrets,
     store: ChatStore(dir),
     client: MockClient.streaming((req, body) async {
       if (req.url.path == '/v1/models') {
+        if (modelsDown) throw const SocketException('Network is unreachable');
         return http.StreamedResponse(
           Stream.value(
             utf8.encode(
@@ -381,6 +384,32 @@ void main() {
     app.model = null;
     expect(app.askAgain('New text'), isFalse);
     expect(app.chat.messages.map((m) => m.text), ['Hi', 'Hello']);
+  });
+
+  test('after a start with no network, the model list comes with the first answer', () async {
+    final first = await signedIn();
+    await first.selectModel('Qwen3.8-27B');
+    modelsDown = true;
+    addTearDown(() => modelsDown = false);
+    final app = newApp();
+    await app.load();
+    expect(app.models, isEmpty);
+    expect(app.model, 'Qwen3.8-27B');
+    expect(app.error, startsWith('Cannot connect'));
+
+    // A quiet try that fails shows no new error.
+    app.error = null;
+    app.refreshModelsIfMissing();
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    expect(app.error, isNull);
+    expect(app.models, isEmpty);
+
+    modelsDown = false;
+    app.send('Hi');
+    await idle(app);
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    expect(app.models, isNotEmpty);
+    expect(app.model, 'Qwen3.8-27B');
   });
 
   test('new chat, open chat, and delete chat', () async {

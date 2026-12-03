@@ -15,8 +15,10 @@ import 'classes_screen.dart';
 import 'config.dart';
 import 'demo_tools.dart';
 import 'demo_widgets.dart';
+import 'feedback.dart';
 import 'markdown.dart';
 import 'sign_in_screen.dart';
+import 'voice.dart';
 
 class ChatScreen extends StatefulWidget {
   const ChatScreen({super.key, required this.app});
@@ -39,7 +41,7 @@ class _ChatScreenState extends State<ChatScreen> {
   final _scaffold = GlobalKey<ScaffoldState>();
   bool _drawerOpen = false;
   // The system can end the app in the background with no warning, so the open chat is saved when the app leaves the front.
-  late final _lifecycle = AppLifecycleListener(onInactive: () => app.saveNow(), onPause: () => app.saveNow());
+  late final _lifecycle = AppLifecycleListener(onInactive: () => app.saveNow(), onPause: () => app.saveNow(), onResume: () => app.refreshModelsIfMissing());
 
   AppState get app => widget.app;
 
@@ -97,53 +99,13 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   void _modelMenu() {
-    final models = menuOrder(app.models);
+    // After a start with no network there is no list: ask again. The open sheet shows the list when it comes.
+    if (app.models.isEmpty) app.refreshModels();
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
-      builder: (sheet) => DraggableScrollableSheet(
-        expand: false,
-        initialChildSize: 0.6,
-        minChildSize: 0.3,
-        maxChildSize: 0.95,
-        snap: true,
-        snapSizes: const [0.6],
-        // The handle is in the list, so a drag on it (or on the list) moves the sheet: up makes it taller, down closes it.
-        // The handle of showModalBottomSheet (showDragHandle) is not a part of the DraggableScrollableSheet: a drag up on it did nothing.
-        builder: (_, scroll) => ListView(
-          controller: scroll,
-          children: [
-            Center(
-              child: Container(
-                key: const ValueKey('sheet-handle'),
-                width: 36,
-                height: 4,
-                margin: const EdgeInsets.symmetric(vertical: 12),
-                decoration: BoxDecoration(color: Theme.of(sheet).colorScheme.onSurfaceVariant, borderRadius: BorderRadius.circular(2)),
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-              child: Text('Model', style: Theme.of(sheet).textTheme.titleLarge),
-            ),
-            for (final id in models)
-              ListTile(
-                title: Text(modelName(id)),
-                subtitle: Text([?modelNotes[id], id].join('\n')),
-                isThreeLine: modelNotes[id] != null,
-                selected: id == app.model,
-                selectedTileColor: Theme.of(sheet).colorScheme.secondary.withValues(alpha: 0.15),
-                trailing: id == app.model ? const Icon(Icons.check_circle, semanticLabel: 'Current model') : null,
-                onTap: () {
-                  app.selectModel(id);
-                  Navigator.of(sheet).pop();
-                },
-              ),
-            if (models.isEmpty) const ListTile(title: Text('CatChat gave no model list. Check your network connection.')),
-          ],
-        ),
-      ),
+      builder: (_) => ModelSheet(app: app),
     );
   }
 
@@ -255,6 +217,7 @@ class _ChatScreenState extends State<ChatScreen> {
                       child: Text(app.error!, style: TextStyle(color: theme.colorScheme.error)),
                     ),
                     if (app.canRetry) TextButton.icon(onPressed: app.retry, icon: const Icon(Icons.refresh), label: const Text('Try Again')),
+                    IconButton(onPressed: () => showReportProblem(context, app), tooltip: 'Report this problem', icon: const Icon(Icons.flag_outlined)),
                   ],
                 ),
               ),
@@ -283,6 +246,7 @@ class _ChatScreenState extends State<ChatScreen> {
                     ),
                   ),
                   const SizedBox(width: 4),
+                  if (!app.busy) IconButton(onPressed: () => showVoiceSheet(context, app), tooltip: 'Talk to CatChat', icon: const Icon(Icons.mic_none)),
                   app.busy
                       ? IconButton.filled(
                           onPressed: _stop,
@@ -297,6 +261,73 @@ class _ChatScreenState extends State<ChatScreen> {
           ],
         ),
       ),
+    );
+  }
+}
+
+// The model menu. It follows the app state, so a model list that comes late shows in the open sheet.
+class ModelSheet extends StatelessWidget {
+  const ModelSheet({super.key, required this.app});
+  final AppState app;
+
+  @override
+  Widget build(BuildContext sheet) {
+    return ListenableBuilder(
+      listenable: app,
+      builder: (_, _) {
+        final models = menuOrder(app.models);
+        return DraggableScrollableSheet(
+          expand: false,
+          initialChildSize: 0.6,
+          minChildSize: 0.3,
+          maxChildSize: 0.95,
+          snap: true,
+          snapSizes: const [0.6],
+          // The handle is in the list, so a drag on it (or on the list) moves the sheet: up makes it taller, down closes it.
+          // The handle of showModalBottomSheet (showDragHandle) is not a part of the DraggableScrollableSheet: a drag up on it did nothing.
+          builder: (_, scroll) => ListView(
+            controller: scroll,
+            children: [
+              Center(
+                child: Container(
+                  key: const ValueKey('sheet-handle'),
+                  width: 36,
+                  height: 4,
+                  margin: const EdgeInsets.symmetric(vertical: 12),
+                  decoration: BoxDecoration(color: Theme.of(sheet).colorScheme.onSurfaceVariant, borderRadius: BorderRadius.circular(2)),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                child: Text('Model', style: Theme.of(sheet).textTheme.titleLarge),
+              ),
+              for (final id in models)
+                ListTile(
+                  title: Text(modelName(id)),
+                  subtitle: Text([?modelNotes[id], id].join('\n')),
+                  isThreeLine: modelNotes[id] != null,
+                  selected: id == app.model,
+                  selectedTileColor: Theme.of(sheet).colorScheme.secondary.withValues(alpha: 0.15),
+                  trailing: id == app.model ? const Icon(Icons.check_circle, semanticLabel: 'Current model') : null,
+                  onTap: () {
+                    app.selectModel(id);
+                    Navigator.of(sheet).pop();
+                  },
+                ),
+              if (models.isEmpty) ...[
+                const ListTile(title: Text('CatChat gave no model list. Check your network connection.')),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    child: TextButton.icon(onPressed: app.refreshModels, icon: const Icon(Icons.refresh), label: const Text('Try Again')),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        );
+      },
     );
   }
 }
@@ -379,7 +410,7 @@ class MessageView extends StatelessWidget {
             // a drag on a wide table or a long code line selects text and does not scroll.
             SelectionArea(
               child: MarkdownBody(
-                data: fixTables(message.text),
+                data: fixMath(fixTables(message.text)),
                 builders: {'pre': CodeBlockBuilder(), 'math': MathBuilder()},
                 inlineSyntaxes: [MathSyntax()],
                 // The app does not load a picture from a web address in an answer: it shows the address as a link.
@@ -441,7 +472,7 @@ class EditQuestionDialog extends StatefulWidget {
 }
 
 class _EditQuestionDialogState extends State<EditQuestionDialog> {
-  late final _input = TextEditingController(text: widget.text);
+  late final _input = TextEditingController(text: widget.text)..addListener(() => setState(() {}));
 
   @override
   void dispose() {
@@ -456,13 +487,7 @@ class _EditQuestionDialogState extends State<EditQuestionDialog> {
       content: TextField(controller: _input, autofocus: true, minLines: 1, maxLines: 6, textCapitalization: TextCapitalization.sentences),
       actions: [
         TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Cancel')),
-        FilledButton(
-          onPressed: () {
-            final text = _input.text.trim();
-            if (text.isNotEmpty) Navigator.of(context).pop(text);
-          },
-          child: const Text('Ask Again'),
-        ),
+        FilledButton(onPressed: _input.text.trim().isEmpty ? null : () => Navigator.of(context).pop(_input.text.trim()), child: const Text('Ask Again')),
       ],
     );
   }
@@ -625,7 +650,9 @@ class _ChatDrawerState extends State<ChatDrawer> {
                           icon: const Icon(Icons.more_horiz),
                           onSelected: (action) async {
                             if (action == 'copy') {
+                              // The "Copied" message is on the chat screen, under the drawer: close the drawer to show it.
                               copyText(context, c.toMarkdown());
+                              Navigator.of(context).pop();
                             } else if (await _confirmDelete(context, c)) {
                               await app.deleteChat(c);
                             }
@@ -645,6 +672,16 @@ class _ChatDrawerState extends State<ChatDrawer> {
               ),
             ),
             const Divider(height: 1),
+            ListTile(
+              leading: const Icon(Icons.flag_outlined),
+              title: const Text('Report a Problem'),
+              // The dialog and its message are on the chat screen, so the drawer closes first.
+              onTap: () {
+                final screen = Navigator.of(context).context;
+                Navigator.of(context).pop();
+                showReportProblem(screen, app);
+              },
+            ),
             ListTile(leading: const Icon(Icons.logout), title: const Text('Sign Out'), onTap: () => _signOut(context)),
           ],
         ),

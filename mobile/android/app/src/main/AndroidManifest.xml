@@ -4,6 +4,8 @@
     <!-- SignInKeepAliveService: keeps the app from being frozen while the MSU sign-in tab is open. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
+    <!-- The voice conversation: the phone turns the student's speech into text (speech_to_text). -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO"/>
     <!-- allowBackup false: a restored backup cannot open the saved CatChat key (flutter_secure_storage),
          and the saved chats stay on this phone. -->
     <application
@@ -68,6 +70,10 @@
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT"/>
             <data android:mimeType="text/plain"/>
+        </intent>
+        <!-- The voice conversation finds the speech recognition of the phone. -->
+        <intent>
+            <action android:name="android.speech.RecognitionService"/>
         </intent>
     </queries>
 </manifest>

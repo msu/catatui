@@ -11,6 +11,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'app_state.dart';
 import 'auth.dart';
+import 'feedback.dart';
 import 'config.dart';
 import 'sign_in_keep_alive.dart';
 
@@ -132,6 +133,18 @@ class _SignInScreenState extends State<SignInScreen> {
                     ),
                   const SizedBox(height: 16),
                   Text(networkNote, textAlign: TextAlign.center, style: theme.textTheme.bodySmall),
+                  const SizedBox(height: 8),
+                  // A sign-in that does not work is the first problem a student can have.
+                  Center(
+                    child: TextButton.icon(
+                      onPressed: () {
+                        if (_error != null) widget.app.problems.noteError(_error!, null);
+                        showReportProblem(context, widget.app);
+                      },
+                      icon: const Icon(Icons.flag_outlined),
+                      label: const Text('Report a Problem'),
+                    ),
+                  ),
                 ],
               ),
             ),

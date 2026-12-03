@@ -1,0 +1,348 @@
+// Talk to CatChat: the student speaks, the app sends the words as a question, and reads the answer aloud. Then it
+// listens again, so it is a conversation. The words and answers are a normal chat on the screen.
+// The speech recognition and the voice are the phone's own. See src/md/features/mobile.md, "Voice".
+
+// flutter_markdown_plus uses the old material library, so the app uses it too. See src/md/features/mobile.md.
+// ignore: deprecated_member_use
+import 'package:flutter/material.dart';
+import 'package:flutter_tts/flutter_tts.dart';
+import 'package:speech_to_text/speech_recognition_error.dart';
+import 'package:speech_to_text/speech_to_text.dart';
+
+import 'app_state.dart';
+import 'config.dart';
+
+// The microphone and the voice of the phone. The tests use a fake one.
+abstract class Voice {
+  // Gets the phone ready. Null: ready. Else the reason, for the student.
+  Future<String?> prepare();
+  // Listens until the student stops talking. onWords gets the words so far; done: these are the full words.
+  // heardNothing: the student did not talk. onProblem: the phone could not listen.
+  Future<void> listen({
+    required void Function(String words, bool done) onWords,
+    required void Function() heardNothing,
+    required void Function(String problem) onProblem,
+  });
+  Future<void> stopListening();
+  // Ends when the text is spoken, or when stopSpeaking is called.
+  Future<void> speak(String text);
+  Future<void> stopSpeaking();
+}
+
+class PhoneVoice implements Voice {
+  final _speech = SpeechToText();
+  final _tts = FlutterTts();
+  void Function()? _heardNothing;
+  void Function(String problem)? _onProblem;
+
+  static const noSpeech = 'This phone cannot listen for catai. Allow the microphone and speech recognition for catai in Settings, then try again.';
+  static const notOnDevice =
+      'This phone cannot recognize speech without sending the sound to another company, and catai does not do that. '
+      'On Android, add the offline speech language in the settings of the phone.';
+
+  @override
+  Future<String?> prepare() async {
+    try {
+      final ready = await _speech.initialize(onError: _error);
+      if (!ready) return noSpeech;
+      await _tts.awaitSpeakCompletion(true);
+      return null;
+    } catch (_) {
+      return noSpeech;
+    }
+  }
+
+  void _error(SpeechRecognitionError e) {
+    // The student said nothing: not a problem of the phone.
+    if (e.errorMsg == 'error_no_match' || e.errorMsg == 'error_speech_timeout') {
+      _heardNothing?.call();
+    } else if (voiceOnDeviceOnly && (e.errorMsg.contains('language') || e.errorMsg.contains('server') || e.errorMsg.contains('network'))) {
+      _onProblem?.call(notOnDevice);
+    } else {
+      _onProblem?.call('The phone could not listen (${e.errorMsg}). Try again.');
+    }
+  }
+
+  @override
+  Future<void> listen({
+    required void Function(String words, bool done) onWords,
+    required void Function() heardNothing,
+    required void Function(String problem) onProblem,
+  }) async {
+    _heardNothing = heardNothing;
+    _onProblem = onProblem;
+    try {
+      await _speech.listen(
+        onResult: (r) => onWords(r.recognizedWords, r.finalResult),
+        listenOptions: SpeechListenOptions(
+          onDevice: voiceOnDeviceOnly,
+          partialResults: true,
+          cancelOnError: true,
+          listenMode: ListenMode.dictation,
+          listenFor: const Duration(seconds: 60),
+          pauseFor: const Duration(seconds: 3),
+        ),
+      );
+    } catch (e) {
+      onProblem('The phone could not listen ($e). Try again.');
+    }
+  }
+
+  @override
+  Future<void> stopListening() async {
+    _heardNothing = null;
+    _onProblem = null;
+    try {
+      await _speech.cancel();
+    } catch (_) {}
+  }
+
+  @override
+  Future<void> speak(String text) async {
+    try {
+      await _tts.speak(text);
+    } catch (_) {}
+  }
+
+  @override
+  Future<void> stopSpeaking() async {
+    try {
+      await _tts.stop();
+    } catch (_) {}
+  }
+}
+
+final _codeBlock = RegExp(r'```[\s\S]*?(```|$)');
+final _blockMath = RegExp(r'\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\]');
+final _lineMath = RegExp(r'\\\([\s\S]+?\\\)|\$(?![\s$])[^$\n]*?[^\s$\\]\$(?!\d)');
+final _tableLine = RegExp(r'^\s*\|.*\|\s*$\n?', multiLine: true);
+final _picture = RegExp(r'!\[([^\]]*)\]\([^)]*\)');
+final _link = RegExp(r'\[([^\]]+)\]\([^)]*\)');
+final _marks = RegExp(r'^\s{0,3}(#{1,6}|>|[-*+]|\d+\.)\s+', multiLine: true);
+final _emphasis = RegExp(r'(\*\*|__|\*|_|`|~~)');
+
+// The answer as text to read aloud: no markdown marks, and a short note for the parts that only the screen can show.
+String speakable(String answer) {
+  var text = answer
+      .replaceAll(_codeBlock, ' The code is on the screen. ')
+      .replaceAll(_blockMath, ' The formula is on the screen. ')
+      .replaceAll(_lineMath, ' a formula ')
+      .replaceAll(_picture, ' ')
+      .replaceAllMapped(_link, (m) => m[1]!);
+  if (_tableLine.hasMatch(text)) text = '${text.replaceAll(_tableLine, '')} The table is on the screen.';
+  return text.replaceAll(_marks, '').replaceAll(_emphasis, '').replaceAll(RegExp(r'[ \t]+'), ' ').replaceAll(RegExp(r' ?\n\s*'), '\n').trim();
+}
+
+enum VoiceState {
+  // Not started, or ended.
+  off,
+  // The microphone is off and waits for a tap.
+  waiting,
+  listening,
+  thinking,
+  speaking,
+}
+
+// One voice conversation: listen, ask, read the answer, listen again.
+class VoiceTalk extends ChangeNotifier {
+  VoiceTalk(this.app, this.voice);
+  final AppState app;
+  final Voice voice;
+
+  VoiceState state = VoiceState.off;
+  // The words that the phone heard so far.
+  String heard = '';
+  // Why the conversation cannot go on, for the student.
+  String? problem;
+
+  // Each change of state makes older callbacks of the phone stale.
+  int _turn = 0;
+  bool _disposed = false;
+
+  void _set(VoiceState next) {
+    state = next;
+    if (!_disposed) notifyListeners();
+  }
+
+  Future<void> start() async {
+    final turn = ++_turn;
+    problem = await voice.prepare();
+    if (turn != _turn || _disposed) return;
+    if (problem != null) return _set(VoiceState.waiting);
+    await listen();
+  }
+
+  Future<void> listen() async {
+    final turn = ++_turn;
+    heard = '';
+    problem = null;
+    _set(VoiceState.listening);
+    await voice.listen(
+      onWords: (words, done) {
+        if (turn != _turn) return;
+        heard = words;
+        if (!done) return notifyListeners();
+        words.trim().isEmpty ? _wait(turn) : _ask(words);
+      },
+      heardNothing: () => _wait(turn),
+      onProblem: (text) {
+        if (turn != _turn) return;
+        problem = text;
+        _wait(turn);
+      },
+    );
+  }
+
+  void _wait(int turn) {
+    if (turn != _turn) return;
+    _turn++;
+    voice.stopListening();
+    _set(VoiceState.waiting);
+  }
+
+  void _ask(String words) {
+    final turn = ++_turn;
+    if (!app.send(words, spoken: true)) {
+      problem = app.error ?? 'CatChat cannot take a question now.';
+      return _set(VoiceState.waiting);
+    }
+    _set(VoiceState.thinking);
+    void done() {
+      if (app.busy) return;
+      app.removeListener(done);
+      if (turn != _turn || _disposed) return;
+      _answer(turn);
+    }
+
+    app.addListener(done);
+  }
+
+  Future<void> _answer(int turn) async {
+    final last = app.chat.messages.isEmpty ? null : app.chat.messages.last;
+    final text = last != null && last.role == 'assistant' ? speakable(last.text) : '';
+    if (app.error != null || text.isEmpty) {
+      problem = app.error ?? 'CatChat gave no answer.';
+      return _set(VoiceState.waiting);
+    }
+    _set(VoiceState.speaking);
+    await voice.speak(text);
+    // The student did not stop the voice or end the conversation: the next question.
+    if (turn == _turn && !_disposed) await listen();
+  }
+
+  // The big button: stop what happens now, and talk.
+  Future<void> tap() async {
+    switch (state) {
+      case VoiceState.off:
+        await start();
+      case VoiceState.waiting:
+        problem == null ? await listen() : await start();
+      case VoiceState.listening:
+        _wait(_turn);
+      case VoiceState.thinking:
+        _turn++;
+        await app.stop();
+        await listen();
+      case VoiceState.speaking:
+        _turn++;
+        await voice.stopSpeaking();
+        await listen();
+    }
+  }
+
+  Future<void> end() async {
+    _turn++;
+    final was = state;
+    state = VoiceState.off;
+    if (!_disposed) notifyListeners();
+    await voice.stopListening();
+    await voice.stopSpeaking();
+    if (was == VoiceState.thinking) await app.stop();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _turn++;
+    voice.stopListening();
+    voice.stopSpeaking();
+    super.dispose();
+  }
+}
+
+Future<void> showVoiceSheet(BuildContext context, AppState app) => showModalBottomSheet<void>(
+  context: context,
+  isScrollControlled: true,
+  useSafeArea: true,
+  builder: (_) => VoiceSheet(app: app),
+);
+
+// The sheet of the voice conversation. The chat behind it shows the questions and answers.
+class VoiceSheet extends StatefulWidget {
+  const VoiceSheet({super.key, required this.app});
+  final AppState app;
+
+  @override
+  State<VoiceSheet> createState() => _VoiceSheetState();
+}
+
+class _VoiceSheetState extends State<VoiceSheet> {
+  late final _talk = VoiceTalk(widget.app, widget.app.newVoice())..start();
+
+  @override
+  void dispose() {
+    _talk.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return ListenableBuilder(
+      listenable: _talk,
+      builder: (_, _) {
+        final state = _talk.state;
+        final (title, icon, button) = switch (state) {
+          VoiceState.listening => ('Listening...', Icons.mic, 'Stop listening'),
+          VoiceState.thinking => ('Thinking...', Icons.stop, 'Stop and talk'),
+          VoiceState.speaking => ('CatChat talks', Icons.stop, 'Stop and talk'),
+          VoiceState.waiting || VoiceState.off => ('Tap the microphone to talk', Icons.mic_none, 'Talk'),
+        };
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(24, 20, 24, 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Semantics(liveRegion: true, child: Text(title, style: theme.textTheme.titleLarge)),
+              const SizedBox(height: 8),
+              ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 48),
+                child: Text(
+                  _talk.problem ?? (state == VoiceState.listening && _talk.heard.isEmpty ? 'Ask your question.' : _talk.heard),
+                  textAlign: TextAlign.center,
+                  maxLines: 5,
+                  overflow: TextOverflow.ellipsis,
+                  style: _talk.problem == null ? theme.textTheme.bodyLarge : theme.textTheme.bodyLarge?.copyWith(color: theme.colorScheme.error),
+                ),
+              ),
+              const SizedBox(height: 16),
+              IconButton.filled(
+                onPressed: _talk.tap,
+                tooltip: button,
+                iconSize: 40,
+                padding: const EdgeInsets.all(20),
+                style: state == VoiceState.listening
+                    ? IconButton.styleFrom(backgroundColor: theme.colorScheme.error, foregroundColor: theme.colorScheme.onError)
+                    : null,
+                icon: Icon(icon),
+              ),
+              const SizedBox(height: 12),
+              Text('The phone turns your voice into text. CatChat gets only the text.', textAlign: TextAlign.center, style: theme.textTheme.bodySmall),
+              TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('End')),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}

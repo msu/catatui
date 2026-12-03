@@ -12,6 +12,7 @@ import 'package:path_provider/path_provider.dart';
 import 'app_state.dart';
 import 'chat_screen.dart';
 import 'chats.dart';
+import 'feedback.dart';
 import 'sign_in_screen.dart';
 import 'theme.dart';
 
@@ -30,7 +31,12 @@ class PhoneSecrets implements Secrets {
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final documents = await getApplicationDocumentsDirectory();
-  final app = AppState(secrets: PhoneSecrets(), store: ChatStore(Directory('${documents.path}/chats')), client: http.Client());
+  final app = AppState(
+    secrets: PhoneSecrets(),
+    store: ChatStore(Directory('${documents.path}/chats')),
+    client: http.Client(),
+    problems: ProblemLog(File('${documents.path}/problems.json')),
+  );
   app.load();
   runApp(CataiApp(app: app));
 }

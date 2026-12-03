@@ -155,6 +155,48 @@ class ImageLink extends StatelessWidget {
   }
 }
 
+final _blockStart = RegExp(r'^\s*(\$\$|\\\[)');
+
+// Puts an empty line before and after each block formula ($$...$$ or \[...\] that starts a line), so each one is a
+// paragraph. Without this, formulas on lines one after the other are one paragraph and show side by side.
+String fixMath(String text) {
+  if (!text.contains(r'$$') && !text.contains(r'\[')) return text;
+  final lines = text.split('\n');
+  final out = <String>[];
+  var fence = false;
+  for (var i = 0; i < lines.length; i++) {
+    if (_fence.hasMatch(lines[i])) fence = !fence;
+    final start = fence ? null : _blockStart.firstMatch(lines[i]);
+    if (start == null) {
+      out.add(lines[i]);
+      continue;
+    }
+    final close = start[1] == r'$$' ? r'$$' : r'\]';
+    // The line of the end mark: this line ("$$x$$"), or a later one.
+    var end = -1;
+    for (var j = i; j < lines.length && j < i + 40; j++) {
+      final line = lines[j].trimRight();
+      final rest = j == i ? line.substring(start.end) : line;
+      if (rest.endsWith(close)) {
+        end = j;
+        break;
+      }
+      if (j > i && (line.trim().isEmpty || _fence.hasMatch(line))) break;
+    }
+    if (end < 0) {
+      out.add(lines[i]);
+      continue;
+    }
+    if (out.isNotEmpty && out.last.trim().isNotEmpty) out.add('');
+    out.addAll(lines.sublist(i, end + 1));
+    if (end + 1 < lines.length && lines[end + 1].trim().isNotEmpty) out.add('');
+    i = end;
+  }
+  return out.join('\n');
+}
+
+final _tag = RegExp(r'\\tag\*?\{([^{}]*)\}');
+
 // Math in an answer, as the models write it: $x^2$ and \(x^2\) in a line, $$...$$ and \[...\] on lines of their own.
 // A price is not math: "$5 and $10" has a space before the second $, and in "$5-$10" a digit comes after it.
 class MathSyntax extends md.InlineSyntax {
@@ -174,7 +216,8 @@ class MathSyntax extends md.InlineSyntax {
 class MathBuilder extends MarkdownElementBuilder {
   @override
   Widget? visitElementAfterWithContext(BuildContext context, md.Element element, TextStyle? preferredStyle, TextStyle? parentStyle) {
-    final tex = element.textContent;
+    // The package has no \tag: the number of the equation goes at the end of the line.
+    final tex = element.textContent.replaceAllMapped(_tag, (m) => '\\qquad\\text{(${m[1]})}');
     final display = element.attributes['display'] == 'true';
     final style = parentStyle ?? preferredStyle ?? Theme.of(context).textTheme.bodyLarge;
     final math = Math.tex(

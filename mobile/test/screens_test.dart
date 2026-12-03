@@ -220,6 +220,20 @@ void main() {
     // TeX that cannot be read shows as text, not as an error box.
     expect(find.textContaining('notacommand'), findsOneWidget);
     expect(tester.takeException(), isNull);
+
+    // An equation number (\tag) is drawn, and two block formulas on lines one after the other are two paragraphs.
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(child: MessageView(message: Message('assistant', '\$\$x^2 = 1 \\tag{1}\$\$\n\$\$y = 2\$\$'))),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('tag'), findsNothing);
+    final formulas = tester.widgetList<Math>(find.byType(Math)).toList();
+    expect(formulas, hasLength(2));
+    expect(tester.getTopLeft(find.byType(Math).last).dy, greaterThan(tester.getBottomLeft(find.byType(Math).first).dy - 1));
   });
 
   testWidgets('a picture in an answer is a link: the app does not load it', (tester) async {
@@ -237,6 +251,25 @@ void main() {
     await ask(tester, 'Who is the MSU mascot?');
     expect(Theme.of(tester.element(find.byType(Scaffold))).brightness, Brightness.dark);
     await shot(tester, 'chat-dark');
+  });
+
+  testWidgets('the model menu has Try Again when there is no list, and shows a list that comes late', (tester) async {
+    await start(tester);
+    final models = app.models;
+    app.models = [];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: ModelSheet(app: app)),
+      ),
+    );
+    expect(find.textContaining('gave no model list'), findsOneWidget);
+    expect(find.text('Try Again'), findsOneWidget);
+    app.models = models;
+    // ignore: invalid_use_of_protected_member, invalid_use_of_visible_for_testing_member
+    app.notifyListeners();
+    await tester.pump();
+    expect(find.textContaining('gave no model list'), findsNothing);
+    expect(find.text('Qwen 3.8'), findsOneWidget);
   });
 
   testWidgets('the model menu selects a model', (tester) async {
@@ -399,8 +432,50 @@ void main() {
     await tester.tap(find.text('Copy Chat'));
     await tester.pump();
     expect(copied, startsWith('# Explain closures\n\n**You:** Explain closures\n\n**CatChat:**'));
+    // The drawer closes, so the "Copied" message on the chat screen shows.
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text('Copied'), findsOneWidget);
+    expect(find.byType(ChatDrawer), findsNothing);
     await tester.pump(const Duration(seconds: 2));
     await tester.pumpAndSettle();
+  });
+
+  testWidgets('Report a Problem is in the drawer, next to an error, and on the sign-in screen', (tester) async {
+    await start(tester);
+    failNext = true;
+    await ask(tester, 'Who is the MSU mascot?');
+    await tester.tap(find.byTooltip('Report this problem'));
+    await tester.pumpAndSettle();
+    expect(find.text('What went wrong?'), findsOneWidget);
+    expect(find.text('Include this chat'), findsOneWidget);
+    await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('Open navigation menu'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Report a Problem'));
+    await tester.pumpAndSettle();
+    // The drawer closes, and the dialog is on the chat screen.
+    expect(find.byType(ChatDrawer), findsNothing);
+    expect(find.text('What went wrong?'), findsOneWidget);
+    await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+    await tester.pumpAndSettle();
+
+    await tester.pumpWidget(MaterialApp(home: SignInScreen(app: app)));
+    await tester.tap(find.text('Report a Problem'));
+    await tester.pumpAndSettle();
+    expect(find.text('What went wrong?'), findsOneWidget);
+  });
+
+  testWidgets('the chat screen has a Talk to CatChat button, and not while an answer comes', (tester) async {
+    await start(tester);
+    expect(find.byTooltip('Talk to CatChat'), findsOneWidget);
+    app.busy = true;
+    // ignore: invalid_use_of_protected_member, invalid_use_of_visible_for_testing_member
+    app.notifyListeners();
+    await tester.pump();
+    expect(find.byTooltip('Talk to CatChat'), findsNothing);
+    app.busy = false;
   });
 
   testWidgets('the chat menu in the drawer deletes a chat', (tester) async {

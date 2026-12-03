@@ -40,4 +40,17 @@ void main() {
       expect(html(text), isNot(contains('<math')), reason: text);
     }
   });
+
+  test('fixMath makes each block formula a paragraph', () {
+    expect(fixMath('Two:\n\$\$a=1\$\$\n\$\$b=2\$\$\nEnd.'), 'Two:\n\n\$\$a=1\$\$\n\n\$\$b=2\$\$\n\nEnd.');
+    expect(fixMath('So\n\$\$\nx = 1\n\$\$\nand\n\\[\ny = 2\n\\]'), 'So\n\n\$\$\nx = 1\n\$\$\n\nand\n\n\\[\ny = 2\n\\]');
+    // Already paragraphs, math in a line, code, and a block with no end: no change.
+    for (final same in ['A\n\n\$\$a=1\$\$\n\nB', r'Inline $a$ and $$b$$ in a line.', '```\n\$\$a\$\$\n\$\$b\$\$\n```', 'Open\n\$\$\na = 1', 'No math here.']) {
+      expect(fixMath(same), same, reason: same);
+    }
+    expect(
+      html(fixMath('\$\$a=1\$\$\n\$\$b=2\$\$')),
+      allOf(contains('<p><math display="true">a=1</math></p>'), contains('<p><math display="true">b=2</math></p>')),
+    );
+  });
 }

@@ -11,6 +11,8 @@ import 'auth.dart';
 import 'chats.dart';
 import 'config.dart';
 import 'demo_tools.dart';
+import 'feedback.dart';
+import 'voice.dart';
 
 // Secret values on the phone (Keychain on iOS, Keystore on Android). The tests use a map.
 abstract class Secrets {
@@ -25,9 +27,18 @@ String systemPrompt(DateTime now) =>
     'The date is ${now.toIso8601String().substring(0, 10)}.';
 
 class AppState extends ChangeNotifier {
-  AppState({required this.secrets, required this.store, required this.client, this.demo = demoBuild, AssetLoader? assets})
-    : api = CatChat(client),
-      demoTools = demo ? DemoTools(assets ?? rootBundle.loadString) : null;
+  AppState({
+    required this.secrets,
+    required this.store,
+    required this.client,
+    this.demo = demoBuild,
+    AssetLoader? assets,
+    ProblemLog? problems,
+    Voice Function()? newVoice,
+  }) : api = CatChat(client),
+       newVoice = newVoice ?? PhoneVoice.new,
+       problems = problems ?? ProblemLog(),
+       demoTools = demo ? DemoTools(assets ?? rootBundle.loadString) : null;
 
   // The model can ask for tools this number of times for one question.
   static const maxToolRounds = 5;
@@ -50,7 +61,23 @@ class AppState extends ChangeNotifier {
   List<Chat> chats = [];
   Chat chat = Chat.create();
   bool busy = false;
-  String? error;
+
+  // The microphone and the voice of the phone, for the voice conversation (voice.dart). The tests give a fake one.
+  final Voice Function() newVoice;
+  static const spokenNote =
+      ' The student talks to you and hears your answer read aloud. Answer in one to three short sentences, in plain words. '
+      'Do not use markdown, lists, tables, code or formulas.';
+
+  // The errors that the app showed, and the saved reports of Report a Problem (feedback.dart).
+  final ProblemLog problems;
+
+  // The error on the screen. Each one goes in the problem log.
+  String? get error => _error;
+  String? _error;
+  set error(String? text) {
+    _error = text;
+    if (text != null) problems.noteError(text, model);
+  }
 
   // A message for the sign-in screen: why the app asks the student to sign in again.
   String? notice;
@@ -120,6 +147,7 @@ class AppState extends ChangeNotifier {
     final owner = credential?.owner;
     if (owner != null && await secrets.read('owner') == null) await secrets.write('owner', owner);
     chats = await store.list();
+    await problems.load();
     loaded = true;
     notifyListeners();
     if (credential != null) await refreshModels();
@@ -154,6 +182,7 @@ class AppState extends ChangeNotifier {
     await secrets.delete('model');
     await secrets.delete('owner');
     await store.clear();
+    await problems.clear();
     chats = [];
     chat = Chat.create();
     models = [];
@@ -168,7 +197,8 @@ class AppState extends ChangeNotifier {
     await secrets.delete('catchat');
   }
 
-  Future<void> refreshModels() async {
+  // quiet: a failure shows no error. For the tries that the student did not ask for.
+  Future<void> refreshModels({bool quiet = false}) async {
     final c = credential;
     if (c == null) return;
     try {
@@ -179,7 +209,7 @@ class AppState extends ChangeNotifier {
       await _forgetKey();
       notice = keyStopped;
     } catch (e) {
-      error = e is ApiError ? e.message : noConnection(e).message;
+      if (!quiet) error = e is ApiError ? e.message : noConnection(e).message;
     }
     notifyListeners();
   }
@@ -234,7 +264,8 @@ class AppState extends ChangeNotifier {
   }
 
   // False: the question was not sent, and the message box keeps its text.
-  bool send(String text) {
+  // spoken: the question comes from the voice conversation, and the answer is read aloud.
+  bool send(String text, {bool spoken = false}) {
     final c = credential;
     final m = model;
     text = text.trim();
@@ -247,7 +278,7 @@ class AppState extends ChangeNotifier {
     }
     error = null;
     final messages = <Map<String, dynamic>>[
-      {'role': 'system', 'content': demo ? demoSystemPrompt : systemPrompt(DateTime.now())},
+      {'role': 'system', 'content': '${demo ? demoSystemPrompt : systemPrompt(DateTime.now())}${spoken ? spokenNote : ''}'},
       for (final old in chat.messages) old.toJson(),
       {'role': 'user', 'content': text},
     ];
@@ -370,5 +401,12 @@ class AppState extends ChangeNotifier {
     if (chats.contains(finished)) await _save(finished);
     chats.sort((a, b) => b.updated.compareTo(a.updated));
     notifyListeners();
+    // The app started with no network: the answer shows that CatChat is there now, so get the model list.
+    if (e == null && !stopped) refreshModelsIfMissing();
+  }
+
+  // After a start with no network the app has no model list (the saved model still works for the chat).
+  void refreshModelsIfMissing() {
+    if (models.isEmpty && credential != null) refreshModels(quiet: true);
   }
 }

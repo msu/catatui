@@ -36,11 +36,13 @@ class Chat {
     return line.length > 50 ? '${line.substring(0, 50)}...' : line;
   }
 
-  // The chat has the words in its title or in a message. Upper and lower case are the same.
+  // The chat has each of the words in a message (the title is the start of the first message). Upper and lower case are the same.
   bool matches(String query) {
-    final q = query.trim().toLowerCase();
-    if (q.isEmpty) return true;
-    return title.toLowerCase().contains(q) || messages.any((m) => m.text.toLowerCase().contains(q));
+    final words = query.toLowerCase().split(RegExp(r'\s+')).where((w) => w.isNotEmpty);
+    if (words.isEmpty) return true;
+    // Each word can be in a different message.
+    final text = messages.map((m) => m.text.toLowerCase()).join('\n');
+    return words.every(text.contains);
   }
 
   // The chat as markdown text, for Copy chat.
