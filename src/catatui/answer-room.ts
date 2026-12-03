@@ -3,7 +3,9 @@
 // with nothing on the screen ("stuck on thinking").
 // - Each request asks for at least MIN_ANSWER_TOKENS. pi compacts before this point (at the window less 16384), so
 //   this is a safety net. If the chat is really too large, CatChat refuses it with an error that the student sees.
-// - An answer that stops for length shows an error with what to do.
+// - When the run is fully done (agent_settled), a last answer that stopped for length, or that has no text and no
+//   tool call (only thinking), shows an error with what to do. Not at message_end: pi retries most length stops once
+//   by itself (compact and continue), and then the message is not true.
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
@@ -26,10 +28,31 @@ export function lengthStopText(outputTokens: number | undefined): string {
     : "The answer stopped because it got too long. To get the rest, send \"Continue\".";
 }
 
+export const NO_ANSWER_TEXT = "The model gave no answer. Send your message again, or select a different model.";
+
+interface Last { stopReason?: string; usage?: { output?: number }; content?: { type: string; text?: string }[] }
+
+// The error for the last answer of a run that is done. undefined: no error.
+export function endText(m: Last | undefined): string | undefined {
+  if (!m) return undefined;
+  if (m.stopReason === "length") return lengthStopText(m.usage?.output);
+  const content = m.content ?? [];
+  const answered = content.some((c) => (c.type === "text" && (c.text ?? "").trim()) || c.type === "toolCall");
+  if (m.stopReason === "stop" && !answered) return NO_ANSWER_TEXT;
+  return undefined;
+}
+
 export function registerAnswerRoom(pi: ExtensionAPI) {
+  let last: Last | undefined;
   pi.on("before_provider_request", (event, ctx) => raiseMaxTokens(event.payload, ctx.model?.maxTokens));
-  pi.on("message_end", (event, ctx) => {
-    const m = event.message as { role?: string; stopReason?: string; usage?: { output?: number } };
-    if (m.role === "assistant" && m.stopReason === "length") ctx.ui.notify(lengthStopText(m.usage?.output), "error");
+  pi.on("agent_start", () => { last = undefined; });
+  pi.on("message_end", (event) => {
+    const m = event.message as Last & { role?: string };
+    if (m.role === "assistant") last = m;
+  });
+  pi.on("agent_settled", (event, ctx) => {
+    const text = event.aborted ? undefined : endText(last);
+    last = undefined;
+    if (text) ctx.ui.notify(text, "error");
   });
 }

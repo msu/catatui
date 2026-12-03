@@ -57,7 +57,7 @@ export function App() {
         dispatch({ type: "event", rec });
       }),
       api.onStderr((t) => setLog((l) => (l + t).slice(-20_000))),
-      api.onExit(({ code }) => local((s) => notice({ ...s, busy: false }, "error", `catatui stopped (exit code ${code}). Close the app and open it again.`, { report: { crash: true } }))),
+      api.onExit(({ code }) => local((s) => notice({ ...s, busy: false, compacting: undefined }, "error", `catatui stopped (exit code ${code}). Close the app and open it again.`, { report: { crash: true } }))),
       // App errors: a notice with "Report this error". Nothing opens and nothing is sent automatically.
       api.onAppError((msg) => appError(`catai had an error: ${msg}`, { main: true })),
     ];
@@ -263,7 +263,9 @@ export function App() {
     // An extension command (/undo, /mode plan) runs at once, also while the agent works.
     // Other text waits until the agent is done.
     const cmd = { type: "prompt", message: text };
-    const queue = state.busy && !text.startsWith("/");
+    // A compaction before a prompt runs before agent_start, but pi counts as busy, so the message waits too.
+    const runCompacting = state.compacting && !state.status["idle-compact"] && !state.status["switch-compact"];
+    const queue = (state.busy || runCompacting) && !text.startsWith("/");
     if (queue) cmd.streamingBehavior = "followUp";
     // A queued message shows at the end of the chat until the agent takes it.
     if (queue) local((s) => ({ ...s, queued: [...s.queued, text] }));
@@ -651,7 +653,7 @@ export function App() {
           onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setDropping(false); }}
           onDrop={onDrop}>
           {dropping && <div className="drop-hint">Drop the file to add it to the chat. A file from outside the project gets a copy in the project.</div>}
-          <Chat items={state.items} busy={state.busy} onShowChanges={showChanges} changed={tree} scrollTick={scrollTick} fileTick={fileTick}
+          <Chat items={state.items} busy={state.busy} compacting={state.compacting && !state.status["idle-compact"] ? state.compacting : undefined} onShowChanges={showChanges} changed={tree} scrollTick={scrollTick} fileTick={fileTick}
             widgets={state.widgets} onWidgetAnswer={(req, data) => { api.respond({ id: req.id, value: JSON.stringify(data) }); local((st) => closeDialog(st, req.id)); }}
             resume={info.kind === "chat" ? info.resumeProject : undefined} onResume={openProject} advising={info.kind === "advising"} onAsk={send}
             kind={info.kind} project={info.project} onOpenSession={openAnySession} onRemove={removeFromChat}
@@ -2700,7 +2702,7 @@ function GitHubSignIn({ onDone }) {
   );
 }
 
-function Chat({ items, busy, onShowChanges, changed, scrollTick, fileTick, resume, onResume, widgets, onWidgetAnswer, advising, onAsk, kind, project, onOpenSession, onRemove, onPin, onOpenWeb, onOpenView, onFixA11y, onReport, model, queued, onUnqueue }) {
+function Chat({ items, busy, onShowChanges, changed, scrollTick, fileTick, resume, onResume, widgets, onWidgetAnswer, advising, onAsk, kind, project, onOpenSession, onRemove, onPin, onOpenWeb, onOpenView, onFixA11y, onReport, model, queued, onUnqueue, compacting }) {
   const end = useRef(null);
   const box = useRef(null);
   // Keep the newest text in view, unless the student scrolled up to read.
@@ -2754,7 +2756,7 @@ function Chat({ items, busy, onShowChanges, changed, scrollTick, fileTick, resum
           </div>
         );
       })}
-      {busy && <Working toolRunning={items.some((it) => it.kind === "tool" && it.running)} />}
+      {(busy || compacting) && <Working compacting={compacting} toolRunning={items.some((it) => it.kind === "tool" && it.running)} />}
       {queued?.length > 0 && (
         <div className="queued">
           {queued.map((q, i) => <div key={i} className="msg user queued-msg">{q.startsWith(FILE_PREFIX) ? shortText(q) : q}</div>)}
@@ -2922,6 +2924,9 @@ function Item({ it, onShowChanges, changed, fileTick, widgets, onWidgetAnswer, o
         ) : (
           <div key={i} className="md" dangerouslySetInnerHTML={{ __html: marked.parse(b.text) }} />
         ),
+      )}
+      {it.retry && (
+        <div className="notice info">{it.retry}{it.retryError && <details className="error-details"><summary>Details</summary><pre>{it.retryError}</pre></details>}</div>
       )}
       {it.error && (it.error === "Stopped." || !onReport ? <div className="notice error">{it.error}</div> : (
         <div className="notice-row">
@@ -3205,7 +3210,7 @@ const clock = (ms) => { const s = Math.max(0, Math.round(ms / 1000)); return `${
 const QUIET_MS = 20_000;
 const RETRY_MS = 120_000;
 export const RETRY_PROMPT = "Continue. Your last answer stopped before it was complete.";
-function Working({ toolRunning }) {
+function Working({ toolRunning, compacting }) {
   useTick();
   const [retrying, setRetrying] = useState(false);
   const now = Date.now();
@@ -3218,6 +3223,10 @@ function Working({ toolRunning }) {
     await api.command({ type: "prompt", message: RETRY_PROMPT });
     setRetrying(false);
   };
+  // A compaction sends no events. It is not a stall, so no warning and no Stop and Retry.
+  if (compacting) {
+    return <div className="working">Compacting the chat, so that it fits the model {clock(now - compacting.since)}<Dots /></div>;
+  }
   return (
     <div className="working">Working{activity.since ? ` ${clock(now - activity.since)}` : ""}<Dots />
       {quiet >= QUIET_MS && !toolRunning && <span className="working-quiet"> No data from the model for {clock(quiet)}. The model can be busy. To stop, use Stop. For details, use Help &gt; Diagnostics.</span>}
