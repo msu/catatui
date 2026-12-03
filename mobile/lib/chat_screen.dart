@@ -43,6 +43,7 @@ class _ChatScreenState extends State<ChatScreen> {
     'Explain a concept': 'Explain this concept from my class in simple words: ',
     'Help me debug code': 'Help me find the problem in this code:\n',
     'Quiz me': 'Quiz me on this subject, one question at a time: ',
+    'What can you do?': 'What can you help me with as a student? Give a short list.',
   };
 
   final _input = TextEditingController();
@@ -80,6 +81,7 @@ class _ChatScreenState extends State<ChatScreen> {
     super.initState();
     _lifecycle;
     _input.text = app.draft;
+    _draftSaved = app.draft;
     _input.addListener(_draftChanged);
     _shown = app.chat;
     app.addListener(_keepAwake);
@@ -91,15 +93,27 @@ class _ChatScreenState extends State<ChatScreen> {
   // there again when the student comes back to the chat.
   // The student reads further up while the answer comes: the text that they read stays in its place. The list
   // is in reverse (its place is a distance from the end), so without this the text moved up with each new line.
+  // The growth is the growth of the box of the answer. The length of the whole list is a guess of Flutter for
+  // the messages that are not on the screen, and it changes by more than the answer grew.
+  final _lastMessage = GlobalKey();
+  bool _holdWaits = false;
+  double? _lastHeight() {
+    final box = _lastMessage.currentContext?.findRenderObject();
+    return box is RenderBox && box.hasSize ? box.size.height : null;
+  }
+
   void _holdPlace() {
-    if (!app.busy || !_list.hasClients) return;
-    final position = _list.position;
-    final before = position.maxScrollExtent;
-    if (position.pixels < 40) return;
+    // One check for a frame: two pieces of text in one frame are one growth.
+    if (_holdWaits || !app.busy || !_list.hasClients || _list.position.pixels < 40) return;
+    final before = _lastHeight();
+    if (before == null) return;
+    _holdWaits = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!_list.hasClients) return;
-      final more = _list.position.maxScrollExtent - before;
-      if (more > 0) _list.position.correctBy(more);
+      _holdWaits = false;
+      final after = _lastHeight();
+      if (after == null || !_list.hasClients) return;
+      final more = after - before;
+      if (more > 0 && more < 2000) _list.position.correctBy(more);
     });
   }
 
@@ -117,12 +131,11 @@ class _ChatScreenState extends State<ChatScreen> {
     });
   }
 
-  final _drafts = <Chat, String>{};
   void _chatChanged() {
     if (identical(app.chat, _shown)) return;
-    _drafts[_shown] = _input.text;
+    app.setChatDraft(_shown, _input.text);
     _shown = app.chat;
-    _input.text = _drafts.remove(_shown) ?? '';
+    _input.text = _shown.draft ?? '';
   }
 
   // The screen stays on while an answer comes: when the phone locks, the answer stops. At most 5 minutes.
@@ -143,8 +156,13 @@ class _ChatScreenState extends State<ChatScreen> {
       }
     }
     _awakeLimit?.cancel();
-    if (_awake) _awakeLimit = Timer(const Duration(minutes: 5), () => WakelockPlus.disable().catchError((_) {}));
-    WakelockPlus.toggle(enable: _awake).catchError((_) {});
+    // Not off while the voice sheet is open: the conversation keeps the screen on.
+    if (_awake) {
+      _awakeLimit = Timer(const Duration(minutes: 5), () {
+        if (!_voiceOpen) WakelockPlus.disable().catchError((_) {});
+      });
+    }
+    WakelockPlus.toggle(enable: _awake || _voiceOpen).catchError((_) {});
   }
 
   @override
@@ -320,6 +338,7 @@ class _ChatScreenState extends State<ChatScreen> {
                             final m = messages[messages.length - 1 - i];
                             final waits = i == 0 && app.waitingForPlan;
                             return MessageView(
+                              key: i == 0 ? _lastMessage : null,
                               message: m,
                               thinking: app.busy && i == 0 && m.text.isEmpty && !waits,
                               complete: !(app.busy && i == 0),
@@ -328,7 +347,8 @@ class _ChatScreenState extends State<ChatScreen> {
                               onEdit: app.canAskAgain && identical(m, app.lastQuestion) ? () => _edit(m) : null,
                               // Also for a last question with no answer (the student went to another chat while
                               // CatChat was thinking): without this it had no way to ask again.
-                              onRegenerate: app.canAskAgain && i == 0 && (m.role == 'assistant' || !app.canRetry) ? app.askAgain : null,
+                              onRegenerate: app.canAskAgain && i == 0 && (m.role == 'assistant' || (!app.canRetry && app.error == null)) ? app.askAgain : null,
+                              onReport: m.role == 'assistant' ? () => showReportProblem(context, app, answer: true) : null,
                               onContinue: app.canContinue && i == 0 && m.role == 'assistant' ? app.continueAnswer : null,
                             );
                           },
@@ -427,7 +447,8 @@ class _ChatScreenState extends State<ChatScreen> {
               ),
               // Always there, not only at the first start: a wrong answer with no warning is the first complaint
               // about each assistant. Not on a phone on its side with the keyboard up: no room.
-              if (errorRoom >= 48)
+              // More room at a large text size: the line has two lines there.
+              if (errorRoom >= 100 * MediaQuery.textScalerOf(context).scale(1))
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
                   child: Text(
@@ -524,6 +545,7 @@ class MessageView extends StatelessWidget {
     this.onEdit,
     this.onRegenerate,
     this.onContinue,
+    this.onReport,
   });
   final Message message;
   final bool thinking;
@@ -537,6 +559,8 @@ class MessageView extends StatelessWidget {
   final VoidCallback? onRegenerate;
   // Not null: the answer stopped early and the app can ask the model to go on.
   final VoidCallback? onContinue;
+  // Opens Report a Problem for this answer.
+  final VoidCallback? onReport;
 
   @override
   Widget build(BuildContext context) {
@@ -558,8 +582,14 @@ class MessageView extends StatelessWidget {
               ),
             ),
           ),
-          if (onEdit != null) IconButton(onPressed: onEdit, tooltip: 'Edit question', iconSize: 18, icon: const Icon(Icons.edit_outlined)),
-          if (onRegenerate != null) IconButton(onPressed: onRegenerate, tooltip: 'Ask again', iconSize: 18, icon: const Icon(Icons.refresh)),
+          if (onEdit != null || onRegenerate != null)
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (onRegenerate != null) IconButton(onPressed: onRegenerate, tooltip: 'Ask again', iconSize: 18, icon: const Icon(Icons.refresh)),
+                if (onEdit != null) IconButton(onPressed: onEdit, tooltip: 'Edit question', iconSize: 18, icon: const Icon(Icons.edit_outlined)),
+              ],
+            ),
         ],
       );
     }
@@ -619,7 +649,7 @@ class MessageView extends StatelessWidget {
               AnswerSelection(
                 on: complete,
                 child: MarkdownBody(
-                  data: fixMath(fixTables(message.text)),
+                  data: fixMath(fixTables(fixBareNumbers(message.text))),
                   builders: {'pre': CodeBlockBuilder(), 'math': MathBuilder()},
                   inlineSyntaxes: [MathSyntax()],
                   // The app does not load a picture from a web address in an answer: it shows the address as a link.
@@ -682,14 +712,17 @@ class MessageView extends StatelessWidget {
                       onSelected: (action) {
                         if (action == 'markdown') {
                           copyText(context, message.text);
+                        } else if (action == 'report') {
+                          onReport?.call();
                         } else {
                           FocusManager.instance.primaryFocus?.unfocus();
                           Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => SelectTextScreen(text: toPlainText(message.text))));
                         }
                       },
-                      itemBuilder: (_) => const [
-                        PopupMenuItem(value: 'select', child: Text('Select Text')),
-                        PopupMenuItem(value: 'markdown', child: Text('Copy as Markdown')),
+                      itemBuilder: (_) => [
+                        const PopupMenuItem(value: 'select', child: Text('Select Text')),
+                        const PopupMenuItem(value: 'markdown', child: Text('Copy as Markdown')),
+                        if (onReport != null) const PopupMenuItem(value: 'report', child: Text('Report This Answer')),
                       ],
                     ),
                   if (onRegenerate != null) IconButton(onPressed: onRegenerate, tooltip: 'Regenerate answer', iconSize: 18, icon: const Icon(Icons.refresh)),
@@ -1016,7 +1049,8 @@ class _ChatDrawerState extends State<ChatDrawer> {
                     child: ListTile(
                       leading: c.pinned ? const Icon(Icons.push_pin, size: 18, semanticLabel: 'Pinned') : null,
                       minLeadingWidth: 18,
-                      title: Text(c.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+                      // Two lines at a large text size: on one line each title was its first word only.
+                      title: Text(c.title, maxLines: MediaQuery.textScalerOf(context).scale(1) > 1.3 ? 2 : 1, overflow: TextOverflow.ellipsis),
                       selected: identical(c, app.chat),
                       // The open chat: a tint too, not the colour of the text only.
                       selectedTileColor: theme.colorScheme.secondary.withValues(alpha: 0.15),
@@ -1031,7 +1065,8 @@ class _ChatDrawerState extends State<ChatDrawer> {
                           } else if (action == 'rename') {
                             final name = await showDialog<String>(
                               context: context,
-                              builder: (_) => RenameChatDialog(name: c.title),
+                              // The name, or the first title without its "..." at the end.
+                              builder: (_) => RenameChatDialog(name: c.name ?? c.title.replaceFirst(RegExp(r'\.\.\.$'), '')),
                             );
                             if (name != null) await app.renameChat(c, name);
                           } else if (action == 'pin') {

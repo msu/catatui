@@ -130,3 +130,8 @@ const signInHelp =
     '• Check that the date and the time of the phone are correct.\n'
     '• Update the Duo Mobile app, then try again.\n'
     '• Close the sign-in page and start again. A page that stays open for a long time stops.';
+
+// The first words that a new student reads.
+const signInIntro =
+    'Ask questions and get help with your classes from the AI models that MSU runs. '
+    'The sign-in opens the MSU page. At its end, tap "Create key": the key connects this phone to CatChat.';

@@ -9,6 +9,7 @@ import 'package:catai/auth.dart';
 import 'package:catai/chat_screen.dart';
 import 'package:catai/chats.dart';
 import 'package:catai/config.dart';
+import 'package:catai/markdown.dart';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -205,6 +206,37 @@ void main() {
     );
     await tester.tap(find.byTooltip('Ask again'));
     expect(taps, 1);
+  });
+
+  test('the text that was not sent in a chat that is not open is in its file; a sent question clears it', () async {
+    final app = await signedIn();
+    app.send('First question');
+    await idle(app);
+    final first = app.chat;
+    await app.setChatDraft(first, 'Half a follow-up');
+    expect((await store().list()).single.draft, 'Half a follow-up');
+    expect(first.updated, (await store().list()).single.updated);
+    app.send('The follow-up');
+    await idle(app);
+    expect(first.draft, isNull);
+    expect((await store().list()).single.draft, isNull);
+  });
+
+  test('a new chat is under the pinned chats in the list', () async {
+    final app = await signedIn();
+    app.send('Pinned question');
+    await idle(app);
+    await app.pinChat(app.chat, true);
+    app.newChat();
+    app.send('New question');
+    expect(app.chats.map((c) => c.title), ['Pinned question', 'New question']);
+    await idle(app);
+  });
+
+  test('an answer that is only a number with a point is not an empty list item', () {
+    expect(fixBareNumbers('51.'), r'51\.');
+    expect(fixBareNumbers('1. one\n2. two'), '1. one\n2. two');
+    expect(fixBareNumbers('The sum:\n51.\n```\n7.\n```'), 'The sum:\n51\\.\n```\n7.\n```');
   });
 
   test('the system prompt has the weekday and says what CatChat cannot know', () {

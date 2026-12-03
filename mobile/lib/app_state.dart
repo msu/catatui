@@ -250,6 +250,8 @@ class AppState extends ChangeNotifier {
 
   bool _secretsTooLate = false;
 
+  bool _signInStarted = false;
+
   Future<void> _loadSecrets() async {
     final saved = Credential.decode(await secrets.read('catchat'));
     final savedModel = await secrets.read('model');
@@ -258,7 +260,7 @@ class AppState extends ChangeNotifier {
       // The read was slow, not broken (a slow phone at a start): the sign-in screen with "could not read your
       // saved sign-in" is on the screen, and the key is there after all. The student is signed in, when they
       // did not sign in or get another message in the time between.
-      if (saved == null || credential != null || notice != savedSignInLost) return;
+      if (saved == null || credential != null || notice != savedSignInLost || _signInStarted) return;
       credential = saved;
       model = savedModel;
       todayOpen = open;
@@ -301,6 +303,9 @@ class AppState extends ChangeNotifier {
 
   // A new key for the same student keeps the chats. The chats of a different student go first.
   Future<void> signIn(Credential c) async {
+    // A slow read of the saved sign-in that ends from now on must not sign in the student of before.
+    _secretsTooLate = true;
+    _signInStarted = true;
     final owner = c.owner;
     if (owner != null) {
       final last = await secrets.read('owner');
@@ -414,6 +419,15 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  // The text in the message box of a chat that the student leaves. It is in the file of the chat, so it is
+  // there after the phone ends the app.
+  Future<void> setChatDraft(Chat c, String text) async {
+    final draft = text.trim().isEmpty ? null : text;
+    if (c.draft == draft) return;
+    c.draft = draft;
+    if (chats.contains(c)) await _save(c, touch: false);
+  }
+
   void openChat(Chat c) {
     stop(left: true);
     chat = c;
@@ -517,8 +531,14 @@ class AppState extends ChangeNotifier {
             if (_cameBack) _leftFront = false;
             _textCame();
           },
-          onError: (Object e) => _finish(e),
-          onDone: () => _finish(null),
+          onError: (Object e) {
+            if (more.isNotEmpty) answer.text = joinContinuation(base, more, done: true);
+            _finish(e);
+          },
+          onDone: () {
+            if (more.isNotEmpty) answer.text = joinContinuation(base, more, done: true);
+            _finish(null);
+          },
           cancelOnError: true,
         );
     return true;
@@ -553,12 +573,17 @@ class AppState extends ChangeNotifier {
     ];
     _replaced = null;
     final question = Message('user', text);
+    chat.draft = null;
     chat.messages.add(question);
     _question = question;
     _failed = null;
     final answer = Message('assistant', '', model: m);
     chat.messages.add(answer);
-    if (!chats.contains(chat)) chats.insert(0, chat);
+    // A new chat is the first of the list, after the pinned chats.
+    if (!chats.contains(chat)) {
+      chats.insert(0, chat);
+      chats.sort(Chat.order);
+    }
     _answerMessage = answer;
     _asked = Stopwatch()..start();
     _firstTextMs = null;

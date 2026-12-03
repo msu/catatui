@@ -202,6 +202,25 @@ The fake end points of the demo. Only in demo mode. See [mobile-demo.md](mobile-
   - A slow start showed "catai could not read your saved sign-in" and the sign-in screen, with the key still on the phone: the read took more than the 10 s that the start waits. Now a read that ends late signs the student in, when they did not sign in in the time between. A read that fails is as before.
   - The student reads further up while an answer comes: the text stays in its place (`_holdPlace`). The list is in reverse, so the text moved up with each new line.
   - Checked on the emulator after the fixes: Home 3 s after the start of a 1500-word answer, the service in the foreground, the answer complete 40 s later; the text held its place within a few pixels.
+- Voice: a question that was heard goes to CatChat after 1.5 s ("Sending... tap to add more", `VoiceTalk.pause`). A tap in that time adds more words to the question. The phone ends the listening at a short pause in the speech, and the app cannot set that time on Android.
+- The sign-in screen has "Check the Connection" (Diagnostics with no key), and two sentences on what the app is and what the tap does (`signInIntro`).
+- "Report This Answer" in the menu of an answer opens Report a Problem with a note for the answer, and with the chat in the report (the student can turn that off). Google Play asks for a way to report the output of an AI in the app. The report still has no place to go: `feedbackEmail` is empty.
+- iOS: `ITSAppUsesNonExemptEncryption` is false in `Info.plist` (the app uses only HTTPS of the system).
+- Fixes from the second review of the code, 2026-12-03:
+  - `_holdPlace` used the length of the whole list, which Flutter guesses for messages that are not on the screen: the text jumped by more than the answer grew. Now it uses the growth of the box of the last message, one time for each frame.
+  - `joinContinuation` deleted text of the answer that looked like a repeat: "end", "}", "</div>" or a table row after a complete line, a last "}" at the end of the answer, the next row of data. Now: after a complete line there is no short repeat; a short repeat must be a word; the "repeat is not complete yet" rule is only for the time while the text comes (`done`); a corrected repeat can lose only one or two marks, no letter and no digit. A new text that starts on a new line keeps its line break.
+  - The screen stays on while the voice sheet is open, also when an answer ends.
+  - Voice reads "a<b and c>d" and "List<String>" as text: only real HTML tags go.
+  - A slow read of the saved sign-in does not sign in the student of before when a new sign-in has started.
+  - No "Ask again" under an error that has no Try Again by design (the chat is too long).
+- Fixes from the device tests of round 7, 2026-12-03 (`tmp/coverage/2026-12-03-round7-android/`, `-ios/`):
+  - The text that was not sent in a chat is in the file of the chat (`draft`), so it is there after the phone ends the app, also for a chat that is not open. A sent question clears it. `draft.txt` is still the text of the open chat, also of a new chat with no file.
+  - A new chat is under the pinned chats in the list.
+  - The Rename dialog starts with the name, or the title without its "..." at the end.
+  - An answer that is only a number with a point ("51.") shows as text, not as an empty list item (`fixBareNumbers`).
+  - The line under the message box needs more room at a large text size: a phone on its side with the keyboard up and 200% text had a stripe of 8 pixels.
+  - At a large text size a chat title in the drawer has two lines. Ask again and Edit under a question are in one row.
+  - Tested and good on the emulator: Continue after a cut of the network, 3 of 3 (prose, a list of 60 items, 190 lines of code); a change of chat in an answer; the start with the same chat; Rename and Pin; the text that holds its place while an answer comes.
 
 ## Not Done
 
@@ -213,12 +232,22 @@ From the research of 2026-12-03 (`tmp/research/2026-12-03-round5-trust.md`), eac
 
 From the research of 2026-12-03 (`tmp/research/2026-12-03-round6-signin-voice.md`):
 
-- Voice: a short wait ("Sending... tap to add more") before a spoken question goes. Now a pause in the speech sends it.
 - Voice on an iPhone with the silent switch on: the answer may make no sound (no audio category is set). Not tested on a phone.
 - Voice: a language setting, and "permission denied" as a different message from "no speech recognition", with a button to the Settings of the phone.
-- Diagnostics from the sign-in screen, and a link to a status page when MSU names one.
+- A link to a status page when MSU names one.
+
+For a release in the stores (`tmp/research/2026-12-03-round7-release-firstrun.md`), each needs MSU:
+
+- A way for the reviewers of Apple and Google to sign in (a key for "Paste a key", if the API answers from outside the campus).
+- An address for the reports (`feedbackEmail`), and a link to a privacy policy in the app and in the store pages.
+- A written word that all models run at MSU: the notes of the models name OpenAI, Google and Alibaba.
+- The signing of the release (the Android release uses the debug key; the Xcode project has a personal team), a privacy manifest, the age rating, and the declaration of the foreground services.
+- Two models with the same tidy name ("org/llama-3-70b-AWQ" and "org/llama-3-70b") show the same name in the menu.
 
 From the device tests of 2026-12-03:
+
+- Voice on the iPhone simulator: one crash after End, in the start of the audio of the speech plugin (the simulator did not answer). End does not stop a start of the microphone that still runs. Needs a real iPhone.
+- At 200% text, a list number with two digits breaks into two lines.
 
 - The fit of a table for each table. Now one table with more than three columns makes each table of that answer scroll to the side. A table that scrolls has no fade at its edge.
 - Diagnostics in airplane mode on the Android emulator says "no web addresses", not "offline" (the emulator keeps a network interface). Not checked on a real phone.

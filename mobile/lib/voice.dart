@@ -1,3 +1,4 @@
+import 'dart:async';
 // Talk to CatChat: the student speaks, the app sends the words as a question, and reads the answer aloud. Then it
 // listens again, so it is a conversation. The words and answers are a normal chat on the screen.
 // The speech recognition and the voice are the phone's own. See src/md/features/mobile.md, "Voice".
@@ -123,8 +124,12 @@ final _emphasis = RegExp(r'(\*\*|__|\*|_|`|~~)');
 
 // The answer as text to read aloud: no markdown marks, and a short note for the parts that only the screen can show.
 final _address = RegExp(r'(https?://|www\.)[^\s)>\]]+');
-final _tag = RegExp(r'</?[A-Za-z][^<>\n]{0,80}>');
-final _emoji = RegExp(r'[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}\u{200D}]', unicode: true);
+// The tags that a model writes in an answer. Not each "<...>": "a<b and c>d" and "List<String>" are text.
+final _tag = RegExp(
+  r'''</?(br|p|div|span|b|i|u|em|strong|sub|sup|hr|li|ul|ol|code|pre|a|h[1-6]|table|tr|td|th|details|summary|img|mark|small)(\s+[A-Za-z-]+=("[^"\n]*"|'[^'\n]*'|[^\s<>]+))*\s*/?>''',
+  caseSensitive: false,
+);
+final _emoji = RegExp(r'[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}\u{200D}\u{20E3}]', unicode: true);
 
 String speakable(String answer) {
   var text = answer
@@ -138,7 +143,13 @@ String speakable(String answer) {
       .replaceAll(_tag, ' ')
       .replaceAll(_emoji, '');
   if (_tableLine.hasMatch(text)) text = '${text.replaceAll(_tableLine, '')} The table is on the screen.';
-  return text.replaceAll(_marks, '').replaceAll(_emphasis, '').replaceAll(RegExp(r'[ \t]+'), ' ').replaceAll(RegExp(r' ?\n\s*'), '\n').trim();
+  return text
+      .replaceAll(_marks, '')
+      .replaceAll(_emphasis, '')
+      .replaceAll(RegExp(r'[ \t]+'), ' ')
+      .replaceAllMapped(RegExp(r' ([.,;:!?])(?=\s|$)'), (m) => m[1]!)
+      .replaceAll(RegExp(r' ?\n\s*'), '\n')
+      .trim();
 }
 
 enum VoiceState {
@@ -147,6 +158,8 @@ enum VoiceState {
   // The microphone is off and waits for a tap.
   waiting,
   listening,
+  // The question was heard. It goes to CatChat after a short wait; a tap in that time adds more words.
+  sending,
   thinking,
   speaking,
 }
@@ -180,21 +193,32 @@ class VoiceTalk extends ChangeNotifier {
     await listen();
   }
 
-  Future<void> listen() async {
+  // The wait before a question that was heard goes to CatChat. The phone ends the listening at a short pause in
+  // the speech (on Android the app cannot set that time), and "cuts me off in the middle of a sentence" is the
+  // first complaint about each voice assistant. In the wait, a tap adds more words to the question.
+  static Duration pause = const Duration(milliseconds: 1500);
+  Timer? _sendTimer;
+  // The words of the question from before "add more".
+  String _before = '';
+
+  // more: the words that come are added to the question that was heard.
+  Future<void> listen({bool more = false}) async {
     // The sheet is closed: the microphone must not start again.
     if (_disposed) return;
     final turn = ++_turn;
-    heard = '';
+    _sendTimer?.cancel();
+    _before = more ? heard.trim() : '';
+    heard = _before;
     problem = null;
     _set(VoiceState.listening);
     await voice.listen(
       onWords: (words, done) {
         if (turn != _turn) return;
-        heard = words;
+        heard = _before.isEmpty ? words : '$_before ${words.trim()}'.trim();
         if (!done) return notifyListeners();
-        words.trim().isEmpty ? _wait(turn) : _ask(words);
+        heard.trim().isEmpty ? _wait(turn) : _hold(turn);
       },
-      heardNothing: () => _wait(turn),
+      heardNothing: () => _before.isEmpty ? _wait(turn) : _hold(turn),
       onProblem: (text) {
         if (turn != _turn) return;
         problem = text;
@@ -208,6 +232,18 @@ class VoiceTalk extends ChangeNotifier {
     _turn++;
     voice.stopListening();
     _set(VoiceState.waiting);
+  }
+
+  // The question is complete for the phone: wait a moment, then ask.
+  void _hold(int turn) {
+    if (turn != _turn) return;
+    if (pause == Duration.zero) return _ask(heard);
+    final held = ++_turn;
+    voice.stopListening();
+    _set(VoiceState.sending);
+    _sendTimer = Timer(pause, () {
+      if (held == _turn && !_disposed) _ask(heard);
+    });
   }
 
   void _ask(String words) {
@@ -249,6 +285,8 @@ class VoiceTalk extends ChangeNotifier {
         problem == null ? await listen() : await start();
       case VoiceState.listening:
         _wait(_turn);
+      case VoiceState.sending:
+        await listen(more: true);
       case VoiceState.thinking:
         final turn = ++_turn;
         await app.stop();
@@ -262,6 +300,7 @@ class VoiceTalk extends ChangeNotifier {
 
   Future<void> end() async {
     _turn++;
+    _sendTimer?.cancel();
     final was = state;
     state = VoiceState.off;
     if (!_disposed) notifyListeners();
@@ -274,6 +313,7 @@ class VoiceTalk extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _turn++;
+    _sendTimer?.cancel();
     voice.stopListening();
     voice.stopSpeaking();
     super.dispose();
@@ -314,6 +354,7 @@ class _VoiceSheetState extends State<VoiceSheet> {
         final state = _talk.state;
         final (title, icon, button) = switch (state) {
           VoiceState.listening => ('Listening...', Icons.mic, 'Stop listening'),
+          VoiceState.sending => ('Sending... tap to add more', Icons.add, 'Add more words'),
           VoiceState.thinking => ('Thinking...', Icons.stop, 'Stop and talk'),
           VoiceState.speaking => ('CatChat talks', Icons.stop, 'Stop and talk'),
           VoiceState.waiting || VoiceState.off => ('Tap the microphone to talk', Icons.mic_none, 'Talk'),

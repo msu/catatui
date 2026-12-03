@@ -64,11 +64,16 @@ String sse(String text) =>
     })}\ndata: [DONE]\n';
 
 void main() {
+  // No wait before a spoken question goes: the tests of the wait set it.
+  setUp(() => VoiceTalk.pause = Duration.zero);
+
   test('speakable: no web address, no HTML tag and no emoji is read aloud', () {
     expect(speakable('See https://www.montana.edu/library/hours.html for the hours.'), 'See a web address for the hours.');
     expect(speakable('Line one<br>line two 🎉'), 'Line one line two');
     expect(speakable('Read [the guide](https://www.montana.edu/guide).'), 'Read the guide.');
     expect(speakable('It costs 5 > 3 and a < b.'), 'It costs 5 > 3 and a < b.');
+    expect(speakable('If a<b and c>d then use List<String>.'), 'If a<b and c>d then use List<String>.');
+    expect(speakable('Step 1️⃣ is <b>first</b>.'), 'Step 1 is first.');
   });
 
   late Directory dir;
@@ -134,6 +139,38 @@ void main() {
     expect(speakable('Here:\n| A | B |\n|---|---|\n| 1 | 2 |\nEnd.'), 'Here:\nEnd. The table is on the screen.');
     expect(speakable('- one\n- two\n1. three'), 'one\ntwo\nthree');
     expect(speakable(r'It costs $5 and $10.'), r'It costs $5 and $10.');
+  });
+
+  test('a pause in the speech does not send the question at once: a tap adds more words', () async {
+    VoiceTalk.pause = const Duration(milliseconds: 80);
+    final app = await signedIn();
+    final talk = VoiceTalk(app, voice);
+    await talk.start();
+    voice.hear!('When does the library', true);
+    expect(talk.state, VoiceState.sending);
+    expect(requests, isEmpty);
+    // The student was not done: a tap, and the phone listens again. The first words stay.
+    await talk.tap();
+    expect(talk.state, VoiceState.listening);
+    expect(talk.heard, 'When does the library');
+    await Future<void>.delayed(const Duration(milliseconds: 120));
+    expect(requests, isEmpty);
+    voice.hear!('close on Sunday?', true);
+    expect(talk.heard, 'When does the library close on Sunday?');
+    expect(talk.state, VoiceState.sending);
+    // No tap: the question goes after the wait.
+    await until(() => talk.state == VoiceState.thinking || talk.state == VoiceState.speaking);
+    expect(app.chat.messages.first.text, 'When does the library close on Sunday?');
+
+    // End in the wait: nothing is sent.
+    await until(() => talk.state == VoiceState.speaking);
+    voice.speaking!.complete();
+    await until(() => talk.state == VoiceState.listening);
+    voice.hear!('One more thing', true);
+    final sent = requests.length;
+    await talk.end();
+    await Future<void>.delayed(const Duration(milliseconds: 120));
+    expect(requests.length, sent);
   });
 
   test('a conversation: the words go to CatChat with the voice note, the answer is read aloud, then the phone listens again', () async {

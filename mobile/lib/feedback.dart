@@ -114,14 +114,20 @@ String phoneDetails() {
 
 Uri reportEmail(String report) => Uri.parse('mailto:$feedbackEmail?subject=${Uri.encodeComponent('catai problem report')}&body=${Uri.encodeComponent(report)}');
 
-Future<void> showReportProblem(BuildContext context, AppState app) => showDialog<void>(
+// answer: the report is about an answer of CatChat (wrong, harmful or offensive). The note starts with that, and
+// the chat goes with the report, when the student does not turn that off. Google Play asks for a way to report
+// the output of an AI in the app.
+const reportAnswerNote = 'This answer of CatChat is wrong, harmful or offensive: ';
+
+Future<void> showReportProblem(BuildContext context, AppState app, {bool answer = false}) => showDialog<void>(
   context: context,
-  builder: (_) => ReportProblemDialog(app: app),
+  builder: (_) => ReportProblemDialog(app: app, answer: answer),
 );
 
 class ReportProblemDialog extends StatefulWidget {
-  const ReportProblemDialog({super.key, required this.app, this.openEmail});
+  const ReportProblemDialog({super.key, required this.app, this.openEmail, this.answer = false});
   final AppState app;
+  final bool answer;
   // Opens the mail app with the report; false: the phone has no mail app. The tests set it.
   final Future<bool> Function(Uri mail)? openEmail;
 
@@ -130,8 +136,8 @@ class ReportProblemDialog extends StatefulWidget {
 }
 
 class _ReportProblemDialogState extends State<ReportProblemDialog> {
-  final _note = TextEditingController();
-  bool _withChat = false;
+  late final _note = TextEditingController(text: widget.answer ? reportAnswerNote : '');
+  late bool _withChat = widget.answer;
   bool _busy = false;
 
   AppState get app => widget.app;

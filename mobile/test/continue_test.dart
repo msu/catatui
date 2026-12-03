@@ -84,6 +84,31 @@ void main() {
       );
     });
 
+    test('text of the answer that looks like a repeat is not deleted (found by a review of the code)', () {
+      // After a complete line, the same characters are the next line.
+      expect(joinContinuation('```ruby\ndef a\n  if x\n    1\n  end\n', 'end\n```', done: true), '```ruby\ndef a\n  if x\n    1\n  end\nend\n```');
+      expect(
+        joinContinuation('```html\n<div>\n  <div>a</div>\n</div>\n', '</div>\n</body>', done: true),
+        '```html\n<div>\n  <div>a</div>\n</div>\n</div>\n</body>',
+      );
+      expect(
+        joinContinuation('| A | B | Out |\n|---|---|---|\n| 0 | 0 | 0 |\n', '| 0 | 1 | 0 |\n| 1 | 0 | 0 |', done: true),
+        '| A | B | Out |\n|---|---|---|\n| 0 | 0 | 0 |\n| 0 | 1 | 0 |\n| 1 | 0 | 0 |',
+      );
+      expect(
+        joinContinuation('```js\nfunction f() {\n  if (a) {\n    b();\n    }\n', '  }\n}', done: true),
+        '```js\nfunction f() {\n  if (a) {\n    b();\n    }\n  }\n}',
+      );
+      // A short last piece is text when the answer has ended; while it comes, it can be the start of a repeat.
+      expect(joinContinuation('```js\nfunction f() {\n  g();\n  }\n', '}', done: true), '```js\nfunction f() {\n  g();\n  }\n}');
+      // The next row of data is not a corrected repeat of the row before.
+      const sql = "```sql\nINSERT INTO pets (name, legs) VALUES ('Anna', 2);";
+      expect(
+        joinContinuation(sql, "\nINSERT INTO pets (name, legs) VALUES ('Anna', 3);", done: true),
+        "$sql\nINSERT INTO pets (name, legs) VALUES ('Anna', 3);",
+      );
+    });
+
     test('with no repeat the new text comes after the old text, with one space', () {
       expect(joinContinuation('The library is open', 'until midnight.'), 'The library is open until midnight.');
       expect(joinContinuation('The library is open ', 'until midnight.'), 'The library is open until midnight.');

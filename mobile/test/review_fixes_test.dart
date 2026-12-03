@@ -20,6 +20,9 @@ import 'app_state_test.dart' show MemorySecrets;
 import 'voice_test.dart' show FakeVoice;
 
 void main() {
+  // No wait before a spoken question goes: the tests of the wait set it.
+  setUp(() => VoiceTalk.pause = Duration.zero);
+
   late Directory dir;
   late int chatStatus;
   late Stream<List<int>> Function() chatBody;

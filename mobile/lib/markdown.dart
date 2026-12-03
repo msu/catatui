@@ -166,6 +166,22 @@ class ImageLink extends StatelessWidget {
   }
 }
 
+final _bareNumber = RegExp(r'^(\s*\d+)\.(\s*)$', multiLine: true);
+
+// An answer that is only a number with a point ("51.") is, for markdown, a list item with no text: the screen
+// showed an empty item. The point gets a backslash, so the number shows as text. A line in a code block does not change.
+String fixBareNumbers(String text) {
+  if (!_bareNumber.hasMatch(text)) return text;
+  var fence = false;
+  return text
+      .split('\n')
+      .map((line) {
+        if (_fence.hasMatch(line)) fence = !fence;
+        return fence ? line : line.replaceFirstMapped(_bareNumber, (m) => '${m[1]}\\.${m[2]}');
+      })
+      .join('\n');
+}
+
 final _blockStart = RegExp(r'^\s*(\$\$|\\\[)');
 
 // Puts an empty line before and after each block formula ($$...$$ or \[...\] that starts a line), so each one is a

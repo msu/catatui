@@ -55,7 +55,8 @@ int _overlap(String old, String more) {
 // - The model repeats the end of the old text first (the app asked for that): the repeat goes.
 // - The model starts the answer again: the new text is the answer, when it is not much shorter than the old one.
 // - The old text is inside a code block and the new text opens the block again: the second opening goes.
-String joinContinuation(String old, String more) {
+// done: the new text is complete (the answer ended). While it still comes, a start of the repeat shows nothing.
+String joinContinuation(String old, String more, {bool done = false}) {
   var next = more.replaceFirst(RegExp(r'^\s*\n'), '');
   if (next.trim().isEmpty) return old;
   if (startsAgain(old, next)) return next.length >= old.length * 0.8 ? next : old;
@@ -66,35 +67,56 @@ String joinContinuation(String old, String more) {
   // The quotes that the model can put around the repeated ending.
   final bare = next.replaceFirst(RegExp('^["“”\']+'), '');
   final tail = old.trimRight();
+  final anchor = continueAnchor(old);
   final quoted = bare.length != next.length;
+  // The old text stopped in a line. After a complete line, the same characters at the start of the new text are
+  // more often the next line of the answer ("end", "}", "</div>", a table row) than a repeat.
+  final inLine = !old.endsWith('\n');
   for (final (candidate, wasQuoted) in [(next, false), (bare, quoted), (next.trimLeft(), false), (bare.trimLeft(), quoted)]) {
     // The repeat is not complete yet (the text still comes): nothing new to show. Without this, the start of
-    // the repeat showed a second time after the old text.
-    if (candidate.isNotEmpty && candidate.length < 60 && (tail.endsWith(candidate) || continueAnchor(old).startsWith(candidate))) return old;
+    // the repeat showed a second time after the old text. Not at the end of the answer: a short last piece
+    // ("}") is text of the answer.
+    if (!done && candidate.isNotEmpty && candidate.length < 60 && (tail.endsWith(candidate) || anchor.startsWith(candidate))) return old;
     final k = _overlap(tail, candidate);
-    // Three characters are enough: the app asked for the repeat. A model in a code block repeats the last word only.
-    if (k >= 3 || (k > 0 && k == continueAnchor(old).length)) {
+    if (k == 0) continue;
+    final same = candidate.substring(0, k);
+    final letters = _letter.allMatches(same).length;
+    final start = tail.length - k;
+    final atWord = start == 0 || !_letter.hasMatch(tail[start - 1]) || !_letter.hasMatch(same[0]);
+    // A repeat is: all of the 60 characters that the app named; or eight characters and more with words in
+    // them; or, when the old text stopped in a line, a last word of three letters and more (a model in a code
+    // block repeats the last word only).
+    final repeat = k == anchor.length || (k >= 8 && letters >= 4) || (inLine && k >= 3 && letters >= 3 && atWord);
+    if (repeat) {
       final rest = candidate.substring(k);
       // The quote that closes the repeat goes only when the model opened one. A quote of the answer stays.
       return tail + (wasQuoted ? rest.replaceFirst(RegExp('^["“”\']+(?=[\\s.,;:!?]|\$)'), '') : rest);
     }
   }
   // The model repeats a part of the old end, but not from the start of the 60 characters, or it corrects the
-  // last characters ("legislature," is "legislature in Helena"). The start of the new text is in the old end:
-  // the old text up to that place, then the new text.
-  for (final candidate in [next.trimLeft(), bare.trimLeft()]) {
-    if (candidate.length < 12) continue;
-    final from = tail.length > 200 ? tail.length - 200 : 0;
-    final at = tail.indexOf(candidate.substring(0, 12), from);
-    if (at < 0) continue;
-    var same = 0;
-    while (at + same < tail.length && same < candidate.length && tail.codeUnitAt(at + same) == candidate.codeUnitAt(same)) {
-      same++;
+  // last marks ("legislature," is "legislature in Helena"). The start of the new text is in the 60 characters:
+  // the old text up to that place, then the new text. Only marks of the old end can be lost: a letter or a
+  // digit there says that the new text is another line (the next row of a list of data), not a repeat.
+  if (inLine) {
+    for (final candidate in [next.trimLeft(), bare.trimLeft()]) {
+      if (candidate.length < 12) continue;
+      final at = tail.indexOf(candidate.substring(0, 12), tail.length > anchor.length ? tail.length - anchor.length : 0);
+      if (at < 0) continue;
+      var same = 0;
+      while (at + same < tail.length && same < candidate.length && tail.codeUnitAt(at + same) == candidate.codeUnitAt(same)) {
+        same++;
+      }
+      final lost = tail.substring(at + same);
+      if (lost.length <= 2 && !_letter.hasMatch(lost)) return tail.substring(0, at) + candidate;
     }
-    // At most three characters of the old end are not in the repeat.
-    if (tail.length - at - same <= 3) return tail.substring(0, at) + candidate;
   }
-  if (old.endsWith('\n') || insideCodeBlock(old)) return old + next;
+  if (!inLine) return old + next;
+  // The new text starts on a new line: the old text stopped at the end of a line, with no line break yet.
+  if (_lineBreak.hasMatch(more)) return '$old\n$next';
+  if (insideCodeBlock(old)) return old + next;
   final glue = old.endsWith(' ') || next.startsWith(' ') || next.startsWith('\n') ? '' : ' ';
   return old + glue + next;
 }
+
+final _letter = RegExp(r'[A-Za-z0-9]');
+final _lineBreak = RegExp(r'^[ \t]*\n');

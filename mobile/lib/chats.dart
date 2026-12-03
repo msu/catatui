@@ -44,6 +44,9 @@ class Chat {
   // A pinned chat stays at the top of the list.
   bool pinned;
 
+  // The text in the message box of this chat that was not sent.
+  String? draft;
+
   // The order of the list: the pinned chats first, then the newest first.
   static int order(Chat a, Chat b) => a.pinned != b.pinned ? (a.pinned ? -1 : 1) : b.updated.compareTo(a.updated);
 
@@ -80,6 +83,7 @@ class Chat {
     'id': id,
     'updated': updated.toIso8601String(),
     'name': ?name,
+    if (draft != null && draft!.trim().isNotEmpty) 'draft': draft,
     if (pinned) 'pinned': true,
     'messages': [
       for (final m in messages)
@@ -107,7 +111,7 @@ class Chat {
             model: m['model'] as String?,
           ),
       ],
-    );
+    )..draft = j['draft'] as String?;
   }
 }
 

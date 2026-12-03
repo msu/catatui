@@ -13,6 +13,7 @@ import 'app_state.dart';
 import 'auth.dart';
 import 'feedback.dart';
 import 'config.dart';
+import 'settings_screen.dart';
 import 'sign_in_keep_alive.dart';
 
 const networkNote = 'The sign-in pages work only on the MSU network. If a page does not load, connect to the MSU VPN.';
@@ -116,6 +117,8 @@ class _SignInScreenState extends State<SignInScreen> {
                   Text('CatChat for Montana State University', textAlign: TextAlign.center, style: theme.textTheme.bodyMedium),
                   const SizedBox(height: 32),
                   if (note != null) ...[Text(note, textAlign: TextAlign.center, style: theme.textTheme.bodyLarge), const SizedBox(height: 16)],
+                  // What the app is, and what the tap does: the page of MSU with "Create key" came with no warning.
+                  if (!widget.renewing) ...[Text(signInIntro, textAlign: TextAlign.center, style: theme.textTheme.bodyMedium), const SizedBox(height: 16)],
                   FilledButton(
                     onPressed: _busy ? null : () => _run(_sso),
                     child: const Padding(padding: EdgeInsets.all(12), child: Text('Sign in with your MSU account')),
@@ -149,6 +152,15 @@ class _SignInScreenState extends State<SignInScreen> {
                     expandedCrossAxisAlignment: CrossAxisAlignment.start,
                     children: [Text(signInHelp)],
                   ),
+                  // The checks say if the phone reaches CatChat at all, before the student tries again.
+                  if (!widget.renewing)
+                    Center(
+                      child: TextButton.icon(
+                        onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => DiagnosticsScreen(app: widget.app))),
+                        icon: const Icon(Icons.network_check),
+                        label: const Text('Check the Connection'),
+                      ),
+                    ),
                   // A sign-in that does not work is the first problem a student can have.
                   Center(
                     child: TextButton.icon(
