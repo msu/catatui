@@ -12,6 +12,7 @@ import 'package:speech_to_text/speech_to_text.dart';
 
 import 'app_state.dart';
 import 'config.dart';
+import 'markdown.dart' show stripThinking;
 
 // The microphone and the voice of the phone. The tests use a fake one.
 abstract class Voice {
@@ -124,23 +125,25 @@ final _emphasis = RegExp(r'(\*\*|__|\*|_|`|~~)');
 
 // The answer as text to read aloud: no markdown marks, and a short note for the parts that only the screen can show.
 final _address = RegExp(r'(https?://|www\.)[^\s)>\]]+');
+// The tags that a model writes in an answer. A tag of one letter after a word is a type ("Box<B>"), not a tag.
 // The tags that a model writes in an answer. Not each "<...>": "a<b and c>d" and "List<String>" are text.
 final _tag = RegExp(
-  r'''</?(br|p|div|span|b|i|u|em|strong|sub|sup|hr|li|ul|ol|code|pre|a|h[1-6]|table|tr|td|th|details|summary|img|mark|small)(\s+[A-Za-z-]+=("[^"\n]*"|'[^'\n]*'|[^\s<>]+))*\s*/?>''',
+  r'''(?:(?<![A-Za-z0-9])<(?:a|b|i|u|p)|</(?:a|b|i|u|p)|</?(?:br|div|span|em|strong|sub|sup|hr|li|ul|ol|code|pre|h[1-6]|table|tr|td|th|details|summary|img|mark|small))(\s+[A-Za-z-]+=("[^"\n]*"|'[^'\n]*'|[^\s<>]+))*\s*/?>''',
   caseSensitive: false,
 );
 final _emoji = RegExp(r'[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}\u{200D}\u{20E3}]', unicode: true);
 
 String speakable(String answer) {
-  var text = answer
+  var text = stripThinking(answer)
       .replaceAll(_codeBlock, ' The code is on the screen. ')
       .replaceAll(_blockMath, ' The formula is on the screen. ')
       .replaceAll(_lineMath, ' a formula ')
       .replaceAll(_picture, ' ')
       .replaceAllMapped(_link, (m) => m[1]!)
       // A voice that reads "h t t p s colon slash slash" is a common complaint. The address is on the screen.
-      .replaceAll(_address, ' a web address ')
+      // The tags first: an address in a tag (<a href="...">) goes with the tag.
       .replaceAll(_tag, ' ')
+      .replaceAll(_address, ' a web address ')
       .replaceAll(_emoji, '');
   if (_tableLine.hasMatch(text)) text = '${text.replaceAll(_tableLine, '')} The table is on the screen.';
   return text

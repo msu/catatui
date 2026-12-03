@@ -236,7 +236,9 @@ void main() {
   test('an answer that is only a number with a point is not an empty list item', () {
     expect(fixBareNumbers('51.'), r'51\.');
     expect(fixBareNumbers('1. one\n2. two'), '1. one\n2. two');
-    expect(fixBareNumbers('The sum:\n51.\n```\n7.\n```'), 'The sum:\n51\\.\n```\n7.\n```');
+    // A number alone in a line of a longer text is a list item that still comes.
+    expect(fixBareNumbers('1. First item\n2.'), '1. First item\n2.');
+    expect(fixBareNumbers('1.\n   Text'), '1.\n   Text');
   });
 
   test('the system prompt has the weekday and says what CatChat cannot know', () {

@@ -74,6 +74,8 @@ void main() {
     expect(speakable('It costs 5 > 3 and a < b.'), 'It costs 5 > 3 and a < b.');
     expect(speakable('If a<b and c>d then use List<String>.'), 'If a<b and c>d then use List<String>.');
     expect(speakable('Step 1️⃣ is <b>first</b>.'), 'Step 1 is first.');
+    expect(speakable('See <a href="https://www.montana.edu">the page</a> now.'), 'See the page now.');
+    expect(speakable('A Functor<A> maps a Box<B> and an Iterator<I>.'), 'A Functor<A> maps a Box<B> and an Iterator<I>.');
   });
 
   late Directory dir;

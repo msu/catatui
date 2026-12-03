@@ -267,7 +267,9 @@ void main() {
     await d.testModel();
     expect(d.modelAnswers.state, CheckState.fail);
     expect(d.modelAnswers.text, 'Qwen 3.8 gave an error. Select another model, or try later.');
-    expect(d.modelAnswers.detail, contains('No deployments available'));
+    // The text of the server is not in the detail (the detail goes into a report): only the kind of the error.
+    expect(d.modelAnswers.detail, isNot(contains('No deployments available')));
+    expect(d.modelAnswers.detail, contains('HTTP 503'));
     expect(d.verdict.$1, CheckState.fail);
   });
 

@@ -229,6 +229,19 @@ class AppState extends ChangeNotifier {
       } else {
         final newest = chats.isEmpty ? null : chats.reduce((a, b) => a.updated.isAfter(b.updated) ? a : b);
         if (newest != null && DateTime.now().difference(newest.updated).abs() < reopenWithin) chat = newest;
+        // A later start is a new chat. The text that was not sent is of the chat that was open: it goes to
+        // that chat, not to the new chat.
+        if (open != null && open.id.isNotEmpty && draft.trim().isNotEmpty && !identical(chat, newest)) {
+          for (final c in chats) {
+            if (c.id != open.id) continue;
+            c.draft = draft;
+            draft = '';
+            await _save(c, touch: false);
+            try {
+              await store.saveDraft('');
+            } catch (_) {}
+          }
+        }
       }
     }
     try {
@@ -389,6 +402,14 @@ class AppState extends ChangeNotifier {
     chat = Chat.create();
     error = null;
     notifyListeners();
+    _noteOpen();
+  }
+
+  // The open chat is noted at each change, not only when the app leaves the front: the phone can end the app
+  // with no warning, and the next start opens this chat with its text.
+  void _noteOpen() {
+    if (credential == null) return;
+    store.saveOpen(chats.contains(chat) ? chat.id : '').catchError((_) {});
   }
 
   // The name of a chat. An empty name gives the chat its first title again (the start of the first message).
@@ -433,6 +454,7 @@ class AppState extends ChangeNotifier {
     chat = c;
     error = null;
     notifyListeners();
+    _noteOpen();
   }
 
   // The chat leaves the list first: _finish saves only a chat that is in the list, so a chat that was
@@ -494,6 +516,10 @@ class AppState extends ChangeNotifier {
 
   // Asks the model to go on with the last answer, and joins the new text to the part that is there.
   // The part that is there stays when the new request fails.
+  // Continue was asked and no new text is on the screen yet. The model repeats the end of the old text first,
+  // which the app does not show: without a sign, the screen showed only the Stop button for 15 to 20 seconds.
+  bool continuing = false;
+
   bool continueAnswer() {
     final answer = _lastAnswer;
     final c = credential;
@@ -506,6 +532,7 @@ class AppState extends ChangeNotifier {
       {'role': 'user', 'content': continueRequest(base)},
     ];
     _continued[answer] = (_continued[answer] ?? 0) + 1;
+    continuing = true;
     error = null;
     _question = null;
     _failed = null;
@@ -527,6 +554,7 @@ class AppState extends ChangeNotifier {
             if (event is! TextEvent) return;
             more += event.text;
             answer.text = joinContinuation(base, more);
+            if (answer.text != base) continuing = false;
             _firstTextMs ??= _asked?.elapsedMilliseconds;
             if (_cameBack) _leftFront = false;
             _textCame();
@@ -583,6 +611,7 @@ class AppState extends ChangeNotifier {
     if (!chats.contains(chat)) {
       chats.insert(0, chat);
       chats.sort(Chat.order);
+      _noteOpen();
     }
     _answerMessage = answer;
     _asked = Stopwatch()..start();
@@ -695,6 +724,7 @@ class AppState extends ChangeNotifier {
     _textTimer?.cancel();
     _textTimer = null;
     _textWaits = false;
+    continuing = false;
     final answer = _answerMessage;
     final finished = chat;
     _logRequest(e, stopped: stopped, empty: answer != null && answer.text.isEmpty && answer.plan == null);
@@ -706,7 +736,8 @@ class AppState extends ChangeNotifier {
       } else if (e != null) {
         answer.cut = last?.timedOut == true ? 'timeout' : (_leftFront ? 'background' : 'error');
       } else {
-        answer.cut = last?.finishReason == 'length' ? 'length' : null;
+        // A stream that closed with no end mark is an answer that stopped early, also with no error.
+        answer.cut = last?.finishReason == 'length' ? 'length' : (last != null && !last.ended ? 'error' : null);
       }
     }
     _answer = null;

@@ -7,9 +7,11 @@
     <!-- The voice conversation: the phone turns the student's speech into text (speech_to_text). -->
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
     <!-- allowBackup false: a restored backup cannot open the saved CatChat key (flutter_secure_storage),
-         and the saved chats stay on this phone. -->
+         and the saved chats stay on this phone.
+         dataExtractionRules: Android 12 and later copies app files from phone to phone also with allowBackup false. -->
     <application
         android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:label="catai"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">

@@ -17,6 +17,13 @@ String delta(Map<String, dynamic> d) =>
     })}';
 
 void main() {
+  test('a line of the stream that is not an object has no text and is no error', () {
+    for (final line in ['data: 1', 'data: "ping"', 'data: null', 'data: {"choices":[1]}', 'data: {"choices":[{"delta":7}]}', ': keep-alive']) {
+      expect(deltaFrom(line), isNull, reason: line);
+    }
+    expect(deltaFrom('data: {"choices":[{"delta":{"content":"Hi"}}]}'), 'Hi');
+  });
+
   test('deltaFrom reads one line of the stream', () {
     expect(deltaFrom(delta({'content': 'Hi'})), 'Hi');
     expect(deltaFrom(delta({'role': 'assistant'})), isNull);

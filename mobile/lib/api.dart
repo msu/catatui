@@ -41,6 +41,9 @@ class RequestTrace {
   int lines = 0;
   // Why the model ended the answer: "stop", or "length" when it reached its limit.
   String? finishReason;
+  // The stream said that the answer is complete (a finish reason, or the [DONE] line). False after a stream
+  // that only closed: a proxy can close a stream in the middle of an answer with no error.
+  bool ended = false;
   bool timedOut = false;
 }
 
@@ -132,6 +135,7 @@ class CatChat {
                 wait();
                 trace?.lines++;
                 if (trace != null && line.contains('finish_reason')) trace.finishReason = _finishReason.firstMatch(line)?[1] ?? trace.finishReason;
+                if (trace != null && (trace.finishReason != null || line.contains('[DONE]'))) trace.ended = true;
                 try {
                   calls.add(line);
                   final part = deltaFrom(line);
@@ -241,7 +245,8 @@ class ToolCallParts {
     if (j is! Map<String, dynamic>) return;
     final choices = j['choices'];
     if (choices is! List || choices.isEmpty) return;
-    final delta = (choices.first as Map<String, dynamic>)['delta'];
+    final first = choices.first;
+    final delta = first is Map<String, dynamic> ? first['delta'] : null;
     final parts = delta is Map<String, dynamic> ? delta['tool_calls'] : null;
     if (parts is! List) return;
     for (var n = 0; n < parts.length; n++) {
@@ -281,12 +286,16 @@ String? deltaFrom(String line) {
   final data = line.substring(5).trim();
   if (data == '[DONE]') return '';
   try {
-    final j = jsonDecode(data) as Map<String, dynamic>;
+    // A line that is not an object ("data: 1", a ping) has no text. It must not end the answer with an error.
+    final j = jsonDecode(data);
+    if (j is! Map<String, dynamic>) return null;
     final error = j['error'];
     if (error != null) throw ApiError('CatChat error: ${error is Map ? error['message'] : error}');
-    final choices = j['choices'] as List<dynamic>?;
-    if (choices == null || choices.isEmpty) return null;
-    final content = ((choices.first as Map<String, dynamic>)['delta'] as Map<String, dynamic>?)?['content'];
+    final choices = j['choices'];
+    if (choices is! List || choices.isEmpty) return null;
+    final first = choices.first;
+    final delta = first is Map<String, dynamic> ? first['delta'] : null;
+    final content = delta is Map<String, dynamic> ? delta['content'] : null;
     return content is String && content.isNotEmpty ? content : null;
   } on FormatException {
     return null;

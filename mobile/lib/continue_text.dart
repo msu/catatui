@@ -60,23 +60,26 @@ String joinContinuation(String old, String more, {bool done = false}) {
   var next = more.replaceFirst(RegExp(r'^\s*\n'), '');
   if (next.trim().isEmpty) return old;
   if (startsAgain(old, next)) return next.length >= old.length * 0.8 ? next : old;
-  if (insideCodeBlock(old) && next.trimLeft().startsWith('```')) {
-    final end = next.indexOf('\n');
-    next = end < 0 ? '' : next.substring(end + 1);
-  }
-  // The quotes that the model can put around the repeated ending.
-  final bare = next.replaceFirst(RegExp('^["“”\']+'), '');
+  // A second opening of the code block has a language ("```python"). A "```" alone is the end of the block: it stays.
+  final fence = insideCodeBlock(old) ? RegExp(r'^\s*```[^\s`]+[^\n]*(\n|$)').firstMatch(next) : null;
+  if (fence != null) next = next.substring(fence.end);
+  // The quotes and the "..." that the model can put around the repeated ending.
+  final bare = next.replaceFirst(RegExp('^(?:["“”\']|\\.{3}|…)+'), '');
   final tail = old.trimRight();
   final anchor = continueAnchor(old);
   final quoted = bare.length != next.length;
   // The old text stopped in a line. After a complete line, the same characters at the start of the new text are
   // more often the next line of the answer ("end", "}", "</div>", a table row) than a repeat.
-  final inLine = !old.endsWith('\n');
+  // The same when the new text starts with a line break: the model went to a new line.
+  final inLine = !old.endsWith('\n') && !_lineBreak.hasMatch(more);
   for (final (candidate, wasQuoted) in [(next, false), (bare, quoted), (next.trimLeft(), false), (bare.trimLeft(), quoted)]) {
     // The repeat is not complete yet (the text still comes): nothing new to show. Without this, the start of
     // the repeat showed a second time after the old text. Not at the end of the answer: a short last piece
     // ("}") is text of the answer.
-    if (!done && candidate.isNotEmpty && candidate.length < 60 && (tail.endsWith(candidate) || anchor.startsWith(candidate))) return old;
+    // The start of the 60 characters and no more is a repeat that did not get to its end, also when the stream
+    // stopped there with an error.
+    if (candidate.isNotEmpty && candidate.length < 60 && anchor.startsWith(candidate)) return old;
+    if (!done && candidate.isNotEmpty && candidate.length < 60 && tail.endsWith(candidate)) return old;
     final k = _overlap(tail, candidate);
     if (k == 0) continue;
     final same = candidate.substring(0, k);
@@ -86,7 +89,7 @@ String joinContinuation(String old, String more, {bool done = false}) {
     // A repeat is: all of the 60 characters that the app named; or eight characters and more with words in
     // them; or, when the old text stopped in a line, a last word of three letters and more (a model in a code
     // block repeats the last word only).
-    final repeat = k == anchor.length || (k >= 8 && letters >= 4) || (inLine && k >= 3 && letters >= 3 && atWord);
+    final repeat = k == anchor.length || (inLine && k >= 8 && letters >= 4) || (inLine && k >= 3 && letters >= 3 && atWord);
     if (repeat) {
       final rest = candidate.substring(k);
       // The quote that closes the repeat goes only when the model opened one. A quote of the answer stays.
@@ -110,11 +113,17 @@ String joinContinuation(String old, String more, {bool done = false}) {
       if (lost.length <= 2 && !_letter.hasMatch(lost)) return tail.substring(0, at) + candidate;
     }
   }
-  if (!inLine) return old + next;
-  // The new text starts on a new line: the old text stopped at the end of a line, with no line break yet.
-  if (_lineBreak.hasMatch(more)) return '$old\n$next';
-  if (insideCodeBlock(old)) return old + next;
-  final glue = old.endsWith(' ') || next.startsWith(' ') || next.startsWith('\n') ? '' : ' ';
+  // No repeat: the new text comes after the old text as it is. The line breaks at the start of the new text
+  // stay (an empty line is a new paragraph), up to the two that the old text does not have at its end.
+  final breaks = RegExp(r'^\s*').firstMatch(more)![0]!.split('\n').length - 1;
+  final there = old.length - old.replaceFirst(RegExp(r'\n*$'), '').length;
+  final add = (breaks > 2 ? 2 : breaks) - there;
+  if (add > 0) return old + '\n' * add + next;
+  if (old.endsWith('\n') || insideCodeBlock(old)) return old + next;
+  // A new answer of a model starts with no space, and an answer most often stops at the end of a word: a space
+  // goes between two words. Not before a mark ("Helena" + ", and"). When the old text stopped in a word
+  // ("legis" + "lature") this is wrong; the app cannot know that.
+  final glue = old.endsWith(' ') || RegExp(r'''^[\s.,;:!?)\]}'"%]''').hasMatch(next) ? '' : ' ';
   return old + glue + next;
 }
 

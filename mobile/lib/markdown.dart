@@ -33,15 +33,14 @@ List<String> _cells(String line) {
 String fixTables(String text) {
   final lines = text.split('\n');
   final out = <String>[];
-  var inFence = false;
+  final fences = FenceTracker();
   bool isDivider(String l) => l.contains('|') && _divider.hasMatch(l);
   bool isBlank(String l) => l.trim().isEmpty;
 
   var i = 0;
   while (i < lines.length) {
     final line = lines[i];
-    if (_fence.hasMatch(line)) inFence = !inFence;
-    if (inFence || !line.contains('|') || isDivider(line)) {
+    if (fences.code(line) || !line.contains('|') || isDivider(line)) {
       out.add(line);
       i++;
       continue;
@@ -166,21 +165,12 @@ class ImageLink extends StatelessWidget {
   }
 }
 
-final _bareNumber = RegExp(r'^(\s*\d+)\.(\s*)$', multiLine: true);
+final _bareNumber = RegExp(r'^(\s*\d+)\.(\s*)$');
 
 // An answer that is only a number with a point ("51.") is, for markdown, a list item with no text: the screen
-// showed an empty item. The point gets a backslash, so the number shows as text. A line in a code block does not change.
-String fixBareNumbers(String text) {
-  if (!_bareNumber.hasMatch(text)) return text;
-  var fence = false;
-  return text
-      .split('\n')
-      .map((line) {
-        if (_fence.hasMatch(line)) fence = !fence;
-        return fence ? line : line.replaceFirstMapped(_bareNumber, (m) => '${m[1]}\\.${m[2]}');
-      })
-      .join('\n');
-}
+// showed an empty item. The point gets a backslash, so the number shows as text. Only when the number is the
+// whole answer: in a longer text a number alone in a line is the start of a list item that still comes.
+String fixBareNumbers(String text) => text.replaceFirstMapped(_bareNumber, (m) => '${m[1]}\\.${m[2]}');
 
 final _blockStart = RegExp(r'^\s*(\$\$|\\\[)');
 
@@ -190,12 +180,12 @@ String fixMath(String text) {
   if (!text.contains(r'$$') && !text.contains(r'\[')) return text;
   final lines = text.split('\n');
   final out = <String>[];
-  var fence = false;
+  final fences = FenceTracker();
   // Inside a formula that started in the middle of a line ("The energy is $$"): its end mark on a line of its
   // own is the end, not the start of a new formula.
   var open = false;
   for (var i = 0; i < lines.length; i++) {
-    if (_fence.hasMatch(lines[i])) fence = !fence;
+    final fence = fences.code(lines[i]);
     final marks = fence ? 0 : r'$$'.allMatches(lines[i]).length;
     if (open) {
       out.add(lines[i]);
@@ -218,14 +208,17 @@ String fixMath(String text) {
         end = j;
         break;
       }
-      if (j > i && (line.trim().isEmpty || _fence.hasMatch(line))) break;
+      // An empty line in the formula does not end it: models write one between the lines of a long formula.
+      if (j > i && _fence.hasMatch(line)) break;
     }
     if (end < 0) {
       out.add(lines[i]);
       continue;
     }
     if (out.isNotEmpty && out.last.trim().isNotEmpty) out.add('');
-    out.addAll(lines.sublist(i, end + 1));
+    // The formula is one line for markdown: an empty line in it, or a line that starts with "+ " or "- ", made
+    // markdown cut it into paragraphs and list items.
+    out.add(lines.sublist(i, end + 1).map((l) => l.trim()).where((l) => l.isNotEmpty).join(' '));
     if (end + 1 < lines.length && lines[end + 1].trim().isNotEmpty) out.add('');
     i = end;
   }
@@ -237,7 +230,8 @@ final _tag = RegExp(r'\\tag\*?\{([^{}]*)\}');
 // Math in an answer, as the models write it: $x^2$ and \(x^2\) in a line, $$...$$ and \[...\] on lines of their own.
 // A price is not math: "$5 and $10" has a space before the second $, and in "$5-$10" a digit comes after it.
 class MathSyntax extends md.InlineSyntax {
-  MathSyntax() : super(r'\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]|\\\(([\s\S]+?)\\\)|\$(?![\s$])([^$\n]*?[^\s$\\])\$(?!\d)');
+  // Not "arr\[0\]": a \[ after a letter is an escaped bracket, not a formula.
+  MathSyntax() : super(r'\$\$([\s\S]+?)\$\$|(?<![A-Za-z0-9_\]])\\\[([\s\S]+?)\\\]|\\\(([\s\S]+?)\\\)|\$(?![\s$])([^$\n]*?[^\s$\\])\$(?!\d)');
 
   @override
   bool onMatch(md.InlineParser parser, Match match) {
@@ -254,7 +248,7 @@ class MathBuilder extends MarkdownElementBuilder {
   @override
   Widget? visitElementAfterWithContext(BuildContext context, md.Element element, TextStyle? preferredStyle, TextStyle? parentStyle) {
     // The package has no \tag: the number of the equation goes at the end of the line.
-    final tex = element.textContent.replaceAllMapped(_tag, (m) => '\\qquad\\text{(${m[1]})}');
+    final tex = texForScreen(element.textContent).replaceAllMapped(_tag, (m) => '\\qquad\\text{(${m[1]})}');
     final display = element.attributes['display'] == 'true';
     final style = parentStyle ?? preferredStyle ?? Theme.of(context).textTheme.bodyLarge;
     final math = Math.tex(
@@ -301,9 +295,103 @@ Widget inlineFormula(String tex, Widget math) => Text.rich(
         alignment: PlaceholderAlignment.middle,
         child: Semantics(
           label: 'Formula: ${texAsSpeech(tex)}',
-          child: ExcludeSemantics(child: math),
+          // A formula that is wider than the screen scrolls to the side. It was cut at the edge.
+          child: ExcludeSemantics(
+            child: Builder(
+              builder: (context) => ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: (MediaQuery.sizeOf(context).width - 56).clamp(120, 2000).toDouble()),
+                child: SingleChildScrollView(scrollDirection: Axis.horizontal, child: math),
+              ),
+            ),
+          ),
         ),
       ),
     ],
   ),
 );
+
+final _texAlign = RegExp(r'\\(begin|end)\{(?:align|alignat|split|gather|multline|eqnarray|flalign)\*?\}');
+final _texDrop = RegExp(r'\\(?:begin|end)\{equation\*?\}|\\label\{[^{}]*\}|\\nonumber|\\notag');
+
+// The math package has no "align", "equation" or \label: a formula with them showed as raw TeX. "aligned" draws
+// the same lines.
+String texForScreen(String tex) => tex.replaceAllMapped(_texAlign, (m) => '\\${m[1]}{aligned}').replaceAll(_texDrop, '');
+
+final _fenceOpen = RegExp(r'^\s*(`{3,}|~{3,})');
+
+// Says for each line of a text, in order, if it is code (a fence line or a line in a code block). A block ends
+// with a fence of the same character and at least the same length: a ``` line in a ~~~ block is code.
+class FenceTracker {
+  String? _open;
+  bool code(String line) {
+    final m = _fenceOpen.firstMatch(line);
+    if (_open == null) {
+      _open = m?[1];
+      return _open != null;
+    }
+    if (m != null && m[1]![0] == _open![0] && m[1]!.length >= _open!.length && line.trim() == m[1]) _open = null;
+    return true;
+  }
+}
+
+final _think = RegExp(r'<think(?:ing)?>[\s\S]*?(?:</think(?:ing)?>\s*|$)', caseSensitive: false);
+final _thinkEnd = RegExp(r'</think(?:ing)?>\s*', caseSensitive: false);
+
+// Some open models send their reasoning in <think>...</think> before the answer. It is not a part of the answer.
+String stripThinking(String text) {
+  if (!text.contains('think')) return text;
+  var out = text.replaceAll(_think, '');
+  // A model can send only the end mark: the text before it is the reasoning.
+  final end = _thinkEnd.allMatches(out).lastOrNull;
+  if (end != null) out = out.substring(end.end);
+  return out;
+}
+
+final _br = RegExp(r'<br\s*/?>', caseSensitive: false);
+final _subSup = RegExp(r'<(sub|sup)>([^<>\n]{1,40})</\1>', caseSensitive: false);
+final _boldTag = RegExp(r'(?<![A-Za-z0-9])<(?:b|strong)>|</(?:b|strong)>', caseSensitive: false);
+final _italicTag = RegExp(r'(?<![A-Za-z0-9])<(?:i|em)>|</(?:i|em)>', caseSensitive: false);
+final _plainTag = RegExp(r'</?(?:span|details|summary|mark|small|div|center|font)(?:\s[^<>\n]{0,80})?>|(?<![A-Za-z0-9])<u>|</u>', caseSensitive: false);
+final _tilde = RegExp(r'(?<![~\\])~(?!~)');
+final _tightBold = RegExp(r'\*\*([^*\n]*[^\w\s*])\*\*(?=[A-Za-z0-9\u00C0-\uFFFF])');
+final _barePipe = RegExp(r'(?<!\\)\|');
+final _needsClean = RegExp(r'[<~]|\*\*|\|');
+
+// Repairs for what models write and markdown does not show well. Code does not change.
+// - <think> blocks go.
+// - <br> is a line break (a space in a table), <sub> and <sup> are plain text, <b> and <i> are markdown, and
+//   <span>, <details> and the like go: markdown shows HTML tags as text.
+// - One "~" is text ("~5 minutes"): markdown struck the text between two of them through.
+// - "**Note:**text" gets a space after the bold part: without one, markdown shows the stars.
+// - A "|" in code in a table row does not split the cell.
+String cleanAnswer(String text) {
+  text = stripThinking(text);
+  if (!_needsClean.hasMatch(text)) return text;
+  final fences = FenceTracker();
+  return text
+      .split('\n')
+      .map((line) {
+        if (fences.code(line) || !_needsClean.hasMatch(line)) return line;
+        final table = line.contains('|');
+        // The parts between ` marks, by turns text and code.
+        final parts = line.split('`');
+        for (var i = 0; i < parts.length; i++) {
+          if (i.isOdd) {
+            if (table) parts[i] = parts[i].replaceAll(_barePipe, r'\|');
+            continue;
+          }
+          var part = parts[i]
+              .replaceAll(_br, table ? ' ' : '  \n')
+              .replaceAllMapped(_subSup, (m) => m[1]!.toLowerCase() == 'sup' ? '^${m[2]}' : m[2]!)
+              .replaceAll(_boldTag, '**')
+              .replaceAll(_italicTag, '*')
+              .replaceAll(_plainTag, '')
+              .replaceAllMapped(_tightBold, (m) => '**${m[1]}** ');
+          // Not in a line with a formula: "~" is a space in TeX.
+          if (!line.contains(r'$') && !line.contains(r'\(')) part = part.replaceAll(_tilde, r'\~');
+          parts[i] = part;
+        }
+        return parts.join('`');
+      })
+      .join('\n');
+}

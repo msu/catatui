@@ -327,7 +327,13 @@ class Diagnostics extends ChangeNotifier {
             final text = e is Unauthorized
                 ? 'CatChat does not accept your key any more. Sign out, then sign in again.'
                 : '$name gave an error. Select another model, or try later.';
-            modelAnswers.set(CheckState.fail, text, '${e is ApiError ? e.message : e}\n${_traceDetail(trace)}');
+            // The kind of the error only: the text of the server can have the name of the key in it, and this
+            // detail goes into the report.
+            modelAnswers.set(
+              CheckState.fail,
+              text,
+              '${e is ApiError ? 'CatChat answered with an error${e.status == null ? '' : ' (HTTP ${e.status})'}.' : e.runtimeType}\n${_traceDetail(trace)}',
+            );
             done.complete();
           },
           onDone: () {

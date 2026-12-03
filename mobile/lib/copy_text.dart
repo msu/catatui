@@ -14,7 +14,7 @@ import 'markdown.dart';
 String toPlainText(String markdown) {
   final document = md.Document(extensionSet: md.ExtensionSet.gitHubFlavored, inlineSyntaxes: [MathSyntax()], encodeHtml: false);
   // The same repairs as the screen (fixTables, fixMath), so the copy has what the student sees.
-  final nodes = document.parse(fixMath(fixTables(markdown)));
+  final nodes = document.parse(fixMath(fixTables(cleanAnswer(markdown))));
   return _blocks(nodes, 0).trim();
 }
 

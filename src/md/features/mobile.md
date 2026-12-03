@@ -221,6 +221,30 @@ The fake end points of the demo. Only in demo mode. See [mobile-demo.md](mobile-
   - The line under the message box needs more room at a large text size: a phone on its side with the keyboard up and 200% text had a stripe of 8 pixels.
   - At a large text size a chat title in the drawer has two lines. Ask again and Edit under a question are in one row.
   - Tested and good on the emulator: Continue after a cut of the network, 3 of 3 (prose, a list of 60 items, 190 lines of code); a change of chat in an answer; the start with the same chat; Rename and Pin; the text that holds its place while an answer comes.
+- Round 8, 2026-12-03. From an audit of the older code:
+  - A stream that closes with no end mark (no finish reason and no DONE line) is an answer that stopped early, with Continue. A proxy can close a stream in the middle of an answer with no error.
+  - A line of the stream that is not an object (a ping, a number) has no text and is no error.
+  - The detail of a failed model test in Diagnostics has the kind of the error only. The text of the server can name the key, and the detail goes into the report. The sign-in errors show no text of the server.
+  - Android: `data_extraction_rules.xml` stops the copy of the chats to a new phone and to the cloud (Android 12 and later copies app files also with `allowBackup` false).
+  - The owner of a key is the part before "_catai-mobile", in lower case. An end date of a key as a number is read as seconds.
+- From the third review of the code:
+  - Continue: a "```" alone is the end of the code block and stays (only a second opening with a language goes). A new text that starts with a line break is a new line: no short repeat there, and after a complete line only a repeat of all 60 characters counts. The empty lines at the start of the new text stay (a new paragraph). No space before a mark. A half repeat at an error is not text of the answer.
+  - `fixBareNumbers` is only for an answer that is a number and a point and no more: in a list that still comes, "2." alone in a line is the next item.
+  - The text of a chat in its file is cleared when the chat opens (the message box and `draft.txt` have it then).
+  - Report This Answer names the start of the answer in the note.
+- From a test of about 100 odd answers on the answer view (`tmp/research/2026-12-03-round8-render-audit.md`; `cleanAnswer` in `lib/markdown.dart`, for the screen and for Copy):
+  - The reasoning of a model in a think block is not shown, not copied and not read aloud.
+  - HTML tags: a br tag is a line break, sub and sup are plain text, b and i are bold and italic, span and details and the like go. Before, they showed as text.
+  - One tilde is text ("~5 minutes"). Bold next to a mark with no space after it ("Note:" in bold, then text) gets a space, so markdown does not show the stars. A bar in code in a table row stays in its cell.
+  - A code block ends with a fence of its own kind and length (`FenceTracker`): the code in a block with four backticks or with tildes does not change.
+  - A formula block is one line for markdown (an empty line or a line that starts with a plus or a minus cut it). "align", "equation" and a label are drawn as "aligned" (`texForScreen`). An escaped bracket after a letter is no formula. A formula in a line that is wider than the screen scrolls to the side.
+  - A line break of the answer is a line break on the screen (`softLineBreak`). A table that follows an empty line gets its width from the repaired text. A link with no scheme opens as https, and a mail address opens the mail app.
+- From the device test of round 8 (`tmp/coverage/2026-12-03-round8/`):
+  - The open chat is noted at each change of chat (`open.txt`), not only when the app leaves the front. After the phone ended the app with no warning, the start was a new chat with the text of another chat in its message box. When a later start is a new chat, the text goes to the chat that was open.
+  - "Continuing..." shows after Continue until the first new text: the model repeats the old end first, which the app does not show, and the screen had only the Stop button for 15 to 20 seconds.
+  - A phone on its side with the keyboard up and 200% text has less height than the message box needs (`ShortBody`): the bottom of the body stays on the screen, with no stripe. Seen on the emulator before the fix; after it, checked by a widget test only.
+  - The text does not hold its place while the list still moves after a swipe (on the iPhone simulator the two fought, and the text crept).
+  - The title of a chat is cut at the end of a word.
 
 ## Not Done
 
@@ -243,6 +267,13 @@ For a release in the stores (`tmp/research/2026-12-03-round7-release-firstrun.md
 - A written word that all models run at MSU: the notes of the models name OpenAI, Google and Alibaba.
 - The signing of the release (the Android release uses the debug key; the Xcode project has a personal team), a privacy manifest, the age rating, and the declaration of the foreground services.
 - Two models with the same tidy name ("org/llama-3-70b-AWQ" and "org/llama-3-70b") show the same name in the menu.
+
+From the audits of 2026-12-03:
+
+- iOS: the chats are in the backup of the phone (no exclusion is set). A pasted key has no owner, so the app cannot tell a second student from the first.
+- The report is not shown in full before it leaves the phone; "Copy the saved reports" copies all of them.
+- Rendering: a footnote in a copy, a table with a zero-width space before it, 500 list items in one answer (each piece of text builds the whole answer again).
+- The space at a Continue join is a guess when the old text stopped in the middle of a word.
 
 From the device tests of 2026-12-03:
 

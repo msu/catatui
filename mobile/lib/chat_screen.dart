@@ -113,7 +113,9 @@ class _ChatScreenState extends State<ChatScreen> {
       final after = _lastHeight();
       if (after == null || !_list.hasClients) return;
       final more = after - before;
-      if (more > 0 && more < 2000) _list.position.correctBy(more);
+      // Not while the list moves by itself after a swipe (on an iPhone it moves for a long time): the two
+      // fight, and the text crept.
+      if (more > 0 && more < 2000 && !_list.position.isScrollingNotifier.value) _list.position.correctBy(more);
     });
   }
 
@@ -136,6 +138,9 @@ class _ChatScreenState extends State<ChatScreen> {
     app.setChatDraft(_shown, _input.text);
     _shown = app.chat;
     _input.text = _shown.draft ?? '';
+    // The text is in the message box now, and `draft.txt` has it. An old text in the file of the chat must not
+    // come back after the student changes or sends it.
+    app.setChatDraft(_shown, '');
   }
 
   // The screen stays on while an answer comes: when the phone locks, the answer stops. At most 5 minutes.
@@ -287,184 +292,210 @@ class _ChatScreenState extends State<ChatScreen> {
       body: SafeArea(
         child: ChatLayout(
           panel: ChatDrawer(app: app, onStart: _start, panel: true),
-          child: Column(
-            children: [
-              if (credential != null && credential.expiresSoon)
-                MaterialBanner(
-                  content: Text('Your CatChat key expires ${credential.expiresIn}.'),
-                  actions: [
-                    TextButton(
-                      onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => SignInScreen(app: app, renewing: true))),
-                      child: const Text('Get a New Key'),
-                    ),
-                  ],
-                ),
-              Expanded(
-                child: messages.isEmpty
-                    ? Center(
-                        // reverse: with the keyboard up, the bottom (the starter prompts) stays on the screen, and the logo scrolls off.
-                        child: SingleChildScrollView(
-                          reverse: true,
-                          padding: const EdgeInsets.all(16),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              if (app.demo) ...[
-                                TodayCard(tools: app.demoTools!, onAsk: _start, open: app.todayOpen, onOpen: app.setTodayOpen),
-                                const SizedBox(height: 16),
-                              ],
-                              // With the Today card there is no logo: the first screen is for the chat, not for the brand.
-                              if (!app.demo) Image.asset('assets/logo.png', height: 96, semanticLabel: 'catai logo'),
-                              if (!app.demo) const SizedBox(height: 12),
-                              Text('Ask CatChat a question.', style: theme.textTheme.titleMedium),
-                              if (app.demo) ...[const SizedBox(height: 6), Text('Demo: the student data is mock data.', style: theme.textTheme.bodySmall)],
-                              const SizedBox(height: 16),
-                              StarterChips(questions: app.demo ? demoQuestions : _starters, onStart: _start),
-                            ],
-                          ),
-                        ),
-                      )
-                    // The list is in reverse, so it stays at the bottom while the answer comes.
-                    // shrinkWrap and the top alignment put a short chat at the top of the screen.
-                    : Align(
-                        alignment: Alignment.topCenter,
-                        child: ListView.builder(
-                          controller: _list,
-                          reverse: true,
-                          shrinkWrap: true,
-                          padding: const EdgeInsets.all(12),
-                          itemCount: messages.length,
-                          itemBuilder: (_, i) {
-                            final m = messages[messages.length - 1 - i];
-                            final waits = i == 0 && app.waitingForPlan;
-                            return MessageView(
-                              key: i == 0 ? _lastMessage : null,
-                              message: m,
-                              thinking: app.busy && i == 0 && m.text.isEmpty && !waits,
-                              complete: !(app.busy && i == 0),
-                              onPlan: waits ? app.answerPlan : null,
-                              // The last question and the last answer only: a change there loses no later message.
-                              onEdit: app.canAskAgain && identical(m, app.lastQuestion) ? () => _edit(m) : null,
-                              // Also for a last question with no answer (the student went to another chat while
-                              // CatChat was thinking): without this it had no way to ask again.
-                              onRegenerate: app.canAskAgain && i == 0 && (m.role == 'assistant' || (!app.canRetry && app.error == null)) ? app.askAgain : null,
-                              onReport: m.role == 'assistant' ? () => showReportProblem(context, app, answer: true) : null,
-                              onContinue: app.canContinue && i == 0 && m.role == 'assistant' ? app.continueAnswer : null,
-                            );
-                          },
-                        ),
+          // ShortBody: a phone on its side with the keyboard up and large text has less height than the message
+          // box needs. Then the body has the height of the message box and its top is off the screen.
+          child: ShortBody(
+            least: 64 * MediaQuery.textScalerOf(context).scale(1) + 12,
+            child: Column(
+              children: [
+                if (credential != null && credential.expiresSoon)
+                  MaterialBanner(
+                    content: Text('Your CatChat key expires ${credential.expiresIn}.'),
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => SignInScreen(app: app, renewing: true))),
+                        child: const Text('Get a New Key'),
                       ),
-              ),
-              if (app.error != null && errorRoom >= 48)
-                ConstrainedBox(
-                  constraints: BoxConstraints(maxHeight: errorRoom),
-                  child: SingleChildScrollView(
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-                      // The text has the full width, and a limit on its height: at the largest text size a row with
-                      // the two buttons next to it left no room for the chat.
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          ConstrainedBox(
-                            constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.3),
-                            child: SingleChildScrollView(
-                              child: Semantics(
-                                liveRegion: true,
-                                child: Text(app.error!, style: TextStyle(color: theme.colorScheme.error)),
-                              ),
+                    ],
+                  ),
+                Expanded(
+                  child: messages.isEmpty
+                      ? Center(
+                          // reverse: with the keyboard up, the bottom (the starter prompts) stays on the screen, and the logo scrolls off.
+                          child: SingleChildScrollView(
+                            reverse: true,
+                            padding: const EdgeInsets.all(16),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (app.demo) ...[
+                                  TodayCard(tools: app.demoTools!, onAsk: _start, open: app.todayOpen, onOpen: app.setTodayOpen),
+                                  const SizedBox(height: 16),
+                                ],
+                                // With the Today card there is no logo: the first screen is for the chat, not for the brand.
+                                if (!app.demo) Image.asset('assets/logo.png', height: 96, semanticLabel: 'catai logo'),
+                                if (!app.demo) const SizedBox(height: 12),
+                                Text('Ask CatChat a question.', style: theme.textTheme.titleMedium),
+                                if (app.demo) ...[const SizedBox(height: 6), Text('Demo: the student data is mock data.', style: theme.textTheme.bodySmall)],
+                                const SizedBox(height: 16),
+                                StarterChips(questions: app.demo ? demoQuestions : _starters, onStart: _start),
+                              ],
                             ),
                           ),
-                          Wrap(
-                            crossAxisAlignment: WrapCrossAlignment.center,
-                            children: [
-                              if (app.canRetry) TextButton.icon(onPressed: app.retry, icon: const Icon(Icons.refresh), label: const Text('Try Again')),
-                              TextButton.icon(
-                                onPressed: () => showReportProblem(context, app),
-                                icon: const Icon(Icons.flag_outlined),
-                                label: const Text('Report'),
-                              ),
-                            ],
+                        )
+                      // The list is in reverse, so it stays at the bottom while the answer comes.
+                      // shrinkWrap and the top alignment put a short chat at the top of the screen.
+                      : Align(
+                          alignment: Alignment.topCenter,
+                          child: ListView.builder(
+                            controller: _list,
+                            reverse: true,
+                            shrinkWrap: true,
+                            padding: const EdgeInsets.all(12),
+                            itemCount: messages.length,
+                            itemBuilder: (_, i) {
+                              final m = messages[messages.length - 1 - i];
+                              final waits = i == 0 && app.waitingForPlan;
+                              return MessageView(
+                                key: i == 0 ? _lastMessage : null,
+                                message: m,
+                                thinking: app.busy && i == 0 && m.text.isEmpty && !waits,
+                                continuing: app.continuing && i == 0,
+                                complete: !(app.busy && i == 0),
+                                onPlan: waits ? app.answerPlan : null,
+                                // The last question and the last answer only: a change there loses no later message.
+                                onEdit: app.canAskAgain && identical(m, app.lastQuestion) ? () => _edit(m) : null,
+                                // Also for a last question with no answer (the student went to another chat while
+                                // CatChat was thinking): without this it had no way to ask again.
+                                onRegenerate: app.canAskAgain && i == 0 && (m.role == 'assistant' || (!app.canRetry && app.error == null))
+                                    ? app.askAgain
+                                    : null,
+                                onReport: m.role == 'assistant' ? () => showReportProblem(context, app, answer: m.text) : null,
+                                onContinue: app.canContinue && i == 0 && m.role == 'assistant' ? app.continueAnswer : null,
+                              );
+                            },
                           ),
-                        ],
-                      ),
-                    ),
-                  ),
+                        ),
                 ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(12, 4, 8, 8),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    Expanded(
-                      // Not a stop for the Tab key: the message box after it is.
-                      child: Focus(
-                        canRequestFocus: false,
-                        skipTraversal: true,
-                        onKeyEvent: _onKey,
-                        child: TextField(
-                          controller: _input,
-                          focusNode: _inputFocus,
-                          minLines: 1,
-                          maxLines: 6,
-                          textCapitalization: TextCapitalization.sentences,
-                          decoration: InputDecoration(
-                            hintText: 'Message CatChat',
-                            hintMaxLines: 1,
-                            filled: true,
-                            fillColor: theme.colorScheme.surfaceContainer,
-                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(24)),
-                            contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                          ),
+                if (app.error != null && errorRoom >= 48)
+                  ConstrainedBox(
+                    constraints: BoxConstraints(maxHeight: errorRoom),
+                    child: SingleChildScrollView(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                        // The text has the full width, and a limit on its height: at the largest text size a row with
+                        // the two buttons next to it left no room for the chat.
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            ConstrainedBox(
+                              constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.3),
+                              child: SingleChildScrollView(
+                                child: Semantics(
+                                  liveRegion: true,
+                                  child: Text(app.error!, style: TextStyle(color: theme.colorScheme.error)),
+                                ),
+                              ),
+                            ),
+                            Wrap(
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                if (app.canRetry) TextButton.icon(onPressed: app.retry, icon: const Icon(Icons.refresh), label: const Text('Try Again')),
+                                TextButton.icon(
+                                  onPressed: () => showReportProblem(context, app),
+                                  icon: const Icon(Icons.flag_outlined),
+                                  label: const Text('Report'),
+                                ),
+                              ],
+                            ),
+                          ],
                         ),
                       ),
                     ),
-                    const SizedBox(width: 4),
-                    if (!app.busy)
-                      IconButton(
-                        onPressed: () async {
-                          _noKeyboard();
-                          _voiceOpen = true;
-                          // The screen stays on for the conversation: when the phone locks, the microphone stops.
-                          WakelockPlus.enable().catchError((_) {});
-                          await showVoiceSheet(context, app);
-                          _voiceOpen = false;
-                          if (!_awake) WakelockPlus.disable().catchError((_) {});
-                        },
-                        tooltip: 'Talk to CatChat',
-                        icon: const Icon(Icons.mic_none),
-                      ),
-                    app.busy
-                        ? IconButton.filled(
-                            onPressed: _stop,
-                            tooltip: 'Stop',
-                            style: IconButton.styleFrom(backgroundColor: theme.colorScheme.error, foregroundColor: theme.colorScheme.onError),
-                            icon: const Icon(Icons.stop),
-                          )
-                        : IconButton.filled(onPressed: _send, tooltip: 'Send', icon: const Icon(Icons.arrow_upward)),
-                  ],
-                ),
-              ),
-              // Always there, not only at the first start: a wrong answer with no warning is the first complaint
-              // about each assistant. Not on a phone on its side with the keyboard up: no room.
-              // More room at a large text size: the line has two lines there.
-              if (errorRoom >= 100 * MediaQuery.textScalerOf(context).scale(1))
+                  ),
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
-                  child: Text(
-                    canBeWrong,
-                    textAlign: TextAlign.center,
-                    maxLines: 3,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                  padding: const EdgeInsets.fromLTRB(12, 4, 8, 8),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Expanded(
+                        // Not a stop for the Tab key: the message box after it is.
+                        child: Focus(
+                          canRequestFocus: false,
+                          skipTraversal: true,
+                          onKeyEvent: _onKey,
+                          child: TextField(
+                            controller: _input,
+                            focusNode: _inputFocus,
+                            minLines: 1,
+                            maxLines: 6,
+                            textCapitalization: TextCapitalization.sentences,
+                            decoration: InputDecoration(
+                              hintText: 'Message CatChat',
+                              hintMaxLines: 1,
+                              filled: true,
+                              fillColor: theme.colorScheme.surfaceContainer,
+                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(24)),
+                              contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      if (!app.busy)
+                        IconButton(
+                          onPressed: () async {
+                            _noKeyboard();
+                            _voiceOpen = true;
+                            // The screen stays on for the conversation: when the phone locks, the microphone stops.
+                            WakelockPlus.enable().catchError((_) {});
+                            await showVoiceSheet(context, app);
+                            _voiceOpen = false;
+                            if (!_awake) WakelockPlus.disable().catchError((_) {});
+                          },
+                          tooltip: 'Talk to CatChat',
+                          icon: const Icon(Icons.mic_none),
+                        ),
+                      app.busy
+                          ? IconButton.filled(
+                              onPressed: _stop,
+                              tooltip: 'Stop',
+                              style: IconButton.styleFrom(backgroundColor: theme.colorScheme.error, foregroundColor: theme.colorScheme.onError),
+                              icon: const Icon(Icons.stop),
+                            )
+                          : IconButton.filled(onPressed: _send, tooltip: 'Send', icon: const Icon(Icons.arrow_upward)),
+                    ],
                   ),
                 ),
-            ],
+                // Always there, not only at the first start: a wrong answer with no warning is the first complaint
+                // about each assistant. Not on a phone on its side with the keyboard up: no room.
+                // More room at a large text size: the line has two lines there.
+                if (errorRoom >= 100 * MediaQuery.textScalerOf(context).scale(1))
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+                    child: Text(
+                      canBeWrong,
+                      textAlign: TextAlign.center,
+                      maxLines: 3,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                    ),
+                  ),
+              ],
+            ),
           ),
         ),
       ),
     );
   }
+}
+
+// Gives its child at least [least] of height. With less room, the bottom of the child is on the screen and its
+// top is cut: no overflow stripe, and the message box stays.
+class ShortBody extends StatelessWidget {
+  const ShortBody({super.key, required this.least, required this.child});
+  final double least;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, box) {
+      if (!box.hasBoundedHeight || box.maxHeight >= least) return child;
+      return ClipRect(
+        child: OverflowBox(alignment: Alignment.bottomCenter, minHeight: least, maxHeight: least, child: child),
+      );
+    },
+  );
 }
 
 // The model menu. It follows the app state, so a model list that comes late shows in the open sheet.
@@ -540,6 +571,7 @@ class MessageView extends StatelessWidget {
     super.key,
     required this.message,
     this.thinking = false,
+    this.continuing = false,
     this.complete = true,
     this.onPlan,
     this.onEdit,
@@ -549,6 +581,8 @@ class MessageView extends StatelessWidget {
   });
   final Message message;
   final bool thinking;
+  // Continue was asked, and its first new text has not come.
+  final bool continuing;
   // False while the answer comes. A complete answer has a Copy button.
   final bool complete;
   // Not null while the plan card of this message waits for the student: true sends the plan to the advisor.
@@ -593,6 +627,8 @@ class MessageView extends StatelessWidget {
         ],
       );
     }
+    // The text for the screen, with the repairs.
+    final shown = fixMath(fixTables(fixBareNumbers(cleanAnswer(message.text))));
     // Demo mode: one row for each mock tool that the model called.
     final lookups = [
       for (final lookup in message.lookups)
@@ -649,15 +685,20 @@ class MessageView extends StatelessWidget {
               AnswerSelection(
                 on: complete,
                 child: MarkdownBody(
-                  data: fixMath(fixTables(fixBareNumbers(message.text))),
+                  data: shown,
+                  // A line break of the answer is a line break on the screen (an address, a verse, lines with "•").
+                  softLineBreak: true,
                   builders: {'pre': CodeBlockBuilder(), 'math': MathBuilder()},
                   inlineSyntaxes: [MathSyntax()],
                   // The app does not load a picture from a web address in an answer: it shows the address as a link.
                   // ignore: deprecated_member_use
                   imageBuilder: (uri, _, alt) => ImageLink(uri: uri, alt: alt),
                   onTapLink: (_, href, _) {
-                    final uri = href == null ? null : Uri.tryParse(href);
-                    if (uri != null && (uri.scheme == 'https' || uri.scheme == 'http')) launchUrl(uri, mode: LaunchMode.externalApplication);
+                    // "example.com/page" with no scheme is a web address. A mail address opens the mail app.
+                    final uri = href == null ? null : Uri.tryParse(RegExp(r'^[\w-]+(\.[\w-]+)+(/|$)').hasMatch(href) ? 'https://$href' : href);
+                    if (uri != null && (uri.scheme == 'https' || uri.scheme == 'http' || uri.scheme == 'mailto')) {
+                      launchUrl(uri, mode: LaunchMode.externalApplication);
+                    }
                   },
                   styleSheet: MarkdownStyleSheet.fromTheme(theme).copyWith(
                     p: theme.textTheme.bodyLarge,
@@ -669,12 +710,23 @@ class MessageView extends StatelessWidget {
                     // A wide table scrolls to the side.
                     // Up to three columns: the table fits the screen, with the text wrapped in the cells.
                     // More columns: each is as wide as its text, and the table scrolls to the side.
-                    tableColumnWidth: widestTable(message.text) <= 3 ? const FlexColumnWidth() : const IntrinsicColumnWidth(),
+                    tableColumnWidth: widestTable(shown) <= 3 ? const FlexColumnWidth() : const IntrinsicColumnWidth(),
                     tableCellsPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
                     tableBorder: TableBorder.all(color: theme.dividerColor),
                     tableHead: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.bold),
                     tableBody: theme.textTheme.bodyMedium,
                   ),
+                ),
+              ),
+            if (continuing)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Row(
+                  children: [
+                    const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)),
+                    const SizedBox(width: 10),
+                    Text('Continuing...', style: theme.textTheme.bodySmall),
+                  ],
                 ),
               ),
             // An answer that stopped before its end says so. A student must not take a half answer for a whole one.

@@ -119,15 +119,16 @@ Uri reportEmail(String report) => Uri.parse('mailto:$feedbackEmail?subject=${Uri
 // the output of an AI in the app.
 const reportAnswerNote = 'This answer of CatChat is wrong, harmful or offensive: ';
 
-Future<void> showReportProblem(BuildContext context, AppState app, {bool answer = false}) => showDialog<void>(
+Future<void> showReportProblem(BuildContext context, AppState app, {String? answer}) => showDialog<void>(
   context: context,
   builder: (_) => ReportProblemDialog(app: app, answer: answer),
 );
 
 class ReportProblemDialog extends StatefulWidget {
-  const ReportProblemDialog({super.key, required this.app, this.openEmail, this.answer = false});
+  const ReportProblemDialog({super.key, required this.app, this.openEmail, this.answer});
   final AppState app;
-  final bool answer;
+  // The text of the answer that the report is about. The note names its start, so the reader knows which one.
+  final String? answer;
   // Opens the mail app with the report; false: the phone has no mail app. The tests set it.
   final Future<bool> Function(Uri mail)? openEmail;
 
@@ -136,8 +137,14 @@ class ReportProblemDialog extends StatefulWidget {
 }
 
 class _ReportProblemDialogState extends State<ReportProblemDialog> {
-  late final _note = TextEditingController(text: widget.answer ? reportAnswerNote : '');
-  late bool _withChat = widget.answer;
+  late final _note = TextEditingController(text: widget.answer == null ? '' : '$reportAnswerNote"${_start(widget.answer!)}" ');
+  late bool _withChat = widget.answer != null;
+
+  static String _start(String answer) {
+    final line = answer.trim().replaceAll(RegExp(r'\s+'), ' ');
+    return line.length > 80 ? '${line.substring(0, 80)}...' : line;
+  }
+
   bool _busy = false;
 
   AppState get app => widget.app;

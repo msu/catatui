@@ -55,7 +55,10 @@ class Chat {
     if (name != null && name!.trim().isNotEmpty) return name!.trim();
     if (messages.isEmpty) return 'New Chat';
     final line = messages.first.text.trim().replaceAll(RegExp(r'\s+'), ' ');
-    return line.length > 50 ? '${line.substring(0, 50)}...' : line;
+    if (line.length <= 50) return line;
+    // Cut at the end of a word, when one ends in the last part.
+    final cut = line.lastIndexOf(' ', 50);
+    return '${line.substring(0, cut >= 30 ? cut : 50)}...';
   }
 
   // The chat has each of the words in a message (the title is the start of the first message). Upper and lower case are the same.

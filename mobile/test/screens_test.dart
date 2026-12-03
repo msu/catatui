@@ -142,7 +142,9 @@ void main() {
     await ask(tester, 'Who is the MSU mascot?');
     expect(find.text('Who is the MSU mascot?'), findsOneWidget);
     expect(find.text('Bobcats', findRichText: true), findsOneWidget);
-    expect(find.textContaining('<b>not bold</b>', findRichText: true), findsOneWidget);
+    // The tag of a model is not on the screen as text: <b> is bold, as the model meant it.
+    expect(find.textContaining('not bold', findRichText: true), findsOneWidget);
+    expect(find.textContaining('<b>', findRichText: true), findsNothing);
     // The table shows as a table, and the code block has its language and a Copy button.
     expect(find.byType(Table), findsOneWidget);
     expect(find.text('Bobcat Stadium', findRichText: true), findsOneWidget);

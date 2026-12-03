@@ -109,6 +109,34 @@ void main() {
       );
     });
 
+    test('more joins from the review of the code, 2026-12-03', () {
+      // The stream stops with an error in the middle of the repeat: the half repeat is not text of the answer.
+      const helena = 'The capital of Montana is Helena, and the legislature meets there every two years';
+      expect(joinContinuation(helena, continueAnchor(helena).substring(0, 24), done: true), helena);
+      // "```" alone is the end of the code block; "```py" is a second opening.
+      expect(joinContinuation('```py\nx = 1\n', '```\nDone.', done: true), '```py\nx = 1\n```\nDone.');
+      expect(joinContinuation('```py\nx = 1\n', '```py\ny = 2\n```', done: true), '```py\nx = 1\ny = 2\n```');
+      // The new text starts with a line break: the same word is the next line.
+      expect(joinContinuation('```ruby\ndef a\n  if x\n    1\n  end', '\nend\n```', done: true), '```ruby\ndef a\n  if x\n    1\n  end\nend\n```');
+      expect(joinContinuation('```js\nfoo()\nbar()', '\nbar()\nbaz()', done: true), '```js\nfoo()\nbar()\nbar()\nbaz()');
+      // After a complete line, lines that are the same as the lines before are text.
+      const json = '```json\n[\n  {\n    "enabled": true\n  },\n  {\n    "enabled": true\n';
+      expect(joinContinuation(json, '  },\n  {\n    "enabled": true\n  }\n]', done: true), '$json  },\n  {\n    "enabled": true\n  }\n]');
+      expect(
+        joinContinuation('| a | b |\n|---|---|\n| 10 | 10 |\n', '| 10 | 10 |\n| 20 | 20 |', done: true),
+        '| a | b |\n|---|---|\n| 10 | 10 |\n| 10 | 10 |\n| 20 | 20 |',
+      );
+      // An empty line is a new paragraph.
+      expect(joinContinuation('Paragraph one.', '\n\nParagraph two.', done: true), 'Paragraph one.\n\nParagraph two.');
+      expect(joinContinuation('Paragraph one.\n', '\n\nParagraph two.', done: true), 'Paragraph one.\n\nParagraph two.');
+      // No space that the model did not send.
+      expect(joinContinuation('The capital is Helena', ', and it is small.', done: true), 'The capital is Helena, and it is small.');
+      expect(joinContinuation('It is small.', 'The town has a cathedral.', done: true), 'It is small. The town has a cathedral.');
+      // "..." before the repeat.
+      const end = 'The second floor of the library is the quiet floor';
+      expect(joinContinuation(end, '...${continueAnchor(end)} for study.', done: true), '$end for study.');
+    });
+
     test('with no repeat the new text comes after the old text, with one space', () {
       expect(joinContinuation('The library is open', 'until midnight.'), 'The library is open until midnight.');
       expect(joinContinuation('The library is open ', 'until midnight.'), 'The library is open until midnight.');
@@ -200,6 +228,17 @@ void main() {
       final saved = (await store().list()).single.messages;
       expect(saved, hasLength(2));
       expect(saved.last.cut, isNull);
+    });
+
+    test('a stream that closes with no end mark is an answer that stopped early', () async {
+      final app = await signedIn();
+      // No finish reason and no [DONE]: a proxy closed the stream.
+      bodies.add(text('data: {"choices":[{"delta":{"content":"$long"}}]}\n'));
+      app.send('Where is the library?');
+      await idle(app);
+      expect(app.error, isNull);
+      expect(app.chat.messages.last.cut, 'error');
+      expect(app.canContinue, isTrue);
     });
 
     test('an answer with a normal end has no mark', () async {

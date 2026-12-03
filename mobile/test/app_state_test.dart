@@ -157,6 +157,10 @@ void main() {
     expect(app.chat.messages, isEmpty);
     expect(app.chats, isEmpty);
     expect(app.draft, 'Hi');
+    // The files change a short time after the screen does.
+    for (var i = 0; i < 100 && (await ChatStore(dir).list()).isNotEmpty; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
     expect(await ChatStore(dir).list(), isEmpty);
     expect(await ChatStore(dir).readDraft(), 'Hi');
   });
@@ -450,7 +454,9 @@ void main() {
 
   test('a long first message gives a short chat name', () {
     final chat = Chat.create()..messages.add(Message('user', 'word ' * 30));
-    expect(chat.title.length, 53);
+    // The name ends at the end of a word.
+    expect(chat.title, '${'word ' * 9}word...');
+    expect((Chat.create()..messages.add(Message('user', 'x' * 80))).title.length, 53);
     expect(Chat.create().title, 'New Chat');
     final copy = Chat.decode(chat.encode());
     expect([copy.id, copy.messages.single.text], [chat.id, chat.messages.single.text]);
