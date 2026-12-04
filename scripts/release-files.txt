@@ -8,7 +8,7 @@ package-lock.json
 README.md
 .gitignore
 bin
-src/catatui
+src/catchat
 skills
 themes
 assets/logo.png
