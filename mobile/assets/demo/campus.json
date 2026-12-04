@@ -1,0 +1,306 @@
+{
+  "mock_note": "MOCK DATA for a demo. The place names are real MSU places, but the hours, menus, times, prices and balances are sample values. Check montana.edu for the real ones.",
+  "today": "2026-11-03",
+  "dining": {
+    "halls": [
+      {
+        "name": "Miller Dining Commons",
+        "today": "7:00 AM-12:00 AM",
+        "week": "Mon-Thu 7:00 AM-12:00 AM, Fri 7:00 AM-8:00 PM, Sat 9:00 AM-8:00 PM, Sun 7:00 AM-10:00 PM",
+        "door_price": {
+          "breakfast": 12,
+          "lunch": 15,
+          "dinner": 16
+        },
+        "menu_today": {
+          "lunch": [
+            "Bison chili",
+            "Grilled chicken sandwich",
+            "Vegan burrito bowl (vegan)",
+            "Salad bar (vegetarian)"
+          ],
+          "dinner": [
+            "Roast turkey with potatoes",
+            "Vegetable stir-fry with tofu (vegan)",
+            "Cheese pizza (vegetarian)",
+            "Gluten-free pasta station (gluten-free)"
+          ]
+        }
+      },
+      {
+        "name": "Rendezvous Dining Pavilion",
+        "today": "7:00 AM-10:00 PM",
+        "week": "Mon-Fri 7:00 AM-10:00 PM, Sat 7:00 AM-7:00 PM, Sun 9:00 AM-8:00 PM",
+        "door_price": {
+          "breakfast": 12,
+          "lunch": 15,
+          "dinner": 16
+        },
+        "menu_today": {
+          "lunch": [
+            "Chicken tikka masala",
+            "Black bean burger (vegan)",
+            "Tomato soup and grilled cheese (vegetarian)"
+          ],
+          "dinner": [
+            "Beef tacos",
+            "Jackfruit tacos (vegan)",
+            "Baked salmon (gluten-free)"
+          ]
+        }
+      }
+    ],
+    "retail": [
+      {
+        "name": "Union Market",
+        "place": "Strand Union Building",
+        "today": "8:00 AM-3:00 PM"
+      },
+      {
+        "name": "SRO Espresso",
+        "place": "Strand Union Building",
+        "today": "7:00 AM-4:30 PM"
+      },
+      {
+        "name": "Norm's Cafe",
+        "place": "Norm Asbjornson Hall",
+        "today": "7:30 AM-7:00 PM"
+      },
+      {
+        "name": "Brewed Awakening",
+        "place": "Renne Library",
+        "today": "8:00 AM-8:00 PM"
+      }
+    ],
+    "my_meal_plan": {
+      "plan": "Commuter 50 block",
+      "meals_left": 31,
+      "note": "A change of plan for spring is possible until 2027-01-22."
+    },
+    "my_catcash": {
+      "balance": 42.15,
+      "last": [
+        {
+          "date": "2026-11-02",
+          "where": "Brewed Awakening",
+          "amount": -4.75
+        },
+        {
+          "date": "2026-11-01",
+          "where": "Union Market",
+          "amount": -9.2
+        },
+        {
+          "date": "2026-10-28",
+          "where": "Deposit",
+          "amount": 50.0
+        }
+      ],
+      "add_money": "GET Mobile app, or the CatCard office below Miller Dining Commons"
+    }
+  },
+  "hours": [
+    {
+      "place": "MSU Library (Renne Library)",
+      "today": "7:00 AM-12:00 AM",
+      "week": "Mon-Thu 7:00 AM-12:00 AM, Fri 7:00 AM-6:00 PM, Sat 10:00 AM-5:00 PM, Sun 10:00 AM-12:00 AM",
+      "note": "Study rooms 1A-1F: book up to 8 days ahead, 3 hours a day. Free now: 1B and 1E at 3:00 PM."
+    },
+    {
+      "place": "Student Wellness Center (recreation)",
+      "today": "6:00 AM-9:00 PM",
+      "week": "Mon-Fri 6:00 AM-9:00 PM, Sat 9:00 AM-1:00 PM, Sun 9:00 AM-9:00 PM",
+      "note": "Climbing wall Mon-Fri 3:00-9:00 PM. Busy now: about 60% full."
+    },
+    {
+      "place": "Student Health Services",
+      "today": "8:00 AM-5:00 PM",
+      "week": "Mon-Fri 8:00 AM-5:00 PM",
+      "phone": "406-994-2311"
+    },
+    {
+      "place": "UIT Service Desk",
+      "today": "8:00 AM-5:00 PM",
+      "week": "Mon-Fri 8:00 AM-5:00 PM",
+      "where": "Renne Library 115G",
+      "phone": "406-994-1777"
+    },
+    {
+      "place": "Allen Yarnell Center for Student Success",
+      "today": "8:00 AM-5:00 PM",
+      "week": "Mon-Fri 8:00 AM-5:00 PM",
+      "where": "Strand Union Building 177"
+    }
+  ],
+  "getting_around": {
+    "bus": {
+      "service": "Streamline (free)",
+      "stop": "Strand Union Building",
+      "next": [
+        {
+          "line": "Blueline",
+          "to": "Downtown Bozeman",
+          "leaves": "in 6 minutes",
+          "then": "every 30 minutes until 9:45 PM"
+        },
+        {
+          "line": "Goldline",
+          "to": "North 19th Avenue",
+          "leaves": "in 14 minutes",
+          "then": "every 30 minutes until 10:09 PM"
+        },
+        {
+          "line": "Purpleline",
+          "to": "West Bozeman",
+          "leaves": "in 22 minutes",
+          "then": "every 60 minutes"
+        }
+      ],
+      "also": "Latenight line Saturday 9:55 PM-2:34 AM. Pinkline goes to Belgrade."
+    },
+    "parking": {
+      "my_permit": {
+        "type": "Bobcat (commuter)",
+        "plate": "MOCK 123",
+        "valid_until": "2027-05-08"
+      },
+      "lots_now": [
+        {
+          "lot": "Bobcat lots by the Fieldhouse",
+          "open_spaces": "many"
+        },
+        {
+          "lot": "Parking garage (lot 10)",
+          "open_spaces": "few"
+        },
+        {
+          "lot": "South Hedges lots",
+          "open_spaces": "some"
+        }
+      ],
+      "dates": [
+        {
+          "date": "2026-12-01",
+          "what": "Spring 2027 permits go on sale in MyMSU"
+        }
+      ],
+      "note": "The license plate is the permit. Pay stations take cards."
+    }
+  },
+  "tutoring": [
+    {
+      "name": "SmartyCats Tutoring",
+      "where": "Renne Library, 2nd floor",
+      "cost": "Drop-in is free. An appointment is about $2 an hour.",
+      "book": "navMSU",
+      "courses": [
+        "M 121",
+        "M 151",
+        "M 161",
+        "M 171",
+        "M 172",
+        "M 221",
+        "M 273",
+        "CHMY 141",
+        "CHMY 143",
+        "PHSX 205",
+        "PHSX 220",
+        "PHSX 222",
+        "BIOB 160",
+        "STAT 216",
+        "CSCI 127",
+        "CSCI 132",
+        "ECNS 101"
+      ],
+      "drop_in_today": "4:00-8:00 PM"
+    },
+    {
+      "name": "Math and Stat Center",
+      "where": "Romney Hall 220",
+      "cost": "Free. Bring your CatCard.",
+      "courses": [
+        "M 121",
+        "M 151",
+        "M 161",
+        "M 171",
+        "M 172",
+        "M 221",
+        "M 273",
+        "STAT 216"
+      ],
+      "hours": "Mon-Thu 9:00 AM-6:00 PM, Fri 9:00 AM-5:00 PM",
+      "drop_in_today": "9:00 AM-6:00 PM"
+    },
+    {
+      "name": "Writing Center",
+      "where": "Wilson Hall 1-114, Romney Hall 207, and MSU Library 152",
+      "cost": "Free.",
+      "book": "the Writing Center web page",
+      "courses": [
+        "WRIT 101",
+        "any class with a paper"
+      ],
+      "hours": "Wilson: Mon-Thu 9:00 AM-5:15 PM. Library: Sun 3:00-8:15 PM.",
+      "next_open": "Today 2:30 PM, Wilson Hall 1-114"
+    },
+    {
+      "name": "Computer Science success center (mock)",
+      "where": "Barnard Hall 259",
+      "cost": "Free.",
+      "courses": [
+        "CSCI 127",
+        "CSCI 132",
+        "CSCI 232",
+        "CSCI 305",
+        "CSCI 338"
+      ],
+      "hours": "Mon-Thu 1:00-5:00 PM",
+      "drop_in_today": "1:00-5:00 PM"
+    }
+  ],
+  "basic_needs": {
+    "if_in_danger": "Call 911. For thoughts of suicide or a crisis, call or text 988 at any time.",
+    "help": [
+      {
+        "need": "Food",
+        "name": "Bounty of the Bridgers food pantry",
+        "where": "Student Wellness Center, room 1126",
+        "hours": "Mon-Fri 12:00-6:00 PM",
+        "cost": "Free, one visit a week, no questions"
+      },
+      {
+        "need": "Stress, anxiety, or a hard time",
+        "name": "Counseling and Psychological Services",
+        "where": "Student Wellness Center, 3rd floor",
+        "hours": "Mon-Fri 8:00 AM-5:00 PM, walk-in for a crisis",
+        "phone": "406-994-4531",
+        "cost": "Free for students"
+      },
+      {
+        "need": "Money for school",
+        "name": "Financial coaching, Allen Yarnell Center for Student Success",
+        "where": "Strand Union Building 177",
+        "phone": "406-994-7627",
+        "cost": "Free"
+      },
+      {
+        "need": "A problem with a class, a professor, or the university",
+        "name": "Dean of Students",
+        "where": "Strand Union Building 174",
+        "cost": "Free"
+      },
+      {
+        "need": "A disability or an injury that affects classes",
+        "name": "Disability Services",
+        "where": "Romney Hall 137",
+        "hours": "Drop-in Tue 9:30 AM-12:15 PM, Wed 11:00 AM-1:45 PM, Thu 1:00-3:45 PM"
+      },
+      {
+        "need": "Safety on campus",
+        "name": "University Police (not an emergency)",
+        "phone": "406-994-2121",
+        "also": "The Safe Cats app has Friend Walk."
+      }
+    ]
+  }
+}

@@ -4,10 +4,14 @@
     <!-- SignInKeepAliveService: keeps the app from being frozen while the MSU sign-in tab is open. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
+    <!-- The voice conversation: the phone turns the student's speech into text (speech_to_text). -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO"/>
     <!-- allowBackup false: a restored backup cannot open the saved CatChat key (flutter_secure_storage),
-         and the saved chats stay on this phone. -->
+         and the saved chats stay on this phone.
+         dataExtractionRules: Android 12 and later copies app files from phone to phone also with allowBackup false. -->
     <application
         android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:label="catai"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
@@ -19,6 +23,10 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Keeps the app running while the student signs in to CatChat in the browser, so the app can receive the sign-in result on 127.0.0.1." />
         </service>
+        <service
+            android:name=".AnswerKeepAliveService"
+            android:exported="false"
+            android:foregroundServiceType="shortService" />
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -68,6 +76,14 @@
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT"/>
             <data android:mimeType="text/plain"/>
+        </intent>
+        <!-- The voice conversation finds the speech recognition of the phone. -->
+        <intent>
+            <action android:name="android.speech.RecognitionService"/>
+        </intent>
+        <!-- The voice conversation reads the answer aloud with the voice of the phone (flutter_tts). -->
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE"/>
         </intent>
     </queries>
 </manifest>

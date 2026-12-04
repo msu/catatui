@@ -17,6 +17,16 @@ const expiryWarning = Duration(days: 14);
 // Demo mode: the demo with mock data. A build setting: --dart-define=CATAI_DEMO=true. See src/md/features/mobile.md.
 const demoBuild = bool.fromEnvironment('CATAI_DEMO');
 
+// The version in pubspec.yaml. A test checks that the two are the same.
+const appVersion = '1.0.0+1';
+
+// Where "Report a Problem" sends its email. Empty: the mail app opens with no address, and the student adds one.
+const feedbackEmail = '';
+
+// Voice: true means the phone recognizes speech on the phone only. Where it cannot, the voice conversation says so.
+// False lets iOS and Android send the sound to Apple or Google when the phone has no speech model of its own.
+const voiceOnDeviceOnly = true;
+
 const defaultModel = 'Qwen3.8-27B';
 
 // The first match in this list becomes the model, if the student did not select one.
@@ -50,7 +60,25 @@ const modelNames = <String, String>{
   'Goedel-Prover-V2': 'Goedel Prover',
 };
 
-String modelName(String id) => modelNames[id] ?? id;
+// The name of a model in the app. A model with no name here (CatChat got a new model) shows its id without the
+// parts that say nothing to a student: "Qwen/Qwen3.8-Flash-Next-FP8" is "Qwen3.8-Flash-Next".
+String modelName(String id) => modelNames[id] ?? tidyModelId(id);
+
+final _idEnd = RegExp(r'[-_.](FP8|FP16|AWQ|GGUF|GPTQ|BF16|INT[48]|[48]bit|Q[2-8](_[A-Z0-9_]+)?)$', caseSensitive: false);
+
+String tidyModelId(String id) {
+  var name = id.contains('/') ? id.substring(id.lastIndexOf('/') + 1) : id;
+  for (var i = 0; i < 2; i++) {
+    name = name.replaceFirst(_idEnd, '');
+  }
+  return name.isEmpty ? id : name;
+}
+
+// The note of a model for the student. "Unknown Model." is a note for the developers, not for the menu.
+String? modelNote(String id) {
+  final note = (modelNotes[id] ?? '').replaceFirst('Unknown Model.', '').trim();
+  return note.isEmpty ? null : note;
+}
 
 // Models for one special task. The model menu shows them last.
 final specialistModels = [RegExp('medgemma', caseSensitive: false), RegExp('goedel', caseSensitive: false), RegExp('codegemma', caseSensitive: false)];
@@ -90,3 +118,20 @@ String? pickModel(List<String> ids, String? saved) {
   }
   return ids.first;
 }
+
+// The line under the message box. The CatChat page of MSU says that CatChat is experimental and can be inaccurate.
+const canBeWrong = 'CatChat can be wrong. Check important facts.';
+
+// The help on the sign-in screen. Each line is a cause that was seen with this app or that IT help pages name.
+const signInHelp =
+    '• iPhone: turn off iCloud Private Relay for the sign-in (Settings, your name, iCloud, Private Relay).\n'
+    '• Turn off a content blocker or an ad blocker for the sign-in.\n'
+    '• Off campus: connect to the MSU VPN, then try again.\n'
+    '• Check that the date and the time of the phone are correct.\n'
+    '• Update the Duo Mobile app, then try again.\n'
+    '• Close the sign-in page and start again. A page that stays open for a long time stops.';
+
+// The first words that a new student reads.
+const signInIntro =
+    'Ask questions and get help with your classes from the AI models that MSU runs. '
+    'The sign-in opens the MSU page. At its end, tap "Create key": the key connects this phone to CatChat.';

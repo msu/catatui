@@ -1,0 +1,183 @@
+{
+  "mock_note": "MOCK DATA for a demo. The student, the amounts, the holds and the dates are not real. The steps follow the public MSU pages, but check montana.edu for the real rules and dates.",
+  "today": "2026-11-03",
+  "bill": {
+    "term": "Spring 2027",
+    "amount": 4875.5,
+    "due": "2027-01-08",
+    "confirmed": false,
+    "confirm_by": "2027-02-02",
+    "why_confirm": "Each student must confirm the bill in MyMSU each term, also with a zero balance or with financial aid that pays all of it. A bill that is not confirmed by the 15th class day can cancel the classes and adds a $40 late fee.",
+    "how": [
+      "Open MyMSU",
+      "Open the Billing and Payment card",
+      "Select Confirm Attendance / Confirm your bill for Spring 2027",
+      "Pay, or set up a payment plan ($50 a term)"
+    ],
+    "aid_expected": [
+      {
+        "name": "WUE award",
+        "amount": -3200.0
+      },
+      {
+        "name": "Federal Pell Grant (mock)",
+        "amount": -1500.0
+      }
+    ],
+    "after_aid": 175.5,
+    "other": [
+      {
+        "item": "Parking permit (2026-2027)",
+        "amount": 245.0,
+        "due": "2026-11-30"
+      }
+    ],
+    "fall_2026": {
+      "confirmed": true,
+      "confirmed_on": "2026-08-20"
+    },
+    "office": "Student Accounts, Montana Hall 121"
+  },
+  "registration": {
+    "term": "Spring 2027",
+    "my_window_opens": "2026-11-10",
+    "time": "7:00 AM",
+    "because": "The order is by earned credits. You have 55 earned credits. The classes you take now do not count.",
+    "advisor_pin": {
+      "have_it": false,
+      "how": "You get the Alternate PIN in a meeting with your advisor, Dr. Sam Lee (mock). Book it in navMSU.",
+      "advisor_hours": "Mon and Wed 10-11:30 AM, Thu 2-3 PM, Barnard Hall 357"
+    },
+    "holds": [
+      {
+        "hold": "Immunization record (mock)",
+        "office": "Student Health Services",
+        "stops_registration": true,
+        "fix": "Upload the record in the health portal. It takes about 2 business days."
+      }
+    ],
+    "steps": [
+      {
+        "step": "Meet your advisor and get the PIN",
+        "done": false
+      },
+      {
+        "step": "Clear the hold",
+        "done": false
+      },
+      {
+        "step": "Make a plan of classes (ask CatChat: plan my classes)",
+        "done": false
+      },
+      {
+        "step": "Register in MyMSU on 2026-11-10 at 7:00 AM",
+        "done": false
+      },
+      {
+        "step": "Confirm the bill for Spring 2027 by 2027-02-02",
+        "done": false
+      }
+    ],
+    "all_windows": "Spring 2027 priority registration is 2026-11-02 to 2026-11-20."
+  },
+  "scholarship": {
+    "award": "WUE (Western Undergraduate Exchange) award",
+    "status": "On track, one thing to watch",
+    "rules": [
+      {
+        "rule": "Cumulative GPA of 2.5 or more, checked after spring",
+        "mine": "3.13",
+        "ok": true
+      },
+      {
+        "rule": "30 credits earned in the academic year",
+        "mine": "15 planned for fall + 15 needed in spring",
+        "ok": true,
+        "watch": "If you drop a class this fall you need more than 15 credits in spring, or summer classes."
+      },
+      {
+        "rule": "12 or more credits on the 15th class day",
+        "mine": "15 credits this fall",
+        "ok": true
+      }
+    ],
+    "if_short": "With 24 to 29 credits the award stops, but you can make up the credits in summer and appeal.",
+    "also": [
+      {
+        "name": "FAFSA priority date for 2027-28",
+        "date": "2026-12-01",
+        "done": false
+      },
+      {
+        "name": "Cat Scholarships application",
+        "date": "2027-02-01",
+        "done": false
+      }
+    ],
+    "office": "Office of Financial Aid Services, Strand Union Building 183"
+  },
+  "deadlines": [
+    {
+      "date": "2026-11-06",
+      "what": "Last day to withdraw from a class with a W grade",
+      "kind": "Classes",
+      "mine": false
+    },
+    {
+      "date": "2026-11-10",
+      "what": "Your Spring 2027 registration window opens at 7:00 AM",
+      "kind": "Registration",
+      "mine": true,
+      "need": "Advisor PIN, and no holds"
+    },
+    {
+      "date": "2026-11-30",
+      "what": "Parking permit payment of $245.00 is due",
+      "kind": "Money",
+      "mine": true
+    },
+    {
+      "date": "2026-12-01",
+      "what": "FAFSA priority date for 2027-28",
+      "kind": "Money",
+      "mine": true
+    },
+    {
+      "date": "2026-12-01",
+      "what": "Spring 2027 parking permits go on sale",
+      "kind": "Parking",
+      "mine": false
+    },
+    {
+      "date": "2026-12-14",
+      "what": "Final exams start",
+      "kind": "Classes",
+      "mine": false
+    },
+    {
+      "date": "2027-01-08",
+      "what": "Spring 2027 tuition and fees of $4,875.50 are due",
+      "kind": "Money",
+      "mine": true
+    },
+    {
+      "date": "2027-01-12",
+      "what": "Spring 2027 classes start",
+      "kind": "Classes",
+      "mine": false
+    },
+    {
+      "date": "2027-02-01",
+      "what": "Cat Scholarships application is due",
+      "kind": "Money",
+      "mine": true
+    },
+    {
+      "date": "2027-02-02",
+      "what": "Last day to confirm your Spring 2027 bill",
+      "kind": "Money",
+      "mine": true,
+      "need": "Confirm in MyMSU, also with a zero balance"
+    }
+  ]
+}

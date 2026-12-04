@@ -92,4 +92,23 @@ void main() {
     expect(Credential(key: 'k', expires: DateTime.now().add(const Duration(days: 3))).expiresSoon, isTrue);
     expect(Credential(key: 'k', expires: DateTime.now().add(const Duration(days: 100))).expiresSoon, isFalse);
   });
+
+  test('expiresIn says today, tomorrow, or the number of days', () {
+    Credential inHours(int hours) => Credential(
+      key: 'k',
+      expires: DateTime.now().add(Duration(hours: hours)),
+    );
+    expect(inHours(5).expiresIn, 'today');
+    expect(inHours(-5).expiresIn, 'today');
+    expect(inHours(30).expiresIn, 'tomorrow');
+    expect(inHours(24 * 3 + 2).expiresIn, 'in 3 days');
+  });
+
+  test('owner is the NetID at the start of the key name', () {
+    Credential named(String? user) => Credential(key: 'k', expires: DateTime.utc(2027), user: user);
+    expect(named('n12a345_catai-mobile-2').owner, 'n12a345');
+    expect(named('n12a345_catai-mobile').owner, 'n12a345');
+    expect(named(null).owner, isNull);
+    expect(named('').owner, isNull);
+  });
 }

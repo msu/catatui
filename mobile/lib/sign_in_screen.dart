@@ -11,14 +11,20 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'app_state.dart';
 import 'auth.dart';
+import 'feedback.dart';
 import 'config.dart';
+import 'settings_screen.dart';
 import 'sign_in_keep_alive.dart';
 
 const networkNote = 'The sign-in pages work only on the MSU network. If a page does not load, connect to the MSU VPN.';
 
 class SignInScreen extends StatefulWidget {
-  const SignInScreen({super.key, required this.app});
+  const SignInScreen({super.key, required this.app, this.renewing = false});
   final AppState app;
+  // The student is signed in and gets a new key before the old key expires. The old key stays until the new one
+  // is there, and the screen closes then.
+  final bool renewing;
+  static const renewNote = 'Sign in to get a new key. Your chats stay on this phone.';
 
   @override
   State<SignInScreen> createState() => _SignInScreenState();
@@ -37,11 +43,16 @@ class _SignInScreenState extends State<SignInScreen> {
     });
     try {
       final c = await signIn();
-      if (c != null) await widget.app.signIn(c);
+      if (c != null) {
+        await widget.app.signIn(c);
+        if (widget.renewing && mounted) Navigator.of(context).pop();
+      }
     } on SignInError catch (e) {
       _error = e.message;
     } catch (e) {
-      _error = 'The sign-in did not finish ($e). Try again.';
+      // The text of the error is for the developers, not for the student: only its kind goes to the problem log.
+      widget.app.problems.noteError('The sign-in did not finish (${e.runtimeType}).', null);
+      _error = 'The sign-in did not finish. Try again. If it fails again, use Report a Problem.';
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -87,7 +98,9 @@ class _SignInScreenState extends State<SignInScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final note = widget.renewing ? SignInScreen.renewNote : widget.app.notice;
     return Scaffold(
+      appBar: widget.renewing ? AppBar(title: const Text('New key')) : null,
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
@@ -103,6 +116,9 @@ class _SignInScreenState extends State<SignInScreen> {
                   const SizedBox(height: 4),
                   Text('CatChat for Montana State University', textAlign: TextAlign.center, style: theme.textTheme.bodyMedium),
                   const SizedBox(height: 32),
+                  if (note != null) ...[Text(note, textAlign: TextAlign.center, style: theme.textTheme.bodyLarge), const SizedBox(height: 16)],
+                  // What the app is, and what the tap does: the page of MSU with "Create key" came with no warning.
+                  if (!widget.renewing) ...[Text(signInIntro, textAlign: TextAlign.center, style: theme.textTheme.bodyMedium), const SizedBox(height: 16)],
                   FilledButton(
                     onPressed: _busy ? null : () => _run(_sso),
                     child: const Padding(padding: EdgeInsets.all(12), child: Text('Sign in with your MSU account')),
@@ -113,15 +129,49 @@ class _SignInScreenState extends State<SignInScreen> {
                     child: const Padding(padding: EdgeInsets.all(12), child: Text('Paste a key')),
                   ),
                   const SizedBox(height: 24),
-                  if (_busy) const Center(child: CircularProgressIndicator()),
+                  if (_busy) const Center(child: CircularProgressIndicator(semanticsLabel: 'Signing in')),
                   if (_error != null)
-                    Text(
-                      _error!,
-                      textAlign: TextAlign.center,
-                      style: TextStyle(color: theme.colorScheme.error),
+                    // A live region: a screen reader says the error when it comes.
+                    Semantics(
+                      liveRegion: true,
+                      child: Text(
+                        _error!,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: theme.colorScheme.error),
+                      ),
                     ),
                   const SizedBox(height: 16),
                   Text(networkNote, textAlign: TextAlign.center, style: theme.textTheme.bodySmall),
+                  const SizedBox(height: 8),
+                  // The reasons that reviews and the IT help pages of universities name most for a sign-in page
+                  // that stays empty or goes in a circle.
+                  const ExpansionTile(
+                    title: Text('The sign-in page does not load?'),
+                    tilePadding: EdgeInsets.zero,
+                    childrenPadding: EdgeInsets.only(bottom: 8),
+                    expandedCrossAxisAlignment: CrossAxisAlignment.start,
+                    children: [Text(signInHelp)],
+                  ),
+                  // The checks say if the phone reaches CatChat at all, before the student tries again.
+                  if (!widget.renewing)
+                    Center(
+                      child: TextButton.icon(
+                        onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => DiagnosticsScreen(app: widget.app))),
+                        icon: const Icon(Icons.network_check),
+                        label: const Text('Check the Connection'),
+                      ),
+                    ),
+                  // A sign-in that does not work is the first problem a student can have.
+                  Center(
+                    child: TextButton.icon(
+                      onPressed: () {
+                        if (_error != null) widget.app.problems.noteError(_error!, null);
+                        showReportProblem(context, widget.app);
+                      },
+                      icon: const Icon(Icons.flag_outlined),
+                      label: const Text('Report a Problem'),
+                    ),
+                  ),
                 ],
               ),
             ),

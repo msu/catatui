@@ -20,6 +20,23 @@ class Credential {
   bool get expiresSoon => expires.difference(DateTime.now()) <= expiryWarning;
   int get daysLeft => max(0, expires.difference(DateTime.now()).inDays);
 
+  // "today", "tomorrow", "in 3 days".
+  String get expiresIn => switch (daysLeft) {
+    0 => 'today',
+    1 => 'tomorrow',
+    final days => 'in $days days',
+  };
+
+  // The NetID of the student: the start of the key name ("n12a345_catai-mobile-2"). Null for a pasted key.
+  String? get owner {
+    // The part before "_catai-mobile". A NetID can have a "_" in it, and upper and lower case are the same student.
+    final alias = user;
+    if (alias == null) return null;
+    final at = alias.toLowerCase().indexOf('_catai-mobile');
+    final name = (at >= 0 ? alias.substring(0, at) : alias.split('_').first).toLowerCase();
+    return name.isEmpty ? null : name;
+  }
+
   String encode() => jsonEncode({'key': key, 'expires': expires.toIso8601String(), 'user': user});
 
   static Credential? decode(String? text) {
@@ -128,15 +145,11 @@ class SsoRequest {
       throw noConnection(e);
     }
     if (res.statusCode != 200) {
-      final text = res.body.length > 200 ? res.body.substring(0, 200) : res.body;
-      throw SignInError('CatChat did not give a key (HTTP ${res.statusCode}): $text. Try again.');
+      // The text of the server is not for the screen or for a report.
+      throw SignInError('CatChat did not give a key (HTTP ${res.statusCode}). Try again.');
     }
     final j = jsonDecode(res.body) as Map<String, dynamic>;
-    return Credential(
-      key: j['key'] as String,
-      expires: DateTime.tryParse('${j['expires_at']}') ?? DateTime.now().add(keyLifetime),
-      user: j['key_alias'] as String?,
-    );
+    return Credential(key: j['key'] as String, expires: _expires(j['expires_at']) ?? DateTime.now().add(keyLifetime), user: j['key_alias'] as String?);
   }
 }
 
@@ -151,8 +164,8 @@ Future<String?> signInPageProblem(http.Client client) async {
   try {
     await client.get(Uri.parse('$catchatAccess/')).timeout(const Duration(seconds: 8));
     return null;
-  } catch (e) {
-    return 'This phone cannot reach the MSU sign-in page ($e).';
+  } catch (_) {
+    return 'This phone cannot reach the MSU sign-in page.';
   }
 }
 
@@ -232,4 +245,12 @@ class LoopbackForwarder {
     _closed = true;
     return _server.close(force: true);
   }
+}
+
+// The end date of a key from the server: a date as text, or the seconds since 1970 as a number.
+DateTime? _expires(Object? value) {
+  if (value is num) return DateTime.fromMillisecondsSinceEpoch((value * 1000).round());
+  if (value is! String) return null;
+  final seconds = num.tryParse(value);
+  return seconds != null ? DateTime.fromMillisecondsSinceEpoch((seconds * 1000).round()) : DateTime.tryParse(value);
 }

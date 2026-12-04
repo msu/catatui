@@ -27,6 +27,7 @@ class DemoBadge extends StatelessWidget {
     return Semantics(
       label: 'Demo mode: mock data. Play the demo video',
       button: true,
+      onTap: () => showDemoVideo(context),
       excludeSemantics: true,
       child: Tooltip(
         message: 'Play the demo video',

@@ -31,6 +31,16 @@ void main() {
       'next_term_classes',
       'submit_plan',
       'campus_activities',
+      'due_this_week',
+      'my_deadlines',
+      'bill_status',
+      'registration_status',
+      'scholarship_status',
+      'dining',
+      'campus_hours',
+      'getting_around',
+      'tutoring_help',
+      'basic_needs',
     ]);
     for (final s in DemoTools.specs) {
       expect(s['type'], 'function');
@@ -98,8 +108,10 @@ void main() {
     expect((await broken.run('campus_activities', {})).text, contains('failed'));
   });
 
-  test('the seven demo questions use names that are in the mock data', () async {
-    expect(demoQuestions.length, 7);
+  test('the demo questions use names that are in the mock data', () async {
+    // The seven questions of the demo video, and four for the campus tools.
+    expect(demoQuestions.length, 11);
+    expect((await tools.run('tutoring_help', {'course': 'M 221'})).text, contains('Math and Stat Center'));
     final text = demoQuestions.values.join(' ');
     final grades = data(await tools.run('class_grades', {'course': 'CSCI 305'}));
     expect((grades['assignments']['assignments'] as List).map((a) => a['name']), contains('HW5: A small interpreter'));
