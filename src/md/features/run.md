@@ -9,7 +9,8 @@ Tools that do the common shell jobs with no shell, the same on Windows, macOS, a
 - Gives the exit code and the output (stdout and stderr together). For long output, it keeps the last 30,000 characters.
 - Escape (abort) and the timeout stop the program and its child processes (`taskkill /T` on Windows, the process group on macOS and Linux).
 - Blocked programs: `ssh`, `scp`, `sftp` (the student's keys), `git` (use the git tools), and shells (`sh`, `bash`, `zsh`, `cmd`, `powershell`, `pwsh`).
-- Permissions: like bash, by program name. The student can allow a program for the session, but not a runner (`python`, `py`, `node`, `npx`, and the others in `RUNNERS`), and not a risky command (`RISKY`).
+- Permissions: like bash, by program name (permissions.ts). The student can allow a program for the session, but not a runner (`python`, `py`, `node`, `npx`, and the others in `RUNNERS`), a network program (`curl`, `wget`, and others), or a risky command (`RISKY`).
+- The sandbox cannot check inline code in an argument (`python -c`, `node -e`). While the sandbox is on, CatChat CLI asks before such a call in all modes, also in `yolo` (see [sandbox.md](sandbox.md)).
 - Sandbox: the program and each argument (also after `=`) that looks like a path must be in the project. A full program path outside the project (for example `/usr/bin/python3`) is blocked. Use the program name.
 
 ## File tools
@@ -17,8 +18,8 @@ Tools that do the common shell jobs with no shell, the same on Windows, macOS, a
 - `move`, `copy`: `from` and `to`. `to` is the full new path, and it must not exist. A folder cannot go into itself.
 - `delete`: a file, or a folder with all its files. Not the project folder.
 - `mkdir`: a folder and the folders above it.
-- They are in `CHANGE_TOOLS` (config.ts). `toolPaths` gives their paths to the sandbox, permissions, undo, and the desktop app diff.
-- Permissions: like a file change. `delete` always asks.
+- They are in `CHANGE_TOOLS` (config.ts). `toolPaths` gives their paths to the sandbox, permissions, undo, and the CatChat Desktop diff.
+- Permissions: like a file change. `delete` asks in all modes except `yolo`, also in `auto`.
 - `/undo` (undo.ts) keeps a copy of each file in a changed folder, at most 500 files and 50 MB. Above that, `/undo` says that it cannot put back that folder. For a new path in new folders, undo removes the first new folder.
 
 ## Decisions

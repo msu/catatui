@@ -1,6 +1,8 @@
 # Feature: Website
 
-The site is one static page in `docs/`, at https://catatui.cs.montana.edu. GitHub Pages publishes this folder from the master branch. The folder also holds the install scripts.
+The site is one static page in `docs/`, at https://catatui.cs.montana.edu. GitHub Pages publishes this folder from the master branch. The folder also holds the install scripts: `docs/install.sh` and `docs/install.ps1` for CatChat CLI, and `docs/catai/` for the hidden test installers of the desktop app (see [../infrastructure/catai-install.md](../infrastructure/catai-install.md)).
+
+The page and the install scripts still use the old name catatui. The install scripts get the `fall-2026` branch of `msu/catatui`.
 
 ## Decisions
 

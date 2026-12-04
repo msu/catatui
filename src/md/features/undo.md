@@ -4,7 +4,7 @@
 
 ## Behavior
 
-- Before each allowed file change (`CHANGE_TOOLS`: `edit`, `write`, `excel_write`, `docx_write`, `move`, `copy`, `delete`, `mkdir`), CatChat CLI keeps a copy of each path. It notes a path that did not exist.
+- Before each allowed file change (`CHANGE_TOOLS` in config.ts: `edit`, `write`, `editor_edit`, `excel_write`, `pptx_write`, `pptx_edit`, `docx_write`, `pdf_write`, `move`, `copy`, `delete`, `mkdir`), CatChat CLI keeps a copy of each path. It notes a path that did not exist.
 - For a folder (`delete` or `move` of a folder), CatChat CLI keeps a copy of each file in it, at most 500 files and 50 MB. Above that, `/undo` says that it cannot put back those files.
 - For a new path in new folders (for example `mkdir a/b/c`), CatChat CLI notes the first new folder, so `/undo` removes all of it.
 - One request is one undo step. CatChat CLI keeps 20 steps.

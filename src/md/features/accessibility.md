@@ -12,7 +12,7 @@ The code is in `src/catchat/pdfwrite.ts`, `src/catchat/documents.ts`, `src/catch
 
 - Both writers take the same simple Markdown (`markdown.ts`), a `title` (necessary), and a `lang` (default `en-US`).
 - The writers refuse an image with no alt text, an image outside the project, an image that is not PNG or JPEG, and a table with no data row.
-- The writers give warnings, but write the file, for: no headings, a skipped heading level, a first heading that is not level 1, and link text such as "click here".
+- The writers give warnings, but write the file, for: no headings (in a document with more than 3 blocks), a skipped heading level, a first heading that is not level 1, and link text such as "click here".
 - `pdf_write` (pdfkit 0.20.2):
   - Tagged PDF and PDF/UA-1 (`subset: "PDF/UA"`, the `pdfuaid` XMP entry), PDF 1.7.
   - The title, with `DisplayDocTitle`, and the document language.
@@ -35,9 +35,9 @@ The code is in `src/catchat/pdfwrite.ts`, `src/catchat/documents.ts`, `src/catch
 
 - In the file tree, the right-click menu of a folder, or of a PDF, Word, or HTML file, has "Audit accessibility".
 - It sends a message: audit the path, with the audit steps of the skill. The agent runs `a11y_check` one time on the path.
-- With a folder, `a11y_check` checks all `.pdf`, `.docx`, `.html`, and `.htm` files in it and its subfolders, at most 100. It does not go into hidden folders or `node_modules`, and it skips Word lock files (`~$name.docx`).
+- With a folder, `a11y_check` checks all `.pdf`, `.docx`, `.html`, and `.htm` files in it and its subfolders, at most 100. If the folder has more, the card says so. It skips hidden files and folders, `node_modules`, and Word lock files (`~$name.docx`).
 - The result `details.files` has each file: the path, the findings, or the error. The app shows it as a card (`A11yCard`): counts, a list of the files with a fixed height (it scrolls), and the problems of a file when you click it.
-- "Fix" (one file) and "Fix all" send a message with the paths and the fix steps of the skill.
+- The card has "Fix it" (one file) or "Fix all <n>", and a "Fix" link on each file. Each sends a message with the paths and the fix steps of the skill.
 - Fix steps: the agent changes HTML in place. For Word and PDF, it writes a new file `<name>-accessible.<ext>` next to the original, because the writers make a new file from the text and lose some layout.
 
 ## Decisions

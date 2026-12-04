@@ -9,7 +9,7 @@ The agent has git tools that work with no git installed. The code is in `src/cat
   - Change: `git_init`, `git_commit` (add, then commit), `git_restore` (put files back to the last commit).
   - Remote: `git_clone`, `git_pull`, `git_push`. `git_push` with `url` adds the remote `origin` if there is none.
 - Permissions (permissions.ts):
-  - `git_commit` and `git_init` ask like a file change. The student can allow commits for the session.
+  - `git_commit` and `git_init` ask like a file change. The student can allow commits for the session. Auto mode does not ask for them.
   - The `git_commit` question shows the files and the diff that the commit saves (`commitPreview` in gittools.ts): the changes since the last commit, and the new files. It shows at most 60 lines of the diff. It does not change the index. This replaces a staging step (`git_add`): the student checks the commit before it happens.
   - `git_restore` always asks, because it loses changes.
   - The remote tools always ask, also in yolo mode.
@@ -17,10 +17,11 @@ The agent has git tools that work with no git installed. The code is in `src/cat
 - The repository must start in the project folder (sandbox on). `git_init` makes a new repository in the project if the repository around it starts outside, for example in the home folder.
 - If git has no user name or email, a commit uses the GitHub login with `<login>@users.noreply.github.com`, or the computer user name with `@localhost`.
 - `run` blocks the `git` program. The model uses the git tools.
+- Time limits: 120 seconds for a git tool, 600 seconds for `git_clone`, `git_pull`, and `git_push`, and 10 seconds for the git commands of the desktop app.
 
 ## GitHub sign-in
 
-- The student makes a classic personal access token with the `repo` scope. `TOKEN_URL` opens the GitHub form with the scope and the name filled in.
+- The student makes a classic personal access token with the `repo` scope. `TOKEN_URL` opens the GitHub form with the scope and the name ("CatChat Desktop") filled in.
 - CLI: `/github login` asks for the token. `/github` shows the status. `/github logout` removes it.
 - Desktop app: the account menu has "Sign in to GitHub...", the login, the expiry, and "Sign out of GitHub".
 - CatChat CLI sends `GET /user` to check the token, then saves `{ token, login, expires }` in `~/.catchat/github.json` with mode 600.

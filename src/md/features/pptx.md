@@ -13,7 +13,7 @@ The `pptx_read`, `pptx_write`, and `pptx_edit` tools read, write, and change `.p
   - `image`: a `.png`, `.jpg`, or `.gif` file in the project, and bullets as a caption.
   - `table`: rows of text. The first row is the header.
   - `chart`: a bar, line, or pie chart with labels and series.
-- The default theme is MSU: blue and gold, a sans font (Arial), a title slide, and the footer "Montana State University". `theme: "plain"` gives neutral colors with no footer. The model uses it if the student asks for a different look.
+- The default theme is MSU: blue and gold, a sans font (Arial), a title slide, and the footer "Montana State University". `theme: "plain"` gives neutral colors, the Calibri font, and no footer. The model uses it if the student asks for a different look.
 - The theme is one object at the top of `pptx.ts` (`THEMES`).
 - The MSU logo is not in the deck, because it is a trademark.
 - The deck is 16:9 (13.33 x 7.5 inches). Text boxes shrink the text if it is too long.
@@ -22,7 +22,7 @@ The `pptx_read`, `pptx_write`, and `pptx_edit` tools read, write, and change `.p
 - The title is the `title` or `ctrTitle` placeholder. If a slide has no title placeholder (for example a `pptx_write` deck), the first text shape is the title.
 - `pptx_read` skips the slide number, date, and footer placeholders, and the master and layout text. The MSU footer is in the master, so `pptx_read` does not show it.
 - `pptx_read` is in `READ_TOOLS`.
-- `pptx_edit` changes a deck that exists, and keeps its formatting. `pptx_write` replaces the whole deck. pptxgenjs cannot open a file, so `pptx_edit` changes the XML in the zip with jszip.
+- `pptx_edit` changes a deck that exists, and keeps its formatting. Its guidelines tell the model to use it, not `pptx_write`, for a deck that the student has. `pptx_write` replaces the whole deck. pptxgenjs cannot open a file, so `pptx_edit` changes the XML in the zip with jszip.
 - `pptx_edit` takes a list of edits. Slide numbers are the numbers after the edits before them. All edits run in memory first. If one edit fails, the tool does not write the file. The edits:
   - `replace_text`: replace text on one slide (also in tables). If the old text is in one run, only that run changes, so its format stays. If it spans runs, the new text goes in the first run of the match. 0 matches is an error. More than 1 match is an error, unless `all` is true.
   - `set_notes`: replace the speaker notes. If the slide has no notes slide, the tool makes one from the notes master. If the deck has no notes master, the tool refuses.

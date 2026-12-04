@@ -6,7 +6,8 @@ Students send feedback about CatChat CLI and CatChat Desktop to the course staff
 
 - `feedback.ts` does not import pi, so the desktop app can load it.
 - `FEEDBACK_URL`: the env var `CATCHAT_FEEDBACK_URL`, or the Worker URL (`https://catai-feedback.tight-wave-3e23.workers.dev`).
-- `buildReport()` adds the CatChat CLI version (`package.json`) and the os (`platform release arch`). It checks the same limits as the Worker, and throws an error in STE.
+- `buildReport()` adds the CatChat CLI version (`package.json`) and the os (`platform release arch`). It checks the same limits as the Worker (`LIMITS`: text 5000 characters, conversation 1 MB, screenshot 4 MB, error 64 KB, diagnostics 256 KB), and throws an error in STE.
+- The `app` field is `catchat-cli` or `catchat-desktop`. The Worker also accepts `catatui` and `catai` from old clients.
 - The kind `error` needs the `error` field. Its text can be empty.
 - `cleanTrace()`: the home folder in each path becomes `~`, so the user name does not go out. The text stops at 64 KB. The start (the message and the first frames) stays.
 - `sendReport()` sends `POST /v1/report` with a 30 s timeout. It does not throw. It gives `{ id }` or `{ error }`.
@@ -42,13 +43,15 @@ The main process (`desktop/main.ts`) loads `feedback.ts` with jiti, as it loads 
 
 - Help > Send Feedback... opens the form with the kind `feedback`.
 - CatChat Desktop has no thumbs-down button. The Worker still accepts the kind `thumbs-down`, and the database keeps the old reports.
-- The form has a text box and these boxes. Each box is not ticked when the form opens:
+- The form has a text box and these boxes. Each box has a Preview button. A tick also shows the preview. Only the request log box is ticked when the form opens:
   - "Attach this conversation". It shows only if there is a conversation. A preview shows the first 30 lines, and "Show all" expands it.
   - "Attach a screenshot of this window". The main process takes the screenshot before the form is drawn, so the form is not in the image. If the PNG is larger than 4 MB, the main process makes it smaller.
+  - "Attach the request log (timing only, no messages)": the last 20 requests. It is ticked at the start, because it has no text. See [diagnostics.md](diagnostics.md).
+  - "Attach the raw stream of the last requests (has model output)".
   - "You can contact me (NetID: x)". It shows only if there is a NetID.
-- The preview is beside the form (a wide layout). In a narrow window, it goes below the form.
+- The preview is beside the form (a wide layout). In a window narrower than 760 px, it goes below the form.
 - Send: the main process calls `buildReport` and `sendReport`. The form shows "Thank you. Report <id> sent." or the error. If the send fails, the form keeps the text.
-- Nothing goes out before the student clicks Send. The renderer sends only the ticks and the text. The conversation and the screenshot stay in the main process.
+- Nothing goes out before the student clicks Send. The renderer sends only the ticks and the text. The conversation, the screenshot, and the diagnostics stay in the main process.
 
 ## Error Reports (CatChat Desktop)
 
@@ -59,5 +62,5 @@ The main process (`desktop/main.ts`) loads `feedback.ts` with jiti, as it loads 
   - An error in the main process: the stack of the last `uncaughtException` or `unhandledRejection`.
   - An error in the window: the stack from `error`, `unhandledrejection`, or the React error boundary.
 - The form shows the trace in the preview column (a wide layout). The trace is always in an error report, because it is the reason for the report. The student reads it before Send.
-- The text can be empty. The conversation, the screenshot, and the NetID are opt-in, as in the other reports.
+- The text can be empty. The conversation, the screenshot, the raw stream, and the NetID are opt-in, as in the other reports.
 - Nothing opens and nothing is sent automatically. An error shows only a notice with the button.

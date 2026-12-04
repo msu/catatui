@@ -8,14 +8,14 @@ The agent can use only files in the folder where CatChat CLI started. There are 
 ## Behavior
 
 - The sandbox is on by default and applies in all modes, also in `yolo`.
-- To turn it off, use `/mode` or `catchat --no-sandbox`.
+- To turn it off, use `/mode sandbox off`, the Sandbox item in the CatChat Desktop menu, or `catchat --no-sandbox`. The footer then shows "sandbox: off".
 - File tools (`read`, `write`, `edit`, `grep`, `find`, `ls`): CatChat CLI blocks a path outside the folder.
-- Shell tools (`bash`, `powershell`): CatChat CLI blocks a command that contains a path outside the folder (`shellOutside`):
+- Shell tools (`bash`, `powershell`, and `server start`): CatChat CLI blocks a command that contains a path outside the folder (`shellOutside`):
   - `/x`, `~`, `~name`, `C:\`, and `..` anywhere in a path (`src/../../x`);
   - variables: `$NAME` and `${NAME}` get their value from the environment. `${NAME:-x}` and other forms with an operator, `$OLDPWD`, and `$CDPATH` count as outside;
   - `\/`, quotes, and one level of braces (`{/etc,x}`) are removed or expanded before the check;
   - a bare `cd`, `cd -`, and `popd` count as outside, because they go to the home folder or the last folder.
-- Commands that the text check cannot judge (`uncheckable`): `$(...)`, backticks, `eval`, escape codes (`\057`, `\x2f`, `$'...'`), and inline interpreter code (`python -c`, `node -e`, `perl -e`, `osascript -e`, `deno eval`). CatChat CLI asks the student before each of these, in all modes, also in `yolo` (permissions.ts). The question starts with "The sandbox cannot check this command".
+- Commands that the text check cannot judge (`uncheckable`): `$(...)`, backticks, `eval`, `$IFS`, escape codes (`\057`, `\x2f`, `$'...'`), and inline interpreter code (`python -c`, `node -e`, `perl -e`, `ruby -e`, `osascript -e`, `deno eval`, and others). CatChat CLI asks the student before each of these, in all modes, also in `yolo` (permissions.ts). The question starts with "The sandbox cannot check this command".
 - File change tools (`move`, `copy`, `delete`, `mkdir`): CatChat CLI checks each path (`toolPaths` in config.ts), for example both `from` and `to`.
 - `run`: CatChat CLI checks the program and each argument that looks like a path, also after `=`. There is no shell, so this check is exact for the arguments. A program can still open other files itself.
 - git tools: CatChat CLI checks `path`, `paths`, and `folder`. gittools.ts also refuses a repository that starts outside the folder.
@@ -39,14 +39,15 @@ The agent process and all its children run in `/usr/bin/sandbox-exec` with the p
 ### Behavior
 
 - Write: only the project folder, `~/.catchat`, and the per-user temp folder.
-- Read: those folders, the app (CatChat CLI and Electron, or Node.js in a terminal), system folders, Homebrew, `~/.gitconfig`, and toolchain folders in the home folder (`~/.nvm`, `~/.pyenv`, conda, and others), read only.
+- Read: those folders, the app (CatChat CLI and Electron, or Node.js in a terminal), system folders, Homebrew, `~/.gitconfig`, `~/.config/git`, and toolchain folders in the home folder (`~/.nvm`, `~/.pyenv`, conda, and others), read only.
 - Blocked: other files in the home folder, `open`, Apple Events, the Keychain, the clipboard, screen capture, and Unix sockets outside the project (ssh-agent, docker).
 - Network: allowed (the CatChat API, npm, pip, local servers).
 - npm and pip keep their caches in `~/.catchat/cache`, because `~/.npm` is outside the sandbox.
 - CatChat Desktop: `spawnEntry` (desktop/main.ts) starts each CatChat CLI process in the sandbox, with the folder of its window.
 - CatChat CLI in a terminal: `bin/catchat.js` starts itself again in the sandbox, after the update step and the move from catatui, before pi loads.
 - `CATCHAT_OS_SANDBOX` in the agent environment: `on`, `off`, or `failed`.
-- If `sandbox-exec` does not start, the agent starts without it. The footer shows "OS sandbox: off", and a warning tells the student to report the error (`src/catchat/os-sandbox.ts`).
+- Before the start, `sandboxCheck` runs `/usr/bin/true` in the sandbox. If `sandbox-exec` does not start, the agent starts without it, with `CATCHAT_OS_SANDBOX_ERROR` set to the reason.
+- `src/catchat/os-sandbox.ts`: if the value is `off` or `failed`, the footer shows "OS sandbox: off". If it is `failed`, a warning also tells the student to report the error.
 
 ### Turn it off (teacher)
 

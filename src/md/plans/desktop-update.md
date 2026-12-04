@@ -1,6 +1,7 @@
 # Plan: Check for Updates and Update (CatChat Desktop)
 
-Status: research, 2026-12-01. Nothing in this file is built yet.
+Status: partly done (2026-12-03). Built: Step 3 (electron-builder, unsigned macOS dmg and zip, Windows NSIS, the CLI in `resources/cli` outside asar) and Step 6 (src/md/infrastructure/desktop-release.md).
+Not built: Phase A (`latest.json`, Help > Check for Updates...), signing, notarization, electron-updater, a Linux package, and a release host.
 
 ## How the App Is Installed Now
 

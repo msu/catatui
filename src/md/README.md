@@ -1,6 +1,6 @@
 # CatChat CLI
 
-CatChat CLI is a terminal coding agent for MSU students. I (`@earendil-works/pi-coding-agent`). It uses the MSU CatChat models. CatVibes is the MSU GUI client.
+CatChat CLI is a terminal coding agent for MSU students. It is an extension to the pi coding agent (`@earendil-works/pi-coding-agent`). It uses the MSU CatChat models. CatVibes is the MSU GUI client.
 
 ## Stack
 
@@ -18,14 +18,19 @@ CatChat CLI is a terminal coding agent for MSU students. I (`@earendil-works/pi-
 
 - `bin/catchat.js`: the `catchat` command
 - `bin/update.js`: `catchat --version` update check and `catchat --update`
+- `bin/migrate.js`: the one-time move from `~/.catatui` to `~/.catchat` at the first start
+- `bin/os-sandbox.js`, `bin/catchat.sb`: the macOS OS sandbox (see [features/sandbox.md](features/sandbox.md))
 - `src/catchat/`: the pi extension. `index.ts` is the entry point.
 - `src/md/`: the intent of this project
+- `desktop/`: CatChat Desktop, the Electron app (see [features/desktop.md](features/desktop.md))
+- `feedback/`: the feedback Worker (see [infrastructure/feedback.md](infrastructure/feedback.md))
 - `mobile/`: the Flutter phone app for iOS and Android (see [features/mobile.md](features/mobile.md))
 - `skills/`: the `simplified-technical-english` skill
 - `themes/`: the `msu` and `msu-light` themes
 - `assets/`: the logo (`logo.svg` is the source; `logo.png` is 256x256)
-- `docs/`: the GitHub Pages site, and the install scripts `install.sh` and `install.ps1`
+- `docs/`: the GitHub Pages site, the install scripts `install.sh` and `install.ps1`, and the hidden catai installers in `docs/catai/`
 - `install.sh`, `install.ps1`: forwarders to the site for old installs
+- `scripts/`: the public release script, the auto mode evaluation, the demo data, and the health report
 - `test/`: the tests. `fake-pi.ts` is a small stand-in for the pi extension API.
 - `tmp/`: scratch work, plans, and TODOs. Git ignores this folder.
 
@@ -79,9 +84,12 @@ CatChat CLI is a terminal coding agent for MSU students. I (`@earendil-works/pi-
 - [features/website.md](features/website.md): the GitHub Pages site
 - [infrastructure/pi-harness.md](infrastructure/pi-harness.md): why pi, the launcher, and changes to pi internals
 - [infrastructure/distribution.md](infrastructure/distribution.md): install scripts and updates
-- [infrastructure/catai-install.md](infrastructure/catai-install.md): the hidden Windows installer for internal tests of CatChat Desktop
-- [infrastructure/feedback.md](infrastructure/feedback.md): the feedback Worker (Cloudflare, D1, R2)
+- [infrastructure/catai-install.md](infrastructure/catai-install.md): the hidden catai installers (Windows, macOS, Linux) for internal tests of CatChat Desktop
+- [infrastructure/desktop-release.md](infrastructure/desktop-release.md): the release build of the CatChat Desktop installers (macOS and Windows)
+- [infrastructure/feedback.md](infrastructure/feedback.md): the feedback Worker (Cloudflare, D1, R2), the request timings, and the dashboard
 
 ## Plans
 
 - [plans/auto-mode.md](plans/auto-mode.md): the auto mode plan and the evaluation results (built, see features/auto-mode.md)
+- [plans/desktop-update.md](plans/desktop-update.md): check for updates and update in CatChat Desktop (partly done)
+- [plans/feedback-screenshot.md](plans/feedback-screenshot.md): feedback with a screenshot, and error collection in CatChat Desktop (not started)

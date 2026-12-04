@@ -6,8 +6,8 @@ The `excel_read` and `excel_write` tools read and write `.xlsx` files. The code 
 
 - Many students (for example business students) do not have Python. Without these tools, the model uses Python and openpyxl to write Excel files, and this fails.
 - The tools use exceljs, a Node library. Node is already in the CatChat CLI install, so the student installs nothing more.
-- `excel_read` returns each sheet as tab-separated rows, with the row number first. The model can then name cells (A1, B2). A formula shows as `=FORMULA -> last result`. The limit is 500 rows per sheet and 50,000 characters.
-- `excel_write` writes a full workbook: sheets of rows of values. A string that starts with `=` is a formula. The first row is bold and frozen by default. The column width comes from the longest value.
+- `excel_read` returns each sheet as tab-separated rows, with the row number first. The model can then name cells (A1, B2). A formula shows as `=FORMULA -> last result`. The `sheet` parameter reads one sheet. The limit is 500 rows per sheet and 20,000 characters.
+- `excel_write` writes a full workbook: sheets of rows of values. A string that starts with `=` is a formula. The first row is bold and frozen by default (`header`). The column width comes from the longest value (8 to 50 characters). A sheet name has at most 31 characters.
 - Models often send numbers as strings (`"1.50"`). Excel keeps a string as text, and SUM skips text. So `excel_write` makes a number from a string that is a number. A string with a leading zero (a zip code, `007`) stays text.
 - `excel_write` sets "full calculation on load", because exceljs does not calculate formulas. Excel calculates them when the student opens the file.
 - `excel_write` is a file change. `CHANGE_TOOLS` in `config.ts` has it, so the sandbox, the ask prompt, plan mode, the `ta` option, and `/undo` treat it like `write`. `excel_read` is in `READ_TOOLS`.

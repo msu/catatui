@@ -4,7 +4,8 @@ The system prompt tells the model that the user is a student or an employee of M
 
 ## Decisions
 
-- The section is always on, in the CLI and in the desktop app.
+- The section is always on, in the CLI and in the desktop app. Its name is `montana-state-university`.
+- It gives the MSU terms (Fall, Spring, Summer) and the form of a course code (for example CSCI 132).
 - It gives the MSU links for the Schedule of Classes, the academic calendar, and the catalog. It tells the model not to make up MSU facts.
 - The section does not include the NetID or other personal data.
 

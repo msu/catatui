@@ -2,16 +2,20 @@
 
 A phone app for iOS and Android. The code is in `mobile/`. It is a Flutter project.
 
+The new name of the app is CatChat Mobile. The code still uses the old name catai: the app name on the screen, the Dart package `catai`, the bundle id `edu.montana.catai`, the `catai://` callback scheme, and `CATAI_DEMO`. The rename in the code is not done.
+
+Status: the app is built, with the chat, the sign-in, saved chats, and the demo mode. "Tested" and "Not Tested" below give what runs on which phone.
+
 ## Decisions
 
 - The app is a CatChat chat client. A phone cannot run pi (pi needs Node and a project folder), so the app has no file tools, no sandbox, no modes, and no undo.
 - The app talks to CatChat directly: `GET /v1/models` for the model list and `POST /v1/chat/completions` with `stream: true` for the answer.
 - Flutter, because one code base makes the iOS app and the Android app.
-- The app is named "catai", the same as the desktop app. The bundle id is `edu.montana.catai`.
+- The app has the old desktop name, catai. The bundle id is `edu.montana.catai`.
 - The endpoints, the default model, the preferred models, the hidden models, and the model notes are a copy of `src/catchat/config.ts` in `mobile/lib/config.dart`. Change the two files together.
-- Sign-in has the same two options as catatui (see [sign-in.md](sign-in.md)):
+- Sign-in has the same two options as CatChat CLI (see [sign-in.md](sign-in.md)):
   1. MSU SSO with CatChat App Connect. The app opens the `/connect` page in the system sign-in sheet (`flutter_web_auth_2`: ASWebAuthenticationSession on iOS, a Custom Tab on Android). The sheet is Safari or Chrome, so Paste, password AutoFill, and the MFA prompts work as in the browser. The redirect address is `http://127.0.0.1:53682/callback`. The sheet can stop only at an app address, so while the sheet is open, the app listens at the redirect address (`LoopbackForwarder` in `auth.dart`) and sends the redirect on to `catai://callback`. That closes the sheet, and the app reads the code. Then the app sends the code and the PKCE S256 verifier to `POST /connect/token`. App Connect needs no change.
-  2. The student makes a key at catchat access and pastes it. `cleanKey` does the same clean-up as catatui.
+  2. The student makes a key at catchat access and pastes it. `cleanKey` does the same clean-up as CatChat CLI (`cleanKey` in `src/catchat/auth.ts`).
 - The app sends the key to `/v1/models` before it saves the key.
 - The key is in the secure storage of the phone (Keychain on iOS, Keystore on Android), not in a file.
 - The app sends the key name `catai-mobile` to App Connect, so the key is `<username>_catai-mobile`.
@@ -41,9 +45,9 @@ A phone app for iOS and Android. The code is in `mobile/`. It is a Flutter proje
 ## Demo mode
 
 - Demo mode is for the demo with mock data (see [mobile-demo.md](mobile-demo.md)). It is off by default.
-- It is a build setting, like `--demo-mode` on the desktop: `flutter run --dart-define=CATAI_DEMO=true` (the same option for `flutter build`). A student cannot turn it on in a normal build.
+- It is a build setting, like `--demo-mode` in CatChat Desktop: `flutter run --dart-define=CATAI_DEMO=true` (the same option for `flutter build`). A student cannot turn it on in a normal build.
 - In demo mode, the top bar and the drawer show a "DEMO" badge, and a new chat shows the note "Demo: the student data is mock data."
-- Demo video: a tap on the DEMO badge (top bar of the chat and of Classes, and the drawer; not the badge on the plan card) plays a 43 s video of the demo in a popup (`demo_video.dart`, `video_player`). The video is `assets/demo/demo_video.mp4` (480 × 1172, H.264, no sound, captions in the video, 2.3 MB). It was recorded in the iPhone simulator on 2026-11-19 with the demo questions, Classes, and Advising; the key name in the drawer is blurred. A tap on the video pauses it; at the end, a tap plays it again. The full 2.5 minute video is in `tmp/demo-video/` (not in git). `integration_test/demo_video_test.dart` checks on a device that it plays.
+- Demo video: a tap on the DEMO badge (top bar of the chat and of Classes, and the drawer; not the badge on the plan card) plays a 43 s video of the demo in a popup (`demo_video.dart`, `video_player`). The video is `assets/demo/demo_video.mp4` (480 x 1172, H.264, no sound, captions in the video, 2.3 MB). It was recorded in the iPhone simulator on 2026-11-19 with the demo questions, Classes, and Advising; the key name in the drawer is blurred. A tap on the video pauses it; at the end, a tap plays it again. The full 2.5 minute video is in `tmp/demo-video/` (not in git). `integration_test/demo_video_test.dart` checks on a device that it plays.
 - In demo mode, the starter prompts of a new chat are the seven demo questions (`demoQuestions` in `demo_tools.dart`), with names from the mock data. A tap puts the full question in the message box.
 - `demoBuild` in `config.dart` reads the setting. `AppState.demo` has the value, so the tests can set it.
 
@@ -90,7 +94,7 @@ The fake end points of the demo. Only in demo mode. See [mobile-demo.md](mobile-
 - Stop closes the HTTP connection at once. The app keeps the part of the answer that came. The stream is not an `async*` function, because such a stream stops only at its next `yield`.
 - Timeout: the chat stops with "CatChat did not answer in time. Try again." when CatChat sends nothing for 3 minutes (no start of the answer, or no next line). Each line of the stream starts the 3 minutes again, also a line with no text, so a model that thinks for a long time is not stopped. 3 minutes, not less: with a busy model, the start of an answer was seen to take 1 minute 40 seconds (2026-12-02).
 - Try Again: an error from a question shows a Try Again button next to it. It sends the same question again and replaces the part of the answer that came. Stop gives no button.
-- The app saves a chat after each complete answer, and after Stop.
+- The app saves a chat after each complete answer, after Stop, and when the app goes to the background (`saveNow`), because the system can end the app there with no warning.
 - On iOS the sign-in sheet is ephemeral (`preferEphemeral`): it keeps no cookies, so a different student can sign in on the same phone, and iOS does not ask "catai wants to use ... to sign in". Password AutoFill still works.
 - On Android the sign-in is a normal Chrome Custom Tab, not a private one. In a private tab, catchat-access lost its cookie during the Microsoft and Duo steps: it showed "Invalid state parameter", or its Key Manager page instead of "Create key". So MSU cookies stay in Chrome on an Android phone.
 - On Android, a foreground service (`SignInKeepAliveService.kt`, started from `sign_in_keep_alive.dart`) runs while the sign-in tab is open, with the notification "Signing in to CatChat". Without it, Android freezes the app behind Chrome and closes its sockets within seconds, and the redirect to 127.0.0.1 fails with ERR_CONNECTION_REFUSED. The service stops when the tab closes. If it cannot start, the sign-in goes on without it.

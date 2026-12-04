@@ -5,12 +5,12 @@ While the student types, a fast model completes the message. The rest of the mes
 ## Code
 
 - `src/catchat/suggest.ts`: the request, the model, the delay, and the setting. The desktop app loads this file with jiti.
-- `src/catchat/suggest-editor.ts`: the terminal editor (`SuggestEditor`) and the `/suggest` command.
+- `src/catchat/suggest-editor.ts`: the terminal editor (`SuggestEditor`) and the `/suggest` command. Only the CatChat CLI command loads it (`CATCHAT_CLI=1`).
 - `desktop/main.ts` (`suggest` IPC) and `Composer` in `desktop/src/App.tsx`: the desktop message box.
 
 ## Behavior
 
-- After a pause of 450 ms in typing, CatChat CLI sends the text and the last answer to `gemma4-31B-it`. The answer takes approximately 0.5 s.
+- After a pause of 450 ms in typing (`SUGGEST_DELAY_MS`), CatChat CLI sends the text and the end of the last answer (at most 600 characters) to `gemma4-31B-it`. The answer takes approximately 0.5 s. A request stops after 4 seconds.
 - Only when the cursor is at the end of the text, the text has 3 or more characters, and the text is not a `/command` or a `!shell` command.
 - A new key removes the suggestion. The request for an old text stops.
 - After Tab, a new pause starts a new request. So the student can accept a long message in parts.
@@ -29,7 +29,7 @@ While the student types, a fast model completes the message. The rest of the mes
 `"suggest"` in `~/.catchat/catchat.json` (`settings.ts`). Off by default since 0.9.2. Each pause in typing sends one request to CatChat, and in an exam on 2026-12-02 these requests added load.
 
 - Terminal: `/suggest on` or `/suggest off`.
-- Desktop app: Settings (CatChat Desktop menu > Settings on macOS, File > Settings on Windows).
+- Desktop app: Settings > Suggestions, "Suggest the rest of my message" (CatChat Desktop menu > Settings on macOS, File > Settings on Windows).
 - CatChat CLI reads the file before each request, so a change is active at once.
 
 ## Cost

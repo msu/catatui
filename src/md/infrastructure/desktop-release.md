@@ -7,7 +7,7 @@ This procedure makes the installers of CatChat Desktop:
 
 Each installer must be built on its own operating system. The app contains the CatChat CLI and a git program (dugite), and that git program is for one operating system and one processor type.
 
-The builds are not signed. See "Signing" below.
+The builds are not signed. On a Mac with no certificate, the build gives the app an ad hoc signature, so it runs on Apple silicon. See "Signing" below.
 
 ## 1. Set the Version
 
@@ -23,7 +23,7 @@ Requirements: macOS, Node.js 24 or later, and git.
 
 1. In the repository root, run `npm install`.
 2. In `desktop/`, run `npm install`.
-3. In `desktop/`, run `npm run dist:mac`.
+3. In `desktop/`, run `npm run dist:mac`. The script (`desktop/build.ts`) checks the types, builds the renderer, copies the CLI package, and runs electron-builder.
 4. The files are in `desktop/release/`.
 
 The build uses the processor type of the Mac. An Apple silicon Mac makes an `arm64` build. An Intel Mac needs an `x64` build. For an `x64` build, build on an Intel Mac. A build for both types on one Mac is not tested.

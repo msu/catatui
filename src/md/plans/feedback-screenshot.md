@@ -1,6 +1,7 @@
 # Plan: Feedback With a Screenshot, and Error Collection (CatChat Desktop)
 
-Status: research, 2026-12-01. Nothing in this file is built yet, except the items in "What Exists".
+Status: not started (2026-12-03). The items in "What Exists" are built. The Steps are not built. The main process file is now `desktop/main.ts`.
+Migration 0002 is now `0002_diagnostics.sql` (0.9.2), so the `source` migration needs a different number.
 
 ## What Exists
 

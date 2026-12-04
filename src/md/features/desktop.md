@@ -8,7 +8,7 @@ A desktop app (like Claude Desktop) for students who do not use the command line
 - The app starts `bin/catchat.js --mode rpc` as a child process in the project folder. It talks to CatChat CLI with pi RPC: JSONL commands on stdin, and responses and events on stdout. See pi `docs/rpc.md`, `docs/json.md`, and `docs/rpc-extension-ui.md`.
 - The CatChat CLI extension works with no change: the provider, the models, the tools, the sandbox, the permissions, and undo.
 - The code is in this repository, so the app and the CLI use the same extension code. The CLI npm package does not include `desktop/` (see `files` in `package.json`).
-- The renderer is React, built with Vite to `desktop/dist/`. It has no Node access. `preload.cjs` gives it four functions: `command`, `respond`, `project`, and events.
+- The renderer is React, built with Vite to `desktop/dist/`. It has no Node access. `preload.cjs` gives it `window.catchat`: the RPC `command`, `respond`, and events, and one function for each IPC channel of `main.ts` (sign-in, projects, files, feedback, Diagnostics, settings, and the menu).
 - Dialogs from CatChat CLI (`ctx.ui.select`, `confirm`, `input`, `editor`) show as a modal. Notices show in the chat. `setStatus` entries (for example the mode) show as chips in the header.
 - Model output can contain HTML. The app shows HTML as text, and the page has a strict Content-Security-Policy.
 - Links open in the normal browser, not in the app.
@@ -18,7 +18,8 @@ A desktop app (like Claude Desktop) for students who do not use the command line
   - `preload.cjs` stays JavaScript, because the sandboxed preload does not strip types. `src/bridge.d.ts` has the types of `window.catchat`. Keep the two files the same.
   - Vite builds `src/*.tsx`. Vite does not check types. `npm run typecheck` (`tsc -p .`) checks them, and `build.ts` runs it before the build.
   - `strict` is on in `tsconfig.json`. The pi RPC records and the IPC results stay `any` (`bridge.d.ts`). `App.tsx` gives names to the shapes that it reads.
-  - `npm run build` (the catai installers use it) does not check types, so a type error does not stop a student install.
+  - `npm run build` (the old installers `docs/catai/install.sh` and `install.ps1` use it) does not check types, so a type error does not stop a student install.
+  - `npm run dist:mac` and `npm run dist:win` (`build.ts`) check the types, build the renderer, copy the CLI package to `.build/cli`, and run electron-builder. Build on the target system.
 
 ## Milestones
 
@@ -27,7 +28,7 @@ A desktop app (like Claude Desktop) for students who do not use the command line
 3. Done: the mode menu (mode, ta, sandbox, ste) and the Undo button. Allow and Deny dialogs were done in milestone 1.
 4. Done: the project screen (recent projects and a folder picker), the Chats menu (new chat and old chats), and the history of an old chat.
 5. Done: the Files panel. It lists the files that the agent changed in this chat, with a diff for each text file.
-6. Ship: electron-builder, macOS notarization, Windows signing, GitHub Releases, auto-update, and download links on the site.
+6. Started: `build.ts` and electron-builder make a macOS `.dmg` and `.zip` and a Windows NSIS installer. The packaged app has the CLI package in `<resources>/cli`. Open: signing and notarization, GitHub Releases, auto-update, and download links on the site.
 
 ## Demo mode
 
@@ -59,15 +60,15 @@ A desktop app (like Claude Desktop) for students who do not use the command line
 - A file with a zero byte in its first 8 KB is binary (Excel and Word files are zip files). Binary files and files over 300 KB have no text diff: "Changes" shows a note and "Roll back..." (the same question as the tree menu).
 - "Open the file" opens only files in the project, with the normal app for the file type.
 - Limits: the panel does not show changes from bash commands. For an old chat that the student opens again, the list starts empty.
-- Chat and Project. The app starts in Chat. A chat is a project in a hidden folder, `Documents/CatChat/Chats/<date time>`, with the same tools (also code), but with no file tree and no path row. The header has a Chat and Project switch. The Chats button shows the name of the open chat (or the last chat). The Projects button shows the name of the open project (or the last project). Both buttons have a fixed width, and a long name ends in "...". In a project, the path row shows "Project Directory:" and the path (a click opens the project screen). Chats and Projects are split buttons. A click on the main part moves to the last chat or the last project (the folder picker if there is no project). The arrow opens a menu: Chats has "New chat" and the five last chats. Projects has "New project...", "New chat in this project" (in a project only), the five last projects, and "All projects...". History on the right shows all chats and projects.
+- Chat and Project. The app starts in Chat. A chat is a project in a hidden folder, `Documents/CatChat/Chats/<date time>`, with the same tools (also code), but with no file tree and no path row. In a project, the path row shows "Project Directory:", the path (a click opens the project screen), and the Conversation menu. The session button in the header changes between chats and projects (see "Header" below).
 - At launch the app reuses the newest chat folder if it is empty and has no chat, so launches do not leave empty folders.
-- If the app was last in a project, the empty chat shows "Resume project <name>". `state.json` has `lastProject` and `lastKind`.
-- The Project tab is a menu: "New project...", the five last projects, and "All projects...". "New project..." opens "Select A Folder For Your Project", a folder picker in the app. It has places on the left (CatChat Desktop projects, Documents, Desktop, Downloads, Home), the folders on the right, and "New Folder". It starts in Documents/CatChat. A place itself cannot be the project: select or make a folder in it.
+- `state.json` has `lastProject` and `lastKind`. The app starts a process in advance for `lastProject` (see "Fast switch").
+- "New Project..." opens "Start Or Open A Project", a folder picker in the app. It has places on the left (CatChat Desktop projects, Documents, Desktop, Downloads, Home), the folders on the right, and "New Folder". It starts in Documents/CatChat. A place itself cannot be the project: select or make a folder in it.
 - History lists chats and projects by last use, under day headings (Today, Yesterday, then dates). Each row has an icon (a chat bubble or a folder), a title, and "Chat" or "Project <name>" with the time. No paths.
 - Titles: Qwen (the default model) makes a 3 to 6 word title for each chat, from its text. The titles are in `titles.json` in the app data folder. The app makes a title after the agent is done in a chat with no title, and in the background for the 30 newest chats in History (3 at a time). Qwen thinks first, so the request has room for 800 tokens. A title takes about 1 second. Before the title is there, History shows the first line of the chat.
 - "Permissions" is the app name for the CatChat CLI modes (ask, plan, auto, yolo). The CLI command is still `/mode`. The model and the permissions are one button, "<model> | <permission>", with one menu (Model, Permissions, Options).
 - `CATCHAT_DESKTOP_USER_DATA` moves the app data (state.json) to a different folder, for tests. Without it, tests change the real app data, also with a different HOME.
-- Layout: the header has the app name, the Chats and Projects split buttons, History, and the account. The file tree is full height on the left. The chat and the message box are one column. The message box is flush with the column edges and has a sunken text field.
+- Layout: the header has the logo, the app name, the session button, the status chips, and the account. The file tree is full height on the left. The chat and the message box are one column. The message box is flush with the column edges and has a sunken text field.
 - Keyboard:
   - The areas are the file tree, the side panel, the chat, and the message box. F6 and Shift+F6 move between them.
   - File tree: Up and Down move, Right opens a folder, Left closes it or goes to the parent, Enter adds the file to the chat.
@@ -79,11 +80,12 @@ A desktop app (like Claude Desktop) for students who do not use the command line
 - The window opens at its last place and size. If the screens changed and the title bar is not on a screen, the window opens centered on the main screen.
 - Application menu (main.ts buildMenu):
   - CatChat Desktop (macOS): About CatChat Desktop, Sign Out, Hide, Quit.
-  - File: New Chat (Cmd+N), New Project... (Cmd+Shift+N), New Chat in This Project (Cmd+Alt+N), Open Project... (Cmd+O), Open Recent Project, Show Project in Finder, Close Project (Cmd+Shift+W).
+  - CatChat Desktop also has Settings... (Cmd+,) and Services.
+  - File: New Chat (Cmd+N), New Project... (Cmd+Shift+N), New Window (Cmd+Alt+N), New Conversation (Cmd+Ctrl+N; Ctrl+Alt+Shift+N on Windows), Advising and Classes (demo mode only), Open Project... (Cmd+O), Show All History... (Cmd+Y), Open Recent Project, Show Project in Finder (Explorer), Close Project (Cmd+Shift+W). On Windows and Linux, File also has Settings... (Ctrl+,).
   - Edit: the standard items.
-  - View: Show Files (Cmd+B), Next Area (F6), Previous Area (Shift+F6), zoom, full screen, developer tools.
-  - Agent: Stop (Cmd+.), Undo Last Request (Cmd+Alt+Z), the permissions (Ask, Plan, Yolo), and the options. The checks show the CatChat CLI state.
-  - Window, and Help: What CatChat Desktop Can Do (/help) and the CatChat Desktop website.
+  - View: Show Files (Cmd+B), Web Preview (Cmd+Shift+P), Next Area (F6), Previous Area (Shift+F6), zoom, full screen, developer tools.
+  - Agent: Stop (Cmd+.), Undo Last Request (Cmd+Alt+Z), the permissions (Ask, Plan, Auto, Yolo), the options (Teaching Assistant, Sandbox, Simple English), Thinking, and Next Thinking Level (Cmd+Shift+T). The checks show the CatChat CLI state.
+  - Window, and Help: What CatChat Desktop Can Do (/help), Send Feedback..., Diagnostics, and CatChat Desktop Website.
   - The menu items send an action to the renderer, which does the same thing as the button. The test hook CATCHAT_DESKTOP_MENU="Agent>Plan ;; File>New Project..." clicks menu items.
 - Undo is on only if there is an undo step. In RPC mode, `undo.ts` sends the number of steps in the status `catchat-undo`.
 - At launch, the app opens the folder on the command line, or else the last project (`state.json` in the Electron user data folder). If that folder is gone, it shows the project screen.
@@ -92,7 +94,7 @@ A desktop app (like Claude Desktop) for students who do not use the command line
 - The account shows the NetID: CatChat names keys `<NetID>_<name>`. For a pasted key, the app gets the alias from `/key/info`. CatChat has no real name: `/key/info` gives only `user_id` (the NetID), and `/user/info` answers "User not found". For a real name, RCI must add it, for example to the App Connect response.
 - After an SSO sign-in, the app comes to the front and shows a check mark animation, then starts CatChat CLI.
 - The file tree (left) lists the project files. In a git repository, `git ls-files` gives the list, so `.gitignore` applies. File names have IntelliJ colors for the git status: green (new or untracked), blue (modified or renamed), red with a line through (deleted). A folder with changes is blue. "Changed only" shows only changed files. A folder that is not a git repository has no colors and no "Changed only". The app runs git from the dugite package with the safety settings of git.ts, so the student does not need git. A repository with risky settings (git.md) shows no git status.
-- The tree header has a refresh icon and a « button that hides the tree. A thin strip with » shows it again.
+- The tree header has a refresh icon and a "Hide the files" button (a left double angle quote) that hides the tree. A thin strip ("Show the files") shows it again.
 - The tree has a search field at the top. Each word must be in the path (any case). A search opens all matching folders. Escape clears it. Enter adds the file to the chat if only one file matches.
 - A right click on a file shows a native menu: Add to chat, Open, Diff (a modified text file), Show in Finder (Explorer), Copy path, and Copy relative path. A folder has Show in Finder and the copy items.
 - A click on a file in the tree selects it. A double click (or Enter, or "Open") opens it in CatChat Desktop, in the side panel: the editor for a text file, else a read-only view. A drag into the chat, or "Add to Chat" in the right-click menu (for the keyboard and screen readers), adds the file to the chat.
@@ -135,8 +137,8 @@ A desktop app (like Claude Desktop) for students who do not use the command line
   - Anywhere else in the window: a copy in the project folder, then the file goes into the chat as a file card. A folder is copied, but it does not go into the chat.
   - The original stays where it was. A name that is there already gets " copy" (" copy 2", ...), like Finder. CatChat Desktop does not copy a folder that has the project in it.
   - A window listener catches drops outside the chat and the tree, because Chromium opens a dropped file in the window.
-- The desktop app is named "CatChat Desktop" (the header). The window title is "CatChat - <place>". The header has a larger logo. The project path is in a row under the header, with "Open New Folder".
-- The message box: the text field on the left. Undo, Send, the model, and the mode on the right, in this order. While the agent works, Send becomes a red Stop button with a spinner.
+- The desktop app is named "CatChat Desktop" (the header). The window title is "CatChat - <place>". The header has a larger logo. The project path is in a row under the header.
+- The message box: the text field on the left. Send and Undo on the right, and the model and permissions button under them. While the agent works, Send becomes a red Stop button with a spinner.
 - History lists the chats of all projects (`SessionManager.listAll`, newest 100), each with its folder. A chat in a different folder opens that project first.
 - The chat goes to the bottom after a send or a dropped file.
 - The agent text uses Atkinson Hyperlegible (SIL Open Font License, from `@fontsource/atkinson-hyperlegible`), at a larger size. The font is in the app, so it works with no network.
@@ -149,12 +151,12 @@ A desktop app (like Claude Desktop) for students who do not use the command line
 - `CATCHAT_DESKTOP_CLICK="a ;; b"` clicks each element before the screenshot. `CATCHAT_DESKTOP_WAIT` sets the wait before the prompt (milliseconds).
 - `CATCHAT_DESKTOP_SNAPSHOT=out.png` runs the app with a hidden window and saves a screenshot. `CATCHAT_DESKTOP_PROMPT` sends a prompt first, and `CATCHAT_DESKTOP_ANSWER=1` clicks the first option of each dialog. This is for tests.
 - The permissions (ask, plan, auto, yolo) and ta last for one CatChat CLI session. The app starts CatChat CLI again for each chat and project, so it keeps the last values in state.json and sets them again after each start. The CLI does not keep them.
-- Fast switch: CatChat CLI cannot change its folder, so each chat and project has its own CatChat CLI process. The app keeps up to 3 processes. The old process stays when the app moves to another folder, so a switch back is fast. Two seconds after a start, the app starts a process for the one-click switch target (from a chat the last project, from a project the last chat). A process from before a new sign-in stops and starts again.
+- Fast switch: CatChat CLI cannot change its folder, so each chat and project has its own CatChat CLI process. Each window has one active process. The old process stays (parked) when the app moves to another folder, so a switch back is fast. At most 2 processes stay parked (`POOL_PARKED`), and the oldest stops first. Two seconds after a start, the app starts a process for the one-click switch target (from a chat the last project, from a project the last chat). A process from before a new sign-in stops and starts again.
 - Header: one session button on the left, after the app name. It shows "Chat: <name>", "Project: <name>", or "Advising", and has a fixed width. Its menu has two columns:
-  - Left: New Chat, New Project..., Advising, and below a line "New Window" (Cmd+Alt+N), with their keyboard shortcuts. All Projects... is in the File menu (Cmd+O).
+  - Left: New Chat, New Project..., Advising and Classes (demo mode only), and below a line "New Window" (Cmd+Alt+N), with their keyboard shortcuts. All Projects... is in the File menu (Cmd+O).
   - Right: the five last chats, projects, and the advising session (one row), and "Show All History..." (Cmd+Y). Each row has an "open in a new window" button with a tooltip.
 - New chat screen: the CatChat Desktop brand (logo, name, "Your AI Agent at Montana State University") in the middle. "Continue where you left off" shows the eight last chats, projects, and the advising session as buttons at the top. A click opens one (Cmd+click: in a new window). When the chat starts, the buttons fade away.
-- History window: a search field, a type filter (All, Chats, Projects, Advising), and the list by day. Up and Down move, Enter opens, Escape closes.
+- History window: a search field, a type filter (All, Chats, Projects, and in demo mode Classes and Advising), and the list by day. Up and Down move, Enter opens, Escape closes.
 - Advising view: the "Advising tasks" panel is always on the left (in the place of the file tree). A click on a task sends it. The tasks are off while the agent works. The start screen has a heading, a short description, and a "Demo" note.
 - Conversations: in a project, the right side of the project bar has the Conversation menu. The button shows the open conversation. The menu has New Conversation (Cmd+Ctrl+N, also in the File menu) and all conversations in the project, with the time and the number of messages. Point to a conversation to rename it (the app title in titles.json) or delete it (after a question, the session file goes to the trash; the project files do not change). A project opens its last conversation. A conversation is a pi session in the project folder. A chat is a conversation in its own hidden folder.
 - Classes: the session menu and File > Classes (Cmd+Shift+C) open the Classes overview. Each class has its own chat, which can link to a project. See classes.md.
@@ -176,17 +178,21 @@ A desktop app (like Claude Desktop) for students who do not use the command line
     - A static site: the HTML files of the project (not node_modules or build output), index.html first.
   - The preview shows only this project: localhost addresses and project files. The address bar refuses other sites. A link to another site in the page opens in the normal browser (main.ts "will-navigate").
 - Suggestions in the message box: the rest of the message in gray with a "Tab" label. Tab accepts it, Escape hides it. See [suggest.md](suggest.md).
-- Settings (CatChat Desktop menu > Settings, Cmd+,; File > Settings on Windows): a wide window with the suggestion setting and the idle compaction setting side by side. The window writes `catchat.json` (settings.ts, `get-settings` and `set-setting` IPC). A change saves at once. A running CatChat CLI process reads the file the next time it needs the setting.
+- Settings (CatChat Desktop menu > Settings, Cmd+,; File > Settings on Windows): a wide window with three settings side by side: Suggestions, Request timing ("Share request timing with the course staff", see diagnostics.md), and Compaction while idle (see idle-compact.md). The window writes `catchat.json` (settings.ts, `get-settings` and `set-setting` IPC). A change saves at once. A running CatChat CLI process reads the file the next time it needs the setting.
 - Areas from the chat: the open_view tool (views.ts) shows a card with a button that opens Advising, Classes, or one class chat. In demo mode only, the app prompt (`appPrompt` in widget.ts) lists the areas and their data, so the model offers the button when the student asks about grades, the transcript, requirements, classes, or due dates. The student clicks the button; the tool does not switch by itself.
 - Thinking level: the model button's menu has a "Thinking" slider under the model list, with one stop for each level that the model supports (off, minimal, low, medium, high). A click on a level name also sets the level. Shift+Tab in the message box and Agent > Next Thinking Level (Cmd+Shift+T) go to the next level, like Shift+Tab in the terminal. Agent > Thinking has the levels too. The button shows the level when it is not medium. The app keeps the level in state.json with the permissions and sets it after each CatChat CLI start.
   - pi sends the level as reasoning_effort. On CatChat, gpt-oss follows it (low: about 900 thinking characters, high: about 4900). Qwen does not change (measured 2026-11-03).
 - Queued messages: a message sent while the agent works waits in pi's queue (followUp). The chat shows it at the end, faded with a dashed border, and "Queued: this message waits until the agent is done. Edit". Edit takes the queued messages back into the message box (pi clear_queue). When the agent takes a message, it moves into the chat. Stop takes the queued messages back first, so pi does not send them after the stop.
-- App-only tools: the app starts CatChat CLI with `CATCHAT_DESKTOP=1`. Only then CatChat CLI loads new_project, show_widget, show_preview, open_view, and the app prompt. The CLI does not load them.
+- The Working line: a timer, a note after 20 seconds with no data, and "Stop and Retry" after 2 minutes (see diagnostics.md). A pi compaction shows "Compacting the chat" with a timer (see idle-compact.md).
+- When pi retries a failed request (3 tries), the answer shows "The model had an error. Retrying (1 of 3)...", not a final error. A known model error shows one line that says what to do, with the full error under "Details" (`explainError` in chat.ts).
+- On macOS, the app runs CatChat CLI in the OS sandbox (`agentCommand` in main.ts, see sandbox.md). `"osSandbox": false` in state.json turns it off.
+- App-only tools: the app starts CatChat CLI with `CATCHAT_DESKTOP=1`. Only then CatChat CLI loads new_project, show_widget, show_preview, the editor and move notes, and the app prompt. open_view also needs `CATCHAT_DEMO=1`. The CLI does not load them.
 - GitHub: the account menu shows the GitHub sign-in for the git tools: "Sign in to GitHub..." opens a window that opens the GitHub token form and takes the pasted token (main.ts "github-sign-in", github.ts). The renderer never gets the token. Two weeks before the token expires, the menu shows "New token...".
 
 ## Feedback
 
 - Help > Send Feedback... opens the feedback form. See [feedback.md](feedback.md).
+- Help > Diagnostics shows the request log, the errors, and a network test. See [diagnostics.md](diagnostics.md).
 - The main process takes the screenshot (`webContents.capturePage()`) and gets the conversation (`get_messages`) before the renderer draws the form. The data stays in the main process. `feedback-send` sends only the ticked parts.
 - "Report this error": each red error item in the chat has this button. It opens the form with the kind `error`. A model or server error (the error of an assistant answer) also cuts the conversation at that answer.
 - Agent crash: main.ts keeps the last 100 lines of the agent stderr output. The "The agent stopped" notice has "Report this error", and the report has these lines.

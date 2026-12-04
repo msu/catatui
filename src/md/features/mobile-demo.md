@@ -1,6 +1,8 @@
 # Mobile Demo (plan)
 
-A demo of the phone app with mock data, and a demo video. This file is the plan. The cards are card-11 to card-20. Built: the new mock data (card-13) and demo mode (card-14).
+A demo of the phone app (CatChat Mobile, old name catai) with mock data, and a demo video. This file is the plan. The cards are card-11 to card-20.
+
+Built (see [mobile.md](mobile.md)): the shared mock data (card-12), the new mock data (card-13), demo mode (card-14), the mock tools (card-15), the Classes screen (card-16), Advising with the plan card (card-17), the seven starter questions (card-18), and a 43 s demo video in the app (card-19). The Android sign-in works in the emulator. The Android chat with the real CatChat is not tested (card-20).
 
 ## Goal
 
@@ -10,7 +12,7 @@ A demo of the phone app with mock data, and a demo video. This file is the plan.
 
 ## What the desktop demo has
 
-The desktop demo is `catai --demo-mode` (see [desktop.md](desktop.md), "Demo mode"). There is no demo video in this repository.
+The desktop demo is `CatChat Desktop --demo-mode` (see [desktop.md](desktop.md), "Demo mode"). There is no demo video in this repository.
 
 - Advising ([advising.md](advising.md), `src/catchat/advising.ts`): the transcript with grades and GPA, the Computer Science BS requirements with their status, the Spring 2027 sections (time, seats, prerequisite status), and a plan card with "Send to advisor".
 - Classes ([classes.md](classes.md), `src/catchat/classes.ts`): four classes (CSCI 305, CSCI 338, M 221, PHSX 222) with instructor, room, weights, policies, assignments, scores, due dates, syllabus, and short lecture notes. An overview (work due soon, term dates, grades) and one study helper chat for each class.
@@ -42,7 +44,7 @@ The app must give a correct, realistic answer to each of these from the mock dat
    - Campus activities: clubs, events with dates and places, recreation.
 3. Demo mode (card-14): off by default. In demo mode the app shows a "Demo" badge, a "mock data" note, and the mock student in the drawer. A build without demo mode has no demo data on the screen.
 4. Mock tools in the chat (card-15): the fake end points. See "Decision" below.
-5. Classes screen and class chat (card-16), and the Advising chat with the plan card (card-17), as on the desktop.
+5. Classes screen and class chat (card-16), and the Advising chat with the plan card (card-17), as on the desktop. Built: the phone has no separate class chat. A tap on a class puts "In <class>: " in the main chat.
 6. The seven questions as starter prompts in demo mode, and a check of each answer (card-18).
 7. The video (card-19).
 8. The Android check (card-20).
@@ -54,7 +56,7 @@ Decided 2026-11-18 by the human: mock tools with the real model.
 - The app gives CatChat the mock data as tools (OpenAI `tools` in `POST /v1/chat/completions`), runs each tool call on the phone, and sends the result back. The model writes the answer. This is how the desktop demo works, and each wording of a question works.
 - The phone must be on a network that reaches CatChat, also for the video.
 - Not built: a fully fake end point with fixed answers and no model. It gives the same result each time and needs no network, but only the questions in a script work, and it does not show the real product.
-- Not confirmed: that the CatChat models call tools correctly through the phone app's plain API calls. The tool-call test of 2026-10-28 (see [models.md](models.md)) used pi. card-15 tests this first.
+- The tool-call test of 2026-10-28 (see [models.md](models.md)) used pi. card-15 built the tool loop in the phone app (at most 5 rounds for one question).
 
 ## Rules for the mock data
 

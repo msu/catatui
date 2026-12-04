@@ -2,18 +2,20 @@
 
 > [!NOTE]
 > Branch `catchat`: the products are CatChat CLI and CatChat Desktop. The new project does not use GitHub. The install
-> scripts in `docs/`, `bin/update.js`, and this file still describe catatui on GitHub. The desktop app has build
-> scripts (`desktop/build.ts`). See `src/md/plans/desktop-update.md`.
+> scripts in `docs/` and `bin/update.js` still install and check catatui from the `fall-2026` branch on GitHub, so this
+> file uses the catatui names. The `catchat` command uses the same `bin/update.js`. The desktop app has build
+> scripts (`desktop/build.ts`, see [desktop-release.md](desktop-release.md)). See `src/md/plans/desktop-update.md`.
 
 catatui is on GitHub (`msu/catatui`). It is not on the npm registry. The install scripts are on https://catatui.cs.montana.edu.
 
 ## Branches
 
 - `fall-2026` is the live branch for the fall 2026 semester. Make the fixes for students on it.
-- `master` has the CatTalk work (CatTalk CLI, Desktop, and Mobile). Students do not get it.
+- `master` has the CatTalk work. Students do not get it.
+- `catchat` has the rename to CatChat CLI and CatChat Desktop. It goes to GitHub (`msu/catatui`) and to the MSU GitLab (`catchat-related/catchat-harnesses`). Students do not get it.
 - GitHub Pages serves `docs/` from `fall-2026`. The install scripts install the `fall-2026` tarball, and `catatui --update` reads the version from `fall-2026`.
 - catatui 0.9.0 and older read the version from `master`. They update to `fall-2026` through the site installer.
-- After each fix on `fall-2026`, merge `fall-2026` into `master`.
+- After each fix on `fall-2026`, merge `fall-2026` into `master` and into `catchat`.
 
 ## Install Scripts
 
@@ -53,4 +55,5 @@ The development repository is private. The public repository `msu/catatui` has G
 - `scripts/release.sh` copies these files from `HEAD` (only committed files) into a temporary clone of the public master. It makes one commit, "Release <version>", and the tag `v<version>`. Without `--push`, it shows the changes and does not push.
 - The script replaces the whole public tree, so a file removed from the list goes away in the public repository.
 - The script stops if the public repository already has the tag. Increase the version in `package.json` first.
+- On `catchat`, the list has `src/catatui`, not `src/catchat`.
 - `docs/catai` and `desktop/` are not on the list. The hidden catai installer downloads `desktop/` from the public tarball, so it does not work while `desktop/` is private.
