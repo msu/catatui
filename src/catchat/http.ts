@@ -2,12 +2,32 @@
 // permissions.ts decides if the student must allow the request first.
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { isIPv4 } from "node:net";
 import { Type } from "typebox";
 
 const MAX_CHARS = 50_000;
-// Link-local addresses (169.254.x.x and fe80::) include the cloud metadata service. Block them in all modes.
-const LINK_LOCAL = /^(169\.254\.|\[fe80:)/i;
 const TIMEOUT_MS = 30_000;
+const MAX_REDIRECTS = 5;
+
+// Link-local addresses (169.254.x.x and fe80::/10) include the cloud metadata service. Block them in all modes.
+// The URL parser gives IPv4 as dotted numbers, and IPv6 in brackets, lower case, with IPv4 in hex (::ffff:a9fe:a9fe).
+// Limit: a DNS name that resolves to a link-local address is not blocked.
+export function isLinkLocal(hostname: string): boolean {
+  const host = hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  if (isIPv4(host)) return host.startsWith("169.254.");
+  if (/^fe[89ab][0-9a-f]?:/.test(host)) return true;
+  // IPv4-mapped (::ffff:a.b.c.d) and IPv4-compatible (::a.b.c.d) addresses: check the IPv4 part.
+  const m = host.match(/^::(?:ffff:)?(?:([0-9a-f]{1,4}):([0-9a-f]{1,4})|(\d+\.\d+\.\d+\.\d+))$/);
+  if (!m) return false;
+  if (m[3]) return m[3].startsWith("169.254.");
+  return Number.parseInt(m[1], 16) === 0xa9fe;
+}
+
+function checkUrl(url: URL) {
+  if (isLinkLocal(url.hostname)) {
+    throw new Error(`Blocked: ${url.href} is a link-local address. The http tool cannot send requests to 169.254.x.x or fe80::.`);
+  }
+}
 
 const PARAMS = Type.Object({
   url: Type.String({ description: "Full URL, for example https://example.com/page or http://localhost:3000/api" }),
@@ -42,32 +62,46 @@ export function registerHttpTool(pi: ExtensionAPI) {
     promptSnippet: "Send HTTP requests (read web pages and docs, call APIs, test local servers)",
     parameters: PARAMS,
     async execute(_id, params, signal) {
-      const method = (params.method ?? "GET").toUpperCase();
-      if (LINK_LOCAL.test(new URL(params.url).hostname)) {
-        throw new Error(`Blocked: ${params.url} is a link-local address. The http tool cannot send requests to 169.254.x.x or fe80::.`);
-      }
+      let method = (params.method ?? "GET").toUpperCase();
+      let url = new URL(params.url);
+      let headers = params.headers;
+      let body = params.body;
       const timeout = AbortSignal.timeout(TIMEOUT_MS);
-      const res = await fetch(params.url, {
-        method,
-        headers: params.headers,
-        body: params.body,
-        redirect: "follow",
-        signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-      });
+      // Follow the redirects here, not in fetch, so each new URL gets the link-local check.
+      let res: Response;
+      for (let hops = 0; ; hops++) {
+        checkUrl(url);
+        res = await fetch(url, { method, headers, body, redirect: "manual", signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
+        const location = res.headers.get("location");
+        if (res.status < 300 || res.status > 399 || res.status === 304 || !location) break;
+        if (hops >= MAX_REDIRECTS) throw new Error(`Too many redirects: more than ${MAX_REDIRECTS} from ${params.url}.`);
+        await res.body?.cancel();
+        const next = new URL(location, url);
+        // Like fetch: 303, and 301 or 302 after a POST, become GET with no body.
+        if (res.status === 303 || ((res.status === 301 || res.status === 302) && method === "POST")) {
+          if (method !== "HEAD") method = "GET";
+          body = undefined;
+        }
+        // Like fetch: do not send the Authorization header to a different origin.
+        if (next.origin !== url.origin && headers) {
+          headers = Object.fromEntries(Object.entries(headers).filter(([k]) => k.toLowerCase() !== "authorization"));
+        }
+        url = next;
+      }
       const type = res.headers.get("content-type") ?? "";
-      let body = await res.text();
-      if (type.includes("html") && !params.raw) body = htmlToText(body);
-      const cut = body.length > MAX_CHARS;
-      if (cut) body = body.slice(0, MAX_CHARS);
-      const text = [
-        `${method} ${res.url}`,
+      let text = await res.text();
+      if (type.includes("html") && !params.raw) text = htmlToText(text);
+      const cut = text.length > MAX_CHARS;
+      if (cut) text = text.slice(0, MAX_CHARS);
+      const result = [
+        `${method} ${url.href}`,
         `Status: ${res.status} ${res.statusText}`,
         `Content-Type: ${type || "unknown"}`,
         "",
-        body,
+        text,
         cut ? `\n[Body cut at ${MAX_CHARS} characters.]` : "",
       ].join("\n");
-      return { content: [{ type: "text", text }], details: { status: res.status } };
+      return { content: [{ type: "text", text: result }], details: { status: res.status } };
     },
   });
 }
