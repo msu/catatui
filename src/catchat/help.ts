@@ -31,7 +31,7 @@ What it can do
   Web pages      read docs and call APIs               "Read the docs at https://... and explain X"
 
 Commands
-  /mode          ask, plan, or yolo mode; ta (teaching assistant), sandbox, and ste options
+  /mode          ask, plan, auto, or yolo mode; ta (teaching assistant), sandbox, and ste options
   /undo          put back the files the agent changed in your last request
   /model         pick a CatChat model
   /context       show how full the context window is
