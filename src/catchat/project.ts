@@ -22,8 +22,9 @@ const PARAMS = Type.Object({
 const projectsRoot = () => join(homedir(), "Documents", "CatChat");
 
 // Letters, digits, spaces, dots, - and _ only, so the name is a safe folder name on all systems.
+// No space or dot at the start or the end (Windows removes them at the end).
 function safeName(name: string): string {
-  const clean = name.replace(/[^A-Za-z0-9 ._-]+/g, " ").replace(/\s+/g, " ").trim().replace(/^\.+/, "").slice(0, 60);
+  const clean = name.replace(/[^A-Za-z0-9 ._-]+/g, " ").replace(/\s+/g, " ").replace(/^[\s.]+/, "").slice(0, 60).replace(/[\s.]+$/, "");
   return clean || "New Project";
 }
 

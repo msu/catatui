@@ -79,6 +79,11 @@ describe("new_project", () => {
       ["   ", "New Project"],
       ["CSCI 132: Lab #3", "CSCI 132 Lab 3"],
       ["x".repeat(100), "x".repeat(60)],
+      // No space or dot at the start or the end.
+      ["../../etc", "etc"],
+      [" . Notes . ", "Notes"],
+      ["Plan...", "Plan"],
+      [`${"x".repeat(59)} yz`, "x".repeat(59)],
     ];
     for (const [name, folder] of cases) {
       const res = await run({ name, goal: "g" }, { answers: ["Make the project"] }).result;
