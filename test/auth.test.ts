@@ -1,6 +1,7 @@
 // auth.ts: the pasted key and the MSU SSO sign-in (loopback redirect with PKCE). No network: a stand-in fetch for CatChat.
 
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { afterEach, describe, test } from "node:test";
 import { cleanKey, login, pastedKey, refreshToken, ssoLogin } from "../src/catchat/auth.ts";
@@ -213,5 +214,20 @@ describe("auth", () => {
       await bare.result;
       assert.equal(JSON.parse(String(calls.at(-1)?.init?.body)).code, "c6");
     } finally { bare.stop(); }
+  });
+
+  test("sso: after an SSH paste, no timer keeps the process open", () => {
+    // A child process signs in with a pasted code and a stand-in fetch, then must exit by itself.
+    // Before the fix, the 5-minute loopback timer kept it open.
+    const script = `
+      import { ssoLogin } from ${JSON.stringify(new URL("../src/catchat/auth.ts", import.meta.url).href)};
+      globalThis.fetch = async () => Response.json({ key: "k", key_alias: "a", expires_at: "2030-01-01T00:00:00Z" });
+      const cred = await ssoLogin({ onAuth: () => {}, onManualCodeInput: async () => "code" });
+      console.log(cred.access);
+    `;
+    const r = spawnSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8", timeout: 15_000 });
+    assert.equal(r.signal, null, "the process did not exit in 15 seconds");
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stdout.trim(), "k");
   });
 });

@@ -135,7 +135,15 @@ function startLoopback(state: string, signal?: AbortSignal): Promise<{ redirectU
     reply(200, page("Signed in to CatChat", "Close this tab and go back to CatChat CLI.", true));
     resolve(c);
   });
-  const close = () => server.close();
+  // Close the server and settle the code (a no-op if it is settled), so the 5-minute timer stops.
+  // An SSH paste wins the race with no browser redirect: without this, the timer kept the process open.
+  let closed = false;
+  const close = () => {
+    if (closed) return;
+    closed = true;
+    server.close();
+    reject(new Error("The sign-in loopback is closed."));
+  };
   return new Promise((ok) => server.listen(0, "127.0.0.1", () => {
     const addr = server.address();
     const port = typeof addr === "object" && addr ? addr.port : 0;
