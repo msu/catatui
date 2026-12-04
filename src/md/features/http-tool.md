@@ -13,4 +13,6 @@ The agent can send HTTP requests, for example to read docs or to test a local se
 ## Decisions
 
 - CatChat CLI changes HTML to plain text, so a web page does not fill the context with markup. It removes `script`, `style`, `noscript`, and `svg`. With `raw: true`, the tool returns the HTML.
-- CatChat CLI blocks link-local addresses (169.254.x.x and fe80::) in all modes, because these addresses include cloud metadata services. The check uses the host of the `url` parameter (`LINK_LOCAL`).
+- CatChat CLI blocks link-local addresses (169.254.x.x and fe80::/10) in all modes, because these addresses include cloud metadata services. IPv6 forms of 169.254.x.x (for example `[::ffff:169.254.169.254]`) are blocked too.
+- The tool follows redirects itself (at most 5), and checks each new URL. After a redirect to a different origin, it does not send the Authorization header.
+- Limit: a DNS name that resolves to a link-local address is not blocked.
