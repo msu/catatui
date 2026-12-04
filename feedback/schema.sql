@@ -4,7 +4,7 @@
 CREATE TABLE IF NOT EXISTS reports (
   id TEXT PRIMARY KEY,
   created TEXT NOT NULL,        -- ISO 8601, UTC
-  app TEXT NOT NULL,            -- catai or catatui
+  app TEXT NOT NULL,            -- catchat-desktop, catchat-cli, catai, or catatui
   version TEXT NOT NULL,
   os TEXT NOT NULL,
   model TEXT,
