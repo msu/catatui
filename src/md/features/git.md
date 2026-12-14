@@ -42,7 +42,11 @@ A project can come from anywhere, for example a zip file with a `.git` folder. g
 
 - Each command turns off hooks (`core.hooksPath` to an empty folder), `core.fsmonitor`, the pager, `core.askPass`, `diff.external`, signing, SSH, and the `ext` protocol. It removes all credential helpers, then adds only the CatChat Desktop helper for `https://github.com`.
 - `GIT_TERMINAL_PROMPT=0` and `GCM_INTERACTIVE=never`: git never waits for a password. stdin is always closed.
-- `repoRisk` reads `.git/config` (`git config --local`, without include files). If it has a key that can start a program or read another file (for example `core.sshCommand`, `filter.*.clean`, `diff.*.textconv`, `include.path`, `credential.*`), CatChat CLI refuses all git commands in that repository and names the keys. The desktop app then shows no git status.
+- `repoRisk` reads the repository settings: `.git/config` and `.git/config.worktree` (`git config --list --show-scope`, scopes `local` and `worktree`). If they have a key that can start a program or read another file (for example `core.sshCommand`, `core.worktree`, `filter.*.clean`, `diff.*.textconv`, `include.path`, `credential.*`), CatChat CLI refuses all git commands in that repository and names the keys. The desktop app then shows no git status.
+- `repoRisk` also checks each nested repository (submodule) in the index, because `git add` goes into it and uses its settings. At most 50 nested repositories, 3 levels deep.
+- `repoRisk` fails closed: if git cannot read the settings (a broken config, a time-out), the repository is refused. A folder that is not a repository has no risk.
+- Each command sets `diff.ignoreSubmodules=all`, so status, diff, and commit do not go into nested repositories. The desktop tree and `git_status` do not show changes in a submodule.
+- `git_diff` and `commitPreview` use `--no-textconv`.
 
 ## Subtleties
 

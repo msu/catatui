@@ -134,7 +134,7 @@ export function registerGitTools(pi: ExtensionAPI) {
     }),
     async execute(_id, p, signal, _u, ctx) {
       return run(async () => (await checkRepo(ctx, signal)) ??
-        show(await git(ctx.cwd, ["diff", "--no-ext-diff", "--no-color", ...(p.staged ? ["--staged"] : []), "--", p.path ?? "."], { signal }), "No changes."));
+        show(await git(ctx.cwd, ["diff", "--no-ext-diff", "--no-textconv", "--no-color", ...(p.staged ? ["--staged"] : []), "--", p.path ?? "."], { signal }), "No changes."));
     },
   });
 
