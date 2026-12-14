@@ -133,8 +133,8 @@ function reducer(state: ChatState, action: Action): ChatState {
   return reduce(state, action.rec);
 }
 
-// The thinking level (pi): off ... high, as the model supports. Shift+Tab in the message box and
-// Agent > Next Thinking Level go to the next level, like Shift+Tab in the terminal.
+// The thinking level (pi): off ... high, as the model supports. Agent > Next Thinking Level (Cmd+Shift+T or
+// Ctrl+Shift+T) goes to the next level. Not Shift+Tab: in the message box, Shift+Tab moves the focus back.
 function useThinking() {
   const [thinking, setThinking] = useState<Thinking>({ level: undefined, levels: [] });
   async function refreshThinking() {
@@ -264,7 +264,7 @@ const focusTree = () => (document.querySelector<HTMLElement>(".tree-row.current"
 function moveArea(step: number) {
   const areas = [
     { el: ".tree", focus: focusTree },
-    { el: ".side-panel", focus: () => (document.querySelector<HTMLElement>(".side-panel .cm-content") ?? document.querySelector<HTMLElement>(".side-panel .side-tab"))?.focus() },
+    { el: ".side-panel", focus: () => (document.querySelector<HTMLElement>(".side-panel .cm-content") ?? document.querySelector<HTMLElement>(".side-panel [role=tab][aria-selected=true]"))?.focus() },
     { el: "main.chat", focus: () => document.querySelector<HTMLElement>("main.chat")?.focus() },
     { el: ".composer", focus: focusComposer },
   ].filter((a) => document.querySelector(a.el));
@@ -817,7 +817,7 @@ export function App() {
         {info.chat ? null : showTree
           ? <FileTree tree={tree} selected={selectedFile} onEscape={focusComposer} onSelect={selectFile} onOpen={(p) => openSide({ type: "file", path: p })} onAdd={askAboutFile} onTrash={trashItem} onDiff={showChanges} onRefresh={() => setTreeTick((t) => t + 1)} onCollapse={() => setShowTree(false)}
             onPin={(p) => openSide({ type: "file", path: p })} onPreview={previewFile} onMove={moveItem} onImport={importItems} reveal={reveal} />
-          : <button className="tree-strip" onClick={() => setShowTree(true)} title="Show the files">»</button>}
+          : <button className="tree-strip" onClick={() => setShowTree(true)} title="Show the files" aria-label="Show the files">»</button>}
         <div className={`main-col ${dropping ? "dropping" : ""}`}
           onDragOver={(e) => { e.preventDefault(); if (!dropping) setDropping(true); }}
           onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDropping(false); }}
@@ -835,8 +835,7 @@ export function App() {
             clearEditorText={() => local((s) => ({ ...s, editorText: undefined }))}
             canUndo={undoSteps > 0} onUndo={() => send("/undo")}
             below={<AgentMenu model={model} busy={state.busy} onPick={pickModel} state={parseState(state.status.catchat)} onCommand={send}
-              thinking={thinking} onThinking={setThinkingLevel} />}
-            onCycleThinking={thinking.levels.length > 1 ? cycleThinking : undefined} />
+              thinking={thinking} onThinking={setThinkingLevel} />} />
         </div>
         {side.tabs.length > 0 && (
           <SidePanel side={side} width={sideWidth} setWidth={setSideWidth} onActivate={(id) => setSide((st) => ({ ...st, active: id }))}
@@ -1025,16 +1024,18 @@ function FileTree({ tree, selected, onSelect, onOpen, onAdd, onTrash, onDiff, on
     .filter((p) => !changedOnly || mark(p))
     .filter((p) => words.every((w) => p.toLowerCase().includes(w)));
   const expandAll = changedOnly || words.length > 0;
-  // The right-click menu (native, from main.ts).
+  // The right-click menu (native, from main.ts). Shift+F10 and the Menu key open it too (at: the row, in CSS pixels).
   const actions = useContext(FileActions);
-  const menu = async (e: React.MouseEvent, p: string, folder: boolean) => {
-    e.preventDefault();
+  // A menu key also makes a contextmenu event on some systems. The time of the key, so the menu does not open twice.
+  const keyMenuAt = useRef(0);
+  const fromKey = () => Date.now() - keyMenuAt.current < 500;
+  const menu = async (p: string, folder: boolean, at?: { x: number; y: number }) => {
     if (!folder) onSelect(p);
     const m = mark(p);
     const isText = !/\.(xlsx?|docx?|pptx?|pdf|png|jpe?g|gif|webp|ico|zip|gz)$/i.test(p);
     const canAudit = folder || /\.(pdf|docx|html?)$/i.test(p);
     const hasChanges = Object.keys(tree.status ?? {}).length > 0;
-    const picked = await api.fileMenu(p, { folder, git: !!tree.git, hasChanges, canAudit: canAudit && p !== "", canDiff: !folder && isText && (m === "M" || m === "R"), canRollback: !folder && !!m, canLaunch: !folder && !!actions?.canLaunch(p) });
+    const picked = await api.fileMenu(p, { folder, git: !!tree.git, hasChanges, canAudit: canAudit && p !== "", canDiff: !folder && isText && (m === "M" || m === "R"), canRollback: !folder && !!m, canLaunch: !folder && !!actions?.canLaunch(p), ...at });
     if (picked === "add") onAdd(p);
     if (picked === "trash") onTrash(p);
     if (picked === "git-init") initGit();
@@ -1116,47 +1117,83 @@ function FileTree({ tree, selected, onSelect, onOpen, onAdd, onTrash, onDiff, on
     else if (e.key === "Enter" && path) onOpen(path);
     else if (e.key === "Escape") onEscape();
     else if (e.key === "Delete" || e.key === "Backspace") onTrash((dir ?? path)!.replace(/\/$/, ""));
+    else if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) {
+      keyMenuAt.current = Date.now();
+      const r = rows[i].getBoundingClientRect();
+      menu(dir ? dir.slice(0, -1) : path!, !!dir, { x: Math.round(r.left + 24), y: Math.round(r.bottom) });
+    }
     else return;
     e.preventDefault();
   };
+  // Roving tabindex: one row is in the Tab order (the last focused row, else the selected file, else the first row).
+  const [focusKey, setFocusKey] = useState<string | undefined>(undefined);
+  const shownKeys: string[] = [];
+  const walk = (node: TreeNode, prefix: string) => {
+    for (const name of [...node.dirs.keys()].sort()) {
+      const dir = `${prefix}${name}/`;
+      shownKeys.push(dir);
+      if (expandAll || open.has(dir)) walk(node.dirs.get(name)!, dir);
+    }
+    for (const p of [...node.files].sort()) shownKeys.push(p);
+  };
 
-  const renderNode = (node: TreeNode, prefix: string, depth: number) => (
-    <>
-      {[...node.dirs.keys()].sort().map((name) => {
-        const dir = `${prefix}${name}/`;
-        const isOpen = expandAll || open.has(dir);
-        return (
-          <div key={dir}>
-            <button className={`tree-row dir ${dropDir === dir.slice(0, -1) ? "drop" : ""}`} data-dir={dir} style={{ paddingLeft: `${0.4 + depth * 1.1}rem` }} onClick={() => toggle(dir)}
-              onContextMenu={(e) => menu(e, dir.slice(0, -1), true)} {...dragProps(dir.slice(0, -1))} {...dropProps(dir.slice(0, -1))}>
-              <span className="tree-caret">{isOpen ? "▾" : "▸"}</span>
-              <FolderIcon open={isOpen} />
-              <span className={`tree-name ${hasChange(dir) ? "git-M" : ""}`}>{name}</span>
+  walk(root, "");
+  const tabKey = focusKey && shownKeys.includes(focusKey) ? focusKey : selected && shownKeys.includes(selected) ? selected : shownKeys[0];
+  const onRowMenu = (e: React.MouseEvent, p: string, folder: boolean) => {
+    e.preventDefault();
+    if (!fromKey()) menu(p, folder);
+  };
+
+  // The rows are tree items (role="treeitem") with a level and a position, so a screen reader knows the tree.
+  // The git status is a letter after the name (M, A, D, R, U) and words for the screen reader, not only a color.
+  const renderNode = (node: TreeNode, prefix: string, depth: number) => {
+    const dirNames = [...node.dirs.keys()].sort();
+    const files = [...node.files].sort();
+    const size = dirNames.length + files.length;
+    return (
+      <>
+        {dirNames.map((name, i) => {
+          const dir = `${prefix}${name}/`;
+          const isOpen = expandAll || open.has(dir);
+          const changed = hasChange(dir);
+          return (
+            <div key={dir} role="none">
+              <button className={`tree-row dir ${dropDir === dir.slice(0, -1) ? "drop" : ""}`} data-dir={dir} style={{ paddingLeft: `${0.4 + depth * 1.1}rem` }} onClick={() => toggle(dir)}
+                role="treeitem" aria-expanded={isOpen} aria-level={depth + 1} aria-setsize={size} aria-posinset={i + 1} tabIndex={dir === tabKey ? 0 : -1}
+                onContextMenu={(e) => onRowMenu(e, dir.slice(0, -1), true)} {...dragProps(dir.slice(0, -1))} {...dropProps(dir.slice(0, -1))}>
+                <span className="tree-caret" aria-hidden="true">{isOpen ? "▾" : "▸"}</span>
+                <FolderIcon open={isOpen} />
+                <span className={`tree-name ${changed ? "git-M" : ""}`}>{name}</span>
+                {changed && <><span className="tree-status git-M" aria-hidden="true">&bull;</span><span className="sr-only">, has changes</span></>}
+              </button>
+              {isOpen && <div role="group">{renderNode(node.dirs.get(name)!, dir, depth + 1)}</div>}
+            </div>
+          );
+        })}
+        {files.map((p, j) => {
+          const m = mark(p);
+          return (
+            <button key={p} data-path={p} className={`tree-row ${p === selected ? "current" : ""} ${p === flash ? "flash" : ""}`} style={{ paddingLeft: `${1.4 + depth * 1.1}rem` }}
+              role="treeitem" aria-selected={p === selected} aria-level={depth + 1} aria-setsize={size} aria-posinset={dirNames.length + j + 1} tabIndex={p === tabKey ? 0 : -1}
+              title={`${p}\nDouble-click to open the file in CatChat Desktop. Drag it into the chat to add it to the chat.`}
+              draggable onDragStart={(e) => { e.dataTransfer.setData("text/x-catchat-path", p); e.dataTransfer.setData(TREE_MOVE_TYPE, p); e.dataTransfer.effectAllowed = "copyMove"; }}
+              {...dropProps(prefix.replace(/\/$/, ""))}
+              onClick={() => onSelect(p)} onDoubleClick={() => onOpen(p)} onContextMenu={(e) => onRowMenu(e, p, false)}>
+              <FileIcon name={p.slice(prefix.length)} />
+              <span className={`tree-name ${m ? gitClass(m) : ""}`} title={m ? STATUS_NAMES[m] ?? m : undefined}>{p.slice(prefix.length)}</span>
+              {m && <><span className={`tree-status ${gitClass(m)}`} aria-hidden="true">{STATUS_LETTERS[m] ?? m}</span><span className="sr-only">, {(STATUS_NAMES[m] ?? m).split(",")[0].toLowerCase()}</span></>}
             </button>
-            {isOpen && renderNode(node.dirs.get(name)!, dir, depth + 1)}
-          </div>
-        );
-      })}
-      {node.files.sort().map((p) => {
-        const m = mark(p);
-        return (
-          <button key={p} data-path={p} className={`tree-row ${p === selected ? "current" : ""} ${p === flash ? "flash" : ""}`} style={{ paddingLeft: `${1.4 + depth * 1.1}rem` }}
-            title={`${p}\nDouble-click to open the file in CatChat Desktop. Drag it into the chat to add it to the chat.`}
-            draggable onDragStart={(e) => { e.dataTransfer.setData("text/x-catchat-path", p); e.dataTransfer.setData(TREE_MOVE_TYPE, p); e.dataTransfer.effectAllowed = "copyMove"; }}
-            {...dropProps(prefix.replace(/\/$/, ""))}
-            onClick={() => onSelect(p)} onDoubleClick={() => onOpen(p)} onContextMenu={(e) => menu(e, p, false)}>
-            <FileIcon name={p.slice(prefix.length)} />
-            <span className={`tree-name ${m ? gitClass(m) : ""}`} title={m ? STATUS_NAMES[m] ?? m : undefined}>{p.slice(prefix.length)}</span>
-          </button>
-        );
-      })}
-    </>
-  );
+          );
+        })}
+      </>
+    );
+  };
 
   const emptyText = emptyTreeText(words, changedOnly, tree.emptyDirs);
   return (
-    <aside className="tree" ref={treeRef} style={width ? { width } : undefined}>
+    <aside className="tree" ref={treeRef} style={width ? { width } : undefined} aria-label="Files">
       <div className="tree-resize" role="separator" aria-orientation="vertical" aria-label="Width of the files" tabIndex={0}
+        aria-valuenow={width ?? treeRef.current?.offsetWidth} aria-valuemin={TREE_MIN_WIDTH_PX} aria-valuemax={Math.round(window.innerWidth * 0.5)}
         onMouseDown={dragWidth} onKeyDown={keyWidth} onDoubleClick={resetWidth}
         title="Drag to change the width. Double-click for the default width." />
       <div className="tree-head">
@@ -1175,7 +1212,7 @@ function FileTree({ tree, selected, onSelect, onOpen, onAdd, onTrash, onDiff, on
       </div>
       <div className="tree-search">
         <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5" /><path d="M13 13l4.5 4.5" /></svg>
-        <input type="search" value={query} placeholder="Search files" onChange={(e) => setQuery(e.target.value)}
+        <input type="search" value={query} placeholder="Search files" aria-label="Search files" onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Escape") { if (query) setQuery(""); else onEscape(); }
             if (e.key === "Enter" && paths.length === 1) onOpen(paths[0]);
@@ -1183,7 +1220,9 @@ function FileTree({ tree, selected, onSelect, onOpen, onAdd, onTrash, onDiff, on
           }} />
       </div>
       {/* A right click on the empty part of the tree: the menu of the project folder. */}
-      <div ref={body} className={`tree-body ${dropDir === "" ? "drop" : ""}`} onKeyDown={onTreeKeys} onContextMenu={(e) => { if (!e.defaultPrevented) menu(e, "", true); }} {...dropProps("")}>
+      <div ref={body} className={`tree-body ${dropDir === "" ? "drop" : ""}`} onKeyDown={onTreeKeys} {...dropProps("")}
+        onFocus={(e) => { const k = (e.target as HTMLElement).dataset; if (k.dir ?? k.path) setFocusKey(k.dir ?? k.path); }}
+        onContextMenu={(e) => { if (!e.defaultPrevented) { e.preventDefault(); if (!fromKey()) menu("", true); } }}>
         {paths.length === 0 && (emptyText
           ? <p className="muted small pad">{emptyText}</p>
           : (
@@ -1197,7 +1236,10 @@ function FileTree({ tree, selected, onSelect, onOpen, onAdd, onTrash, onDiff, on
               <p className="small muted">Or ask CatChat Desktop to make something.</p>
             </div>
           ))}
-        {renderNode(root, "", 0)}
+        {shownKeys.length > 0 && (
+          <div role="tree" aria-label="Project files" aria-describedby="tree-keys">{renderNode(root, "", 0)}</div>
+        )}
+        <span id="tree-keys" className="sr-only">Up and Down move. Right opens a folder, Left closes it. Enter opens the file. Shift+F10 opens the menu of the row. Delete moves it to the Trash. Escape goes to the message box.</span>
       </div>
       {creating && <NewFileDialog {...creating} onDone={created} onCancel={() => setCreating(undefined)} />}
       {committing && <CommitDialog count={changedCount} onDone={() => { setCommitting(false); onRefresh(); }} onCancel={() => setCommitting(false)} />}
@@ -1280,6 +1322,8 @@ function NewFileDialog({ kind, dir, onDone, onCancel }: { kind: string; dir: str
 }
 
 const STATUS_NAMES: Record<string, string> = { M: "Modified", A: "Added", D: "Deleted", R: "Renamed", "?": "New file, not in git (untracked)" };
+// The letter after a changed file name in the tree. U: untracked (a new file, not in git).
+const STATUS_LETTERS: Record<string, string> = { M: "M", A: "A", D: "D", R: "R", "?": "U" };
 
 
 // The project screen: a traditional list of recent projects (from the CatChat CLI sessions), and buttons to open one.
@@ -1322,6 +1366,8 @@ function Projects({ onOpen, onCancel }: { onOpen: (path: string) => Promise<Open
     if (e.key === "Enter") open(selected);
   };
   useEffect(() => { document.querySelector<HTMLElement>(".list-row.selected")?.scrollIntoView({ block: "nearest" }); }, [selected]);
+  const selIndex = shown?.findIndex((p) => p.path === selected) ?? -1;
+  const activeId = selIndex >= 0 ? `project-opt-${selIndex}` : undefined;
   return (
     <div className="projects-screen">
       {picking && <FolderPicker onPick={(path) => { setPicking(false); open(path); }} onCancel={() => setPicking(false)} />}
@@ -1334,10 +1380,14 @@ function Projects({ onOpen, onCancel }: { onOpen: (path: string) => Promise<Open
           <p>The agent works in one folder: your project. It can read and change the files in this folder.</p>
           <div><button className="btn" onClick={() => setPicking(true)}>Open a folder...</button></div>
           <div className="list-label">Or open a recent project</div>
+          {/* A combobox: the focus stays in the search field, and aria-activedescendant points to the selected project. */}
           <input className="input-field project-search" type="search" autoFocus placeholder="Search projects by name or location"
+            role="combobox" aria-label="Search recent projects" aria-expanded={true} aria-autocomplete="list" aria-controls="projects-list"
+            aria-activedescendant={activeId}
             value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={onKeys} />
-          <div className="listbox" role="listbox" tabIndex={0} onKeyDown={onKeys}>
-            <div className="list-row list-header">
+          <div className="listbox" role="listbox" id="projects-list" aria-label="Recent projects" tabIndex={0} onKeyDown={onKeys} aria-activedescendant={activeId}>
+            {/* The column names are for the eyes. Each option has the same text. */}
+            <div className="list-row list-header" aria-hidden="true">
               <span className="col-name">Name</span>
               <span className="col-path">Location</span>
               <span className="col-when">Last used</span>
@@ -1346,8 +1396,8 @@ function Projects({ onOpen, onCancel }: { onOpen: (path: string) => Promise<Open
             {projects === undefined && <div className="list-empty">Loading...</div>}
             {projects?.length === 0 && <div className="list-empty">No recent projects. Click "Open a folder..." to start.</div>}
             {projects?.length! > 0 && shown!.length === 0 && <div className="list-empty">No project matches "{query}".</div>}
-            {shown?.map((p) => (
-              <div key={p.path} role="option" aria-selected={p.path === selected} className={`list-row ${p.path === selected ? "selected" : ""}`}
+            {shown?.map((p, i) => (
+              <div key={p.path} id={`project-opt-${i}`} role="option" aria-selected={p.path === selected} className={`list-row ${p.path === selected ? "selected" : ""}`}
                 title={p.path} onClick={() => setSelected(p.path)} onDoubleClick={() => open(p.path)}>
                 <span className="col-name"><FolderIcon open={false} /> {p.name}</span>
                 {/* rtl puts the ellipsis on the left. bdi keeps the path itself in normal order. */}
@@ -1484,7 +1534,7 @@ function ConversationMenu({ project, busy, tick, onNew, onOpen }: { project: str
           {list.map((s) => (
             <div key={s.path} className={`conv-row ${s.path === current ? "current" : ""}`}>
               {editing === s.path ? (
-                <input className="input-field conv-edit" autoFocus value={draft} onChange={(e) => setDraft(e.target.value)}
+                <input className="input-field conv-edit" autoFocus aria-label="Conversation name" value={draft} onChange={(e) => setDraft(e.target.value)}
                   onBlur={() => rename(s)}
                   onKeyDown={(e) => { if (e.key === "Enter") rename(s); if (e.key === "Escape") { e.stopPropagation(); setEditing(undefined); } }} />
               ) : (
@@ -1495,10 +1545,10 @@ function ConversationMenu({ project, busy, tick, onNew, onOpen }: { project: str
               )}
               {editing !== s.path && (
                 <span className="conv-actions">
-                  <button className="icon-btn" data-tip="Rename" aria-label="Rename" onClick={() => { setDraft(sessionTitle(s)); setEditing(s.path); }}>
+                  <button className="icon-btn" data-tip="Rename" aria-label={`Rename ${sessionTitle(s)}`} onClick={() => { setDraft(sessionTitle(s)); setEditing(s.path); }}>
                     <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 14.5V16h1.5l8.6-8.6-1.5-1.5zM15.3 6.2l-1.5-1.5 1.1-1.1a1 1 0 0 1 1.4 0l.1.1a1 1 0 0 1 0 1.4z" /></svg>
                   </button>
-                  <button className="icon-btn" data-tip="Delete" aria-label="Delete" onClick={() => remove(s)}>
+                  <button className="icon-btn" data-tip="Delete" aria-label={`Delete ${sessionTitle(s)}`} onClick={() => remove(s)}>
                     <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 6h10M8 6V4.5h4V6M6.5 6l.7 9.5h5.6l.7-9.5" /></svg>
                   </button>
                 </span>
@@ -1553,28 +1603,44 @@ function SidePanel({ side, width, setWidth, onActivate, onClose, onOpenWeb, file
     window.addEventListener("mousemove", move);
     window.addEventListener("mouseup", up);
   };
+  // The arrow keys on the left edge: Left makes the panel wider, Right makes it narrower.
+  const maxW = () => window.innerWidth * 0.75;
+  const keyWidth = (e: React.KeyboardEvent) => {
+    const step = e.key === "ArrowLeft" ? 16 : e.key === "ArrowRight" ? -16 : 0;
+    if (!step) return;
+    e.preventDefault();
+    const w = Math.round(Math.max(240, Math.min(maxW(), width + step)));
+    setWidth(w);
+    try { localStorage.setItem("sideWidth", String(w)); } catch { /* No storage. */ }
+  };
   const id = (t: SideTab) => (t.type === "web" ? "web" : `file:${t.path}`);
   const active = side.tabs.find((t) => id(t) === side.active) ?? side.tabs[0];
+  const name = (t: SideTab) => (t.type === "web" ? "Preview" : t.path.split("/").pop());
+  // The ids for aria-controls and aria-labelledby. A path can have any letter, so use the index.
+  const tabId = (i: number) => `side-tab-${i}`;
+  const activeIndex = side.tabs.indexOf(active!);
   return (
-    <aside className="side-panel" style={{ width }}>
-      <div className="side-resize" onMouseDown={drag} title="Drag to change the width" />
-      <div className="side-tabs" role="tablist">
-        {side.tabs.map((t) => (
-          <span key={id(t)} className={`side-tab ${t === active ? "on" : ""}`}>
-            <button role="tab" aria-selected={t === active} onClick={() => onActivate(id(t))} title={t.type === "web" ? t.url ?? "Web preview" : t.path}>
+    <aside className="side-panel" style={{ width }} aria-label="Side panel">
+      <div className="side-resize" onMouseDown={drag} title="Drag to change the width" role="separator" aria-orientation="vertical" aria-label="Width of the side panel"
+        tabIndex={0} onKeyDown={keyWidth} aria-valuenow={Math.round(width)} aria-valuemin={240} aria-valuemax={Math.round(maxW())} />
+      <div className="side-tabs" role="tablist" aria-label="Open files" onKeyDown={tabKeys}>
+        {side.tabs.map((t, i) => (
+          <span key={id(t)} className={`side-tab ${t === active ? "on" : ""}`} role="presentation">
+            <button role="tab" id={tabId(i)} aria-selected={t === active} aria-controls="side-tabpanel" tabIndex={t === active ? 0 : -1}
+              onClick={() => onActivate(id(t))} title={t.type === "web" ? t.url ?? "Web preview" : t.path}>
               {t.type === "web" ? <GlobeIcon /> : <FileIcon name={t.path} />}
               {/* A changed file: the same colors as the tree (green new, blue modified), and a dot. */}
               {(() => {
                 const m = t.type === "file" ? markOf?.(t.path) : undefined;
                 const cls = m ? gitClass(m) : "";
-                return <span className={`side-tab-name ${cls}`} title={m ? STATUS_NAMES[m] ?? "Changed" : undefined}>{t.type === "web" ? "Preview" : t.path.split("/").pop()}{m && <span className="tab-dot" aria-label=" (changed)"> &bull;</span>}</span>;
+                return <span className={`side-tab-name ${cls}`} title={m ? STATUS_NAMES[m] ?? "Changed" : undefined}>{name(t)}{m && <><span className="tab-dot" aria-hidden="true"> &bull;</span><span className="sr-only">, {(STATUS_NAMES[m] ?? "changed").split(",")[0].toLowerCase()}</span></>}</span>;
               })()}
             </button>
-            <button className="side-tab-close" onClick={() => onClose(id(t))} aria-label="Close" title="Close">&times;</button>
+            <button className="side-tab-close" onClick={() => onClose(id(t))} aria-label={`Close ${name(t)}`} title="Close">&times;</button>
           </span>
         ))}
       </div>
-      <div className="side-body">
+      <div className="side-body" id="side-tabpanel" role="tabpanel" aria-labelledby={activeIndex >= 0 ? tabId(activeIndex) : undefined}>
         {active?.type === "file" && <FilePane key={active.path} path={active.path} changesAt={active.changes} tick={fileTick} onReveal={onReveal} onPreview={onOpenWeb} busy={busy} onEdited={onEdited} onEditorFocus={onEditorFocus} />}
         {/* The web preview stays mounted (hidden) when another tab is on, so the page keeps its state. */}
         {side.tabs.some((t) => t.type === "web") && (
@@ -1720,12 +1786,14 @@ function ExcelGrid({ sheets }: { sheets: Sheet[] }) {
     <div className="xl">
       <div className={`xl-readonly ${note ? "show" : ""}`} role="status" aria-live="polite">{note ? <>Read-only view. To edit, click &quot;Open in Excel&quot;.</> : ""}</div>
       {sheets.length > 1 && (
-        <div className="xl-tabs" role="tablist">
-          {sheets.map((s, i) => <button key={s.name} role="tab" aria-selected={i === tab} className={i === tab ? "on" : ""} onClick={() => setTab(i)}>{s.name}</button>)}
+        <div className="xl-tabs" role="tablist" aria-label="Sheets" onKeyDown={tabKeys}>
+          {sheets.map((s, i) => <button key={s.name} id={`xl-tab-${i}`} role="tab" aria-selected={i === tab} aria-controls="xl-sheet" tabIndex={i === tab ? 0 : -1} className={i === tab ? "on" : ""} onClick={() => setTab(i)}>{s.name}</button>)}
         </div>
       )}
       {uncalculated && <p className="xl-note">Gray cells are formulas with no result yet. Excel calculates them when you open the file.</p>}
-      <div className="xl-scroll" tabIndex={0} ref={scroll}>
+      {/* With sheet tabs: the tab panel of the sheet. With one sheet: a region with the sheet name. */}
+      <div className="xl-scroll" tabIndex={0} ref={scroll} id="xl-sheet"
+        {...(sheets.length > 1 ? { role: "tabpanel", "aria-labelledby": `xl-tab-${Math.min(tab, sheets.length - 1)}` } : { role: "region", "aria-label": `Sheet ${sheet.name}` })}>
         <table className="xl-grid">
           <thead><tr><th className="xl-corner" />{Array.from({ length: cols }, (_, i) => <th key={i} scope="col">{colName(i)}</th>)}</tr></thead>
           <tbody>
@@ -1852,9 +1920,9 @@ function WebPane({ hidden, tab, reloadTick, webApp, onOpen, onStartServer }: {
 }
 
 // The small button that opens a recent item in a new window.
-function NewWindowButton({ onClick }: { onClick: () => void }) {
+function NewWindowButton({ onClick, name }: { onClick: () => void; name?: string }) {
   return (
-    <button className="icon-btn new-window-btn" onClick={onClick} aria-label="Open in a new window" data-tip="Open in a new window">
+    <button className="icon-btn new-window-btn" onClick={onClick} aria-label={name ? `Open ${name} in a new window` : "Open in a new window"} data-tip="Open in a new window">
       <WindowIcon />
     </button>
   );
@@ -2160,7 +2228,7 @@ function SessionMenu({ info, name, busy, onNewChat, onNewProject, onNewChatHere,
                 <HistoryRow icon={s.kind} title={sessionTitle(s)} sub={sessionSub(s)}
                   current={s.cwd === info.project} hint={`${s.kind === "project" ? s.cwd : "Chat"}\n${MAC ? "\u2318" : "Ctrl+"}click: open in a new window`}
                   onClick={(e) => { close(); if (e.metaKey || e.ctrlKey) api.openInWindow(s.cwd, s.path); else onOpen(s); }} />
-                <NewWindowButton onClick={() => { close(); api.openInWindow(s.cwd, s.path); }} />
+                <NewWindowButton name={sessionTitle(s)} onClick={() => { close(); api.openInWindow(s.cwd, s.path); }} />
               </div>
             ))}
             <div className="menu-sep" />
@@ -2271,28 +2339,49 @@ function HistoryWindow({ info, onClose, onOpen, onDeleted }: { info: AppInfo; on
   useEffect(() => setSel(0), [query, type]);
   useEffect(() => { document.querySelector<HTMLElement>(".history-list .history-row.selected")?.scrollIntoView({ block: "nearest" }); }, [sel]);
   const openNew = (s: Session) => { onClose(); api.openInWindow(s.cwd, s.path); };
+  // The keys of the search field. Up and Down select a row. The focus stays in the field, so the screen reader
+  // hears the selected row from the live region.
+  const select = (i: number) => {
+    const j = Math.max(0, Math.min(shown.length - 1, i));
+    setSel(j);
+    const s = shown[j];
+    if (s) announce(`${sessionTitle(s)}, ${sessionSub(s)}${s.exists ? "" : ", folder does not exist"}, ${j + 1} of ${shown.length}`);
+  };
   const onKey = (e: React.KeyboardEvent) => {
     if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && shown[sel]?.exists) { e.preventDefault(); return openNew(shown[sel]); }
-    if (e.key === "ArrowDown") { e.preventDefault(); setSel((i) => Math.min(shown.length - 1, i + 1)); }
-    else if (e.key === "ArrowUp") { e.preventDefault(); setSel((i) => Math.max(0, i - 1)); }
+    if (e.key === "ArrowDown") { e.preventDefault(); select(sel + 1); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); select(sel - 1); }
     else if (e.key === "Enter" && shown[sel]?.exists) { e.preventDefault(); onOpen(shown[sel]); }
+  };
+  // The type filter: a radio group. Left and Right move and select. Only the checked radio is in the Tab order.
+  const typeKeys = (e: React.KeyboardEvent) => {
+    const i = TYPES.findIndex(([k]) => k === type);
+    const j = e.key === "ArrowRight" || e.key === "ArrowDown" ? i + 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? i - 1 : -99;
+    if (j === -99) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const k = TYPES[(j + TYPES.length) % TYPES.length][0];
+    setType(k);
+    e.currentTarget.querySelector<HTMLElement>(`[data-type="${k}"]`)?.focus();
   };
   // Classes and Advising are only in the demo (--demo-mode).
   const TYPES = [["all", "All"], ["chat", "Chats"], ["project", "Projects"], ...(info.demo ? [["class", "Classes"], ["advising", "Advising"]] : [])];
   const ref = useModal(onClose);
   return (
-    <div className="overlay" onKeyDown={onKey}>
+    <div className="overlay">
       <div className="window history-window" role="dialog" aria-modal="true" aria-label="History" ref={ref}>
         <div className="window-title"><img src={logo} alt="" /><span>History</span></div>
         <div className="history-tools">
-          <input className="input-field" type="search" autoFocus placeholder="Search chats and projects" value={query} onChange={(e) => setQuery(e.target.value)} />
-          <div className="segmented" role="radiogroup" aria-label="Type">
+          <input className="input-field" type="search" autoFocus placeholder="Search chats and projects" aria-label="Search chats and projects"
+            aria-describedby="history-keys" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={onKey} />
+          <span id="history-keys" className="sr-only">Up and Down select a chat or a project. Enter opens it.</span>
+          <div className="segmented" role="radiogroup" aria-label="Type" onKeyDown={typeKeys}>
             {TYPES.map(([k, t]) => (
-              <button key={k} role="radio" aria-checked={type === k} className={type === k ? "on" : ""} onClick={() => setType(k)}>{t}</button>
+              <button key={k} data-type={k} role="radio" aria-checked={type === k} tabIndex={type === k ? 0 : -1} className={type === k ? "on" : ""} onClick={() => setType(k)}>{t}</button>
             ))}
           </div>
         </div>
-        <div className="history-list">
+        <div className="history-list" role="region" aria-label="Chats and projects">
           {sessions === undefined && <div className="list-empty">Loading...</div>}
           {sessions && shown.length === 0 && <div className="list-empty">Nothing matches.</div>}
           {shown.map((s, i) => {
@@ -2301,14 +2390,14 @@ function HistoryWindow({ info, onClose, onOpen, onDeleted }: { info: AppInfo; on
             return (
               <div key={s.path} className="row-with-action">
                 {head && <div className="menu-head">{day}</div>}
-                <button className="icon-btn history-delete" data-tip="Delete" aria-label="Delete" onClick={async () => {
+                <button className="icon-btn history-delete" data-tip="Delete" aria-label={`Delete ${sessionTitle(s)}`} onClick={async () => {
                   const r = await api.deleteSession(s.path);
                   setErr(r.error ?? "");
                   if (r.ok) { setSessions(await api.listSessions()); onDeleted(s.path); }
                 }}>
                   <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 6h12M8 6V4.5h4V6M6 6l.8 10h6.4L14 6" /></svg>
                 </button>
-                {s.exists && <NewWindowButton onClick={() => openNew(s)} />}
+                {s.exists && <NewWindowButton name={sessionTitle(s)} onClick={() => openNew(s)} />}
                 <button className={`history-row ${i === sel ? "selected" : ""} ${s.cwd === info.project ? "current" : ""}`} disabled={!s.exists}
                   title={s.exists ? s.cwd : `${s.cwd} does not exist now`} onMouseEnter={() => setSel(i)} onClick={() => onOpen(s)}>
                   <span className={`history-icon is-${s.kind}`}><KindIcon kind={s.kind} open={false} /></span>
@@ -2358,17 +2447,19 @@ function LinkProject({ code, onPick, onCancel }: { code?: string; onPick: (path:
     else if (e.key === "Enter" && shown[sel]) { e.preventDefault(); onPick(shown[sel].path); }
   };
   return (
-    <div className="overlay" onKeyDown={onKey}>
+    <div className="overlay">
       <div className="window history-window link-window" role="dialog" aria-modal="true" aria-label={`Link a project to ${code}`} ref={ref}>
         <div className="window-title"><img src={logo} alt="" /><span>Link a Project to {code}</span></div>
         <div className="history-tools">
-          <input className="input-field" type="search" autoFocus placeholder="Search your projects by name or location" value={query} onChange={(e) => setQuery(e.target.value)} />
+          <input className="input-field" type="search" autoFocus placeholder="Search your projects by name or location" value={query} onChange={(e) => setQuery(e.target.value)}
+            role="combobox" aria-label="Search your projects" aria-expanded={true} aria-autocomplete="list" aria-controls="link-list"
+            aria-activedescendant={shown[sel] ? `link-opt-${sel}` : undefined} onKeyDown={onKey} />
         </div>
-        <div className="history-list link-list">
+        <div className="history-list link-list" role="listbox" id="link-list" aria-label="Your projects">
           {projects === undefined && <div className="list-empty">Loading...</div>}
           {projects && shown.length === 0 && <div className="list-empty">{projects.length ? "No project matches." : "No projects yet. Click \"Browse...\" to pick a folder."}</div>}
           {shown.map((p, i) => (
-            <div key={p.path} className={`list-row ${i === sel ? "selected" : ""}`} title={p.path} onMouseEnter={() => setSel(i)} onClick={() => setSel(i)} onDoubleClick={() => onPick(p.path)}>
+            <div key={p.path} id={`link-opt-${i}`} role="option" aria-selected={i === sel} className={`list-row ${i === sel ? "selected" : ""}`} title={p.path} onMouseEnter={() => setSel(i)} onClick={() => setSel(i)} onDoubleClick={() => onPick(p.path)}>
               <span className="col-name"><FolderIcon open={false} /> {p.name}{match(p) && <span className="match-badge">{code}</span>}</span>
               <span className="col-path"><bdi>{p.display ?? p.path}</bdi></span>
               <span className="col-when">{ago(p.modified)}</span>
@@ -2729,7 +2820,7 @@ function AgentMenu({ model, busy, onPick, state, onCommand, thinking, onThinking
             </div>
             {thinking?.levels.length > 1 && (
               <div className="thinking-section">
-                    <div className="menu-head">Thinking <span className="menu-head-key">{MAC ? "\u21e7Tab" : "Shift+Tab"}</span></div>
+                    <div className="menu-head">Thinking <span className="menu-head-key">{keyText("Cmd+Shift+T")}</span></div>
                     {/* A slider: one stop for each level that the model supports. */}
                     <div className="thinking-slider">
                       <input type="range" min={0} max={thinking.levels.length - 1} step={1}
@@ -3056,14 +3147,29 @@ function Chat({ items, busy, onShowChanges, changed, scrollTick, fileTick, resum
     return () => ts.forEach(clearTimeout);
   }, [scrollTick]);
 
+  // Selected text: Copy, or Remove from this conversation (each copy). A right click, Shift+F10, or the Menu key.
+  // A menu key also makes a contextmenu event on some systems, so the menu does not open two times.
+  const keyMenuAt = useRef(0);
+  const selectionMenu = async () => {
+    const text = window.getSelection()?.toString().trim();
+    if (!text || busy) return false;
+    if ((await api.chatMenu(text)) === "remove") onRemove({ text });
+    return true;
+  };
   return (
-    <main className="chat" ref={box} tabIndex={-1} onKeyDown={(e) => { if (e.key === "Escape") document.querySelector<HTMLElement>(".composer textarea")?.focus(); }}
-      onContextMenu={async (e) => {
-        // Selected text: Copy, or Remove from this conversation (each copy).
-        const text = window.getSelection()?.toString().trim();
-        if (!text || busy) return;
+    <main className="chat" ref={box} tabIndex={-1} aria-label="Chat"
+      onKeyDown={(e) => {
+        if (e.key === "Escape") document.querySelector<HTMLElement>(".composer textarea")?.focus();
+        if ((e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) && window.getSelection()?.toString().trim() && !busy) {
+          e.preventDefault();
+          keyMenuAt.current = Date.now();
+          selectionMenu();
+        }
+      }}
+      onContextMenu={(e) => {
+        if (!window.getSelection()?.toString().trim() || busy) return;
         e.preventDefault();
-        if ((await api.chatMenu(text)) === "remove") onRemove({ text });
+        if (Date.now() - keyMenuAt.current > 500) selectionMenu();
       }}>
       {kind === "chat" && <RecentStrip hide={items.length > 0} current={project} onOpen={onOpenSession} onOpenNew={(s) => api.openInWindow(s.cwd, s.path)} />}
       {items.length === 0 && advising && <AdvisingIntro />}
@@ -3610,9 +3716,9 @@ function Tool({ it }: { it: ToolItem }) {
 // The message box, with a toolbar under it: the model, the mode, and Undo (children), and Send or Stop.
 interface ComposerProps {
   busy: boolean; onSend: (text: string) => unknown; onStop: () => unknown; editorText?: string; clearEditorText: () => void;
-  canUndo: boolean; onUndo: () => void; below: ReactNode; context: string; onCycleThinking?: () => unknown;
+  canUndo: boolean; onUndo: () => void; below: ReactNode; context: string;
 }
-function Composer({ busy, onSend, onStop, editorText, clearEditorText, canUndo, onUndo, below, context, onCycleThinking }: ComposerProps) {
+function Composer({ busy, onSend, onStop, editorText, clearEditorText, canUndo, onUndo, below, context }: ComposerProps) {
   const [text, setText] = useState("");
   const ref = useRef<HTMLTextAreaElement>(null);
   // The suggestion: the rest of the message in gray after the text. Tab accepts it, Escape hides it.
@@ -3625,7 +3731,11 @@ function Composer({ busy, onSend, onStop, editorText, clearEditorText, canUndo, 
     if (text.trim().length < 3 || text.startsWith("/") || !el || el.selectionStart !== text.length) return;
     const t = setTimeout(async () => {
       const h = await api.suggest(text, context);
-      if (ref.current?.value === text && ref.current.selectionStart === text.length) setHint(h);
+      if (ref.current?.value === text && ref.current.selectionStart === text.length) {
+        setHint(h);
+        // The gray text is not read by a screen reader, so say it.
+        if (h) announce(`Suggestion: ${h}. Press Tab to accept it.`);
+      }
     }, 450);
     return () => clearTimeout(t);
   }, [text]);
@@ -3644,22 +3754,23 @@ function Composer({ busy, onSend, onStop, editorText, clearEditorText, canUndo, 
     setHint("");
   };
   return (
-    <footer className="composer">
+    <section className="composer" aria-label="Message box">
       <div className="composer-left composer-field">
         {/* The gray suggestion: a copy of the text (invisible) and the suggestion, under the text field. */}
         <div className="input-field composer-ghost" ref={ghost} aria-hidden="true">
           <span className="ghost-text">{text}</span><span className="ghost-hint">{hint}</span>
           {hint && <span className="ghost-key">Tab</span>}
         </div>
+        <span id="composer-help" className="sr-only">Enter sends. Shift+Enter is a new line.{busy ? " The agent is working. Your message waits until it is done. Escape stops the agent." : ""}{hint ? ` Suggestion: ${hint}. Tab accepts it, Escape hides it.` : ""}</span>
         <textarea className="input-field" ref={ref} value={text} autoFocus rows={Math.min(8, Math.max(3, (text + hint).split("\n").length))}
+          aria-label="Message to CatChat" aria-describedby="composer-help"
           placeholder={busy ? "The agent is working. Your message waits until it is done." : "Ask CatChat Desktop. Enter sends, Shift+Enter is a new line."}
           onChange={(e) => setText(e.target.value)}
           onScroll={(e) => { if (ghost.current) ghost.current.scrollTop = (e.target as HTMLElement).scrollTop; }}
           onSelect={(e) => { if (hint && (e.target as HTMLTextAreaElement).selectionStart !== text.length) setHint(""); }}
           onKeyDown={(e) => {
+            // Tab accepts a suggestion. With no suggestion, Tab and Shift+Tab move the focus.
             if (e.key === "Tab" && hint && !e.shiftKey) { e.preventDefault(); setText(text + hint); setHint(""); return; }
-            // Shift+Tab: the next thinking level, like in the terminal.
-            if (e.key === "Tab" && e.shiftKey && onCycleThinking) { e.preventDefault(); onCycleThinking(); return; }
             if (e.key === "Escape" && hint) { e.preventDefault(); setHint(""); return; }
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit(); }
             if (e.key === "Escape" && busy) onStop();
@@ -3673,7 +3784,7 @@ function Composer({ busy, onSend, onStop, editorText, clearEditorText, canUndo, 
           title={canUndo ? "Put back the files the agent changed in your last request" : "Nothing to undo yet"}>Undo</button>
         <div className="below-send">{below}</div>
       </div>
-    </footer>
+    </section>
   );
 }
 
@@ -3785,12 +3896,12 @@ function Diagnostics({ model, log, onClose }: { model: Model | undefined; log: s
     <div className="overlay">
       <div className="window diagnostics" role="dialog" aria-modal="true" aria-label="Diagnostics" ref={ref}>
         <div className="window-title"><img src={logo} alt="" /><span>Diagnostics</span></div>
-        <div className="diag-tabs" role="tablist">
+        <div className="diag-tabs" role="tablist" aria-label="Diagnostics" onKeyDown={tabKeys}>
           {[["requests", `Requests (${rows.length})`], ["errors", `Errors (${errors.length})`], ["network", "Network"], ["raw", "Raw stream"], ["stderr", "CatChat CLI output"]].map(([k, label]) => (
-            <button key={k} role="tab" aria-selected={tab === k} className={`btn small${tab === k ? " primary" : ""}`} onClick={() => setTab(k)}>{label}</button>
+            <button key={k} id={`diag-tab-${k}`} role="tab" aria-selected={tab === k} aria-controls="diag-panel" tabIndex={tab === k ? 0 : -1} className={`btn small${tab === k ? " primary" : ""}`} onClick={() => setTab(k)}>{label}</button>
           ))}
         </div>
-        <div className="window-body diag-body">
+        <div className="window-body diag-body" id="diag-panel" role="tabpanel" aria-labelledby={`diag-tab-${tab}`} tabIndex={0}>
           {tab === "requests" && (rows.length === 0 ? <p>No model requests yet. Send a message, then look again.</p> : (
             <table className="diag-table">
               <thead><tr><th>Start</th><th title="X-CatChat-Request-Id: give it to the CatChat staff to find the request">ID</th><th>Model</th><th>Status</th><th title="Time to the HTTP answer">Answer</th><th title="Time to the first chunk">First</th><th>Total</th><th title="The longest time with no chunk">Max gap</th><th>Chunks</th><th title="Thinking characters: from the server / on the screen">Thinking</th><th>Text</th><th>Max tokens</th><th>Result</th></tr></thead>

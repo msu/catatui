@@ -53,7 +53,8 @@ interface AppState {
 // A session from pi SessionManager.list and listAll: the fields that main.ts reads.
 interface SessionInfo { path: string; cwd: string; name?: string; firstMessage?: string; allMessagesText?: string; modified: Date | string; messageCount: number }
 // The options of the right-click menu of the tree (fileMenu in preload.cjs).
-interface FileMenuOptions { folder?: boolean; onlyNew?: boolean; canAudit?: boolean; canLaunch?: boolean; canDiff?: boolean; canRollback?: boolean; git?: boolean; hasChanges?: boolean }
+// x, y: the place of the menu in CSS pixels, for a menu from the keyboard (Shift+F10). Else the menu opens at the mouse.
+interface FileMenuOptions { folder?: boolean; onlyNew?: boolean; canAudit?: boolean; canLaunch?: boolean; canDiff?: boolean; canRollback?: boolean; git?: boolean; hasChanges?: boolean; x?: number; y?: number }
 // A kind of "New" in the tree menu (NEW_KINDS in newfile.ts). undefined is a separator.
 interface NewKind { kind: string; label: string }
 // A recent project for the project lists and File > Open Recent Project.
@@ -328,11 +329,14 @@ ipcMain.handle("file-menu", (e, path: string, opts?: FileMenuOptions) => new Pro
   if (!project || rel.startsWith("..") || isAbsolute(rel)) return done(undefined);
   let picked: string | undefined;
   const reveal = process.platform === "darwin" ? "Show in Finder" : process.platform === "win32" ? "Show in Explorer" : "Show in folder";
+  // A menu from the keyboard opens at the row. popup takes window points, so multiply by the zoom.
+  const zoom = e.sender.getZoomFactor();
+  const at = opts?.x !== undefined && opts?.y !== undefined ? { x: Math.round(opts.x * zoom), y: Math.round(opts.y * zoom) } : {};
   // "New" and "Open in Terminal" use the folder, or the folder of the file.
   const dir = opts?.folder ? full : dirname(full);
   const newItems = (newfile.NEW_KINDS as (NewKind | undefined)[]).map((k) => (k ? { label: k.label, click: () => { picked = `new:${k.kind}`; } } : { type: "separator" as const }));
   // The "New File" button of an empty project: only the kinds.
-  if (opts?.onlyNew) return Menu.buildFromTemplate(newItems).popup({ window: c.win, callback: () => done(picked) });
+  if (opts?.onlyNew) return Menu.buildFromTemplate(newItems).popup({ window: c.win, ...at, callback: () => done(picked) });
   const template: MenuItemConstructorOptions[] = [
     { label: "New", submenu: (newfile.NEW_KINDS as (NewKind | undefined)[]).map((k) => (k ? { label: k.label, click: () => { picked = `new:${k.kind}`; } } : { type: "separator" as const })) },
     { type: "separator" as const },
@@ -358,7 +362,7 @@ ipcMain.handle("file-menu", (e, path: string, opts?: FileMenuOptions) => new Pro
     { label: "Copy path", click: () => clipboard.writeText(full) },
     { label: "Copy relative path", click: () => clipboard.writeText(rel) },
   ];
-  Menu.buildFromTemplate(template).popup({ window: c.win, callback: () => done(picked) });
+  Menu.buildFromTemplate(template).popup({ window: c.win, ...at, callback: () => done(picked) });
 }));
 
 // Delete a file or a folder of the project: a warning first, then it goes to the Trash (Recycle Bin on Windows),
