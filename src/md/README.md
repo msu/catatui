@@ -50,7 +50,7 @@ CatChat CLI is a terminal coding agent for MSU students. It is an extension to t
 
 - [features/sign-in.md](features/sign-in.md): SSO and pasted key sign-in, and the first start
 - [features/models.md](features/models.md): default model, hidden models, and model notes
-- [features/modes.md](features/modes.md): ask, plan, auto, and yolo modes, and the `/mode` panel
+- [features/modes.md](features/modes.md): ask, plan, auto, and accept-edits modes, and the `/mode` panel
 - [features/auto-mode.md](features/auto-mode.md): auto mode and the safety check (judge.ts), and the evaluation
 - [features/sandbox.md](features/sandbox.md): limit on files outside the project folder
 - [features/teaching-assistant.md](features/teaching-assistant.md): the `ta` option

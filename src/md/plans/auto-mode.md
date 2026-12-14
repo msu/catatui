@@ -4,7 +4,7 @@ Status: built (2026-11-05). See features/auto-mode.md. This file keeps the plan 
 
 ## Goal
 
-A fourth mode, `auto`, between `ask` and `yolo`. The agent asks only when an action can do damage. The decision model `nimble:9b` on CatChat decides the cases that the fixed rules do not decide.
+A fourth mode, `auto`, that asks less than `ask`. The agent asks only when an action can do damage. The decision model `nimble:9b` on CatChat decides the cases that the fixed rules do not decide.
 
 ## The decision model
 

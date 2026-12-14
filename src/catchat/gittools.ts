@@ -2,7 +2,7 @@
 // work on a computer with no git installed, and the same on Windows, macOS, and Linux.
 // - Read: git_status, git_diff, git_log. No question.
 // - Change: git_init, git_commit, git_restore. permissions.ts asks (like a file change). ta and plan mode block them.
-// - Remote: git_clone, git_pull, git_push. permissions.ts always asks, also in yolo mode. They use the CatChat Desktop
+// - Remote: git_clone, git_pull, git_push. permissions.ts always asks, in all modes. They use the CatChat Desktop
 //   GitHub token (github.ts). "/github login" (or the account menu in the desktop app) saves it.
 // The repository must start in the project folder (sandbox), so a tool cannot commit files outside it.
 // See src/md/features/git.md.

@@ -5,11 +5,11 @@
 //   variables, .. anywhere in a path, C:\). This check reads the command text only. It is a best-effort filter,
 //   not an OS sandbox, so a command can get around it. An OS sandbox for macOS is planned.
 // - uncheckable(): a command that the text check cannot judge (command substitution, eval, escape codes, inline
-//   interpreter code). permissions.ts asks the student before it runs, in all modes, also in yolo.
+//   interpreter code). permissions.ts asks the student before it runs, in all modes.
 // - run (run.ts): the same check on the program and each argument. There is no shell, so it is more exact.
 // - git tools (gittools.ts): block a path outside the project folder. gittools.ts also refuses a repository
 //   that starts outside the project folder.
-// The sandbox applies in all modes, also in yolo.
+// The sandbox applies in all modes.
 
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { existsSync, realpathSync } from "node:fs";

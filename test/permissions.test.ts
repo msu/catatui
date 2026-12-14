@@ -102,13 +102,33 @@ test("http: 'do not ask again' is for GET to the same host only", async () => {
   assert.equal((await s.call("http", { url: "https://other.org/" })).block, true);
 });
 
-test("yolo: nothing asks", async () => {
+test("accept-edits: an edit in the project runs with no question", async () => {
+  const s = setup();
+  await s.mode("accept-edits");
+  assert.equal(await s.call("write", { path: "a.txt" }), undefined);
+  assert.equal(await s.call("edit", { path: "b/c.txt" }), undefined);
+  assert.equal(s.asked.length, 0);
+});
+
+test("accept-edits: delete, an edit outside the project, commands, and git_commit ask", async () => {
+  const s = setup(["No", "No", "No", "No", "No"]);
+  await s.mode("accept-edits");
+  assert.equal((await s.call("delete", { path: "a.txt" })).block, true);
+  assert.equal((await s.call("write", { path: "../x.txt" })).block, true);
+  assert.match(s.asked[1].title, /outside the project folder/);
+  assert.equal((await s.call("bash", { command: "npm test" })).block, true);
+  assert.equal((await s.call("run", { program: "npm", args: ["test"] })).block, true);
+  assert.equal((await s.call("git_commit", { message: "m" })).block, true);
+  assert.equal(s.asked.length, 5);
+});
+
+test("/mode yolo: the old word sets accept-edits, with a notice", async () => {
   const s = setup();
   await s.mode("yolo");
-  assert.equal(await s.call("write", { path: "../x" }), undefined);
-  assert.equal(await s.call("bash", { command: "rm -rf build" }), undefined);
-  assert.equal(await s.call("http", { url: "https://x.org", method: "DELETE" }), undefined);
-  assert.equal(s.asked.length, 0);
+  assert.match(s.notices.at(-2)?.text ?? "", /"yolo" is now "accept-edits"/);
+  assert.match(s.notices.at(-1)?.text ?? "", /Mode: accept-edits/);
+  assert.equal(await s.call("write", { path: "a.txt" }), undefined);
+  assert.equal((await s.call("bash", { command: "ls" })).block, true);
 });
 
 test("plan: only PLAN.md can change, and only GET requests", async () => {
@@ -121,9 +141,10 @@ test("plan: only PLAN.md can change, and only GET requests", async () => {
   assert.equal(r.message.customType, "plan-mode-context");
 });
 
-test("ta: blocks changes and non-GET requests, also in yolo, and adds its prompt", async () => {
-  const s = setup();
-  await s.mode("yolo");
+test("ta: blocks changes and non-GET requests, also in accept-edits, and adds its prompt", async () => {
+  // The GET is not blocked by ta, but it asks in accept-edits.
+  const s = setup(["Yes"]);
+  await s.mode("accept-edits");
   await s.mode("ta on");
   assert.equal((await s.call("write", { path: "a.txt" })).block, true);
   assert.equal((await s.call("http", { url: "https://x.org", method: "POST" })).block, true);
@@ -145,13 +166,13 @@ test("/mode: an unknown word is an error", async () => {
 
 test("a new session (pi loads the extension again) keeps the mode and ta", async () => {
   const s = setup();
-  await s.mode("yolo");
+  await s.mode("accept-edits");
   await s.mode("ta on");
   const { pi, commands } = fakePi();
   registerPermissions(pi);
   const c = fakeCtx(project, { mode: "rpc" });
   await commands.get("mode").handler("", c.ctx);
-  assert.match(c.notices.at(-1)?.text ?? "", /Mode: yolo. ta: on./);
+  assert.match(c.notices.at(-1)?.text ?? "", /Mode: accept-edits. ta: on./);
 });
 
 test("/mode in RPC: the status has the mode and options as JSON, and no chat notice", async () => {
@@ -161,13 +182,13 @@ test("/mode in RPC: the status has the mode and options as JSON, and no chat not
   await commands.get("mode").handler("plan", c.ctx);
   const state = JSON.parse(c.status.catchat ?? "{}");
   assert.equal(state.mode, "plan");
-  assert.deepEqual(state.modes, ["ask", "plan", "auto", "yolo"]);
+  assert.deepEqual(state.modes, ["ask", "plan", "auto", "accept-edits"]);
   assert.equal(c.notices.length, 0);
 });
 
-test("git remote tools always ask, also in yolo; with no answer they are blocked", async () => {
+test("git remote tools always ask, also in accept-edits; with no answer they are blocked", async () => {
   const s = setup(["Yes", "No"]);
-  await s.mode("yolo");
+  await s.mode("accept-edits");
   assert.equal(await s.call("git_push", {}), undefined);
   assert.match(s.asked[0].title, /Push the commits to GitHub/);
   assert.equal((await s.call("git_clone", { url: "https://github.com/a/b" })).block, true);
@@ -353,15 +374,14 @@ test("auto: a multi-line command always asks and does not go to the judge; in as
 const wrote = (s: { fire: Function; ctx: unknown }, toolName: string, input: Record<string, unknown>) =>
   s.fire("tool_result", { toolName, input, content: [], isError: false }, s.ctx);
 
-test("yolo: a command that the sandbox cannot check asks; other commands do not", async () => {
+test("accept-edits: a command that the sandbox cannot check asks with the reason", async () => {
   const s = setup(["No", "Yes"]);
   setSandbox(fakeCtx(project).ctx, true);
-  await s.mode("yolo");
+  await s.mode("accept-edits");
   assert.equal((await s.call("bash", { command: "cat $(printf '\\57etc')" })).block, true);
   assert.match(s.asked[0].title, /^The sandbox cannot check this command/);
   assert.deepEqual(s.asked[0].options, ["Yes", "No"]);
   assert.equal(await s.call("run", { program: "python3", args: ["-c", "print(1)"] }), undefined);
-  assert.equal(await s.call("bash", { command: "npm test" }), undefined);
   assert.equal(s.asked.length, 2);
 });
 

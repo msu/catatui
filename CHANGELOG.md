@@ -4,6 +4,7 @@
 
 ### Changed
 
+- The `yolo` mode is now `accept-edits`. The agent changes files in the project without asking. It asks before commands and http requests. `/mode yolo` sets `accept-edits`.
 - New names: catatui is now CatChat CLI, and catai is now CatChat Desktop.
 - The CLI command is `catchat`. The command `catatui` stays as an alias. The desktop app starts from its icon.
 - The settings folder is `~/.catchat`, and the project folder is `Documents/CatChat`.

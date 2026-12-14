@@ -1,6 +1,6 @@
 // "new_project" tool: the model can make a new project folder for a new, separate task, then move there.
 // Example: the student says "I want to plan my semester" in a code project. The model offers a new project.
-// - The tool always asks the student first (also in yolo mode), because it makes a folder outside the project.
+// - The tool always asks the student first (in all modes), because it makes a folder outside the project.
 // - The folder is Documents/CatChat/<name>, with a README.md that has the goal.
 // - Desktop app (RPC mode): the status "catchat-switch" tells the app to open the folder and start a new chat
 //   with the goal. CatChat CLI cannot change its own folder while it runs, so the app starts it again there.

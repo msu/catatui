@@ -1000,7 +1000,7 @@ ipcMain.handle("start", async (e) => {
   return command(c, { type: "get_state" });
 });
 
-// CatChat CLI keeps the mode (ask, plan, auto, yolo) and ta for one session only. The app starts CatChat CLI again for each
+// CatChat CLI keeps the mode (ask, plan, auto, accept-edits) and ta for one session only. The app starts CatChat CLI again for each
 // chat and project, so it keeps the last mode and ta in state.json and sets them again after each start.
 // Before the restore, CatChat CLI sends its start state (ask). The app does not save that.
 function rememberMode(c: WindowCtx, rec: RpcRecord) {
@@ -1014,7 +1014,9 @@ async function restoreMode(c: WindowCtx) {
   const saved = readState().agentMode;
   // A parked process can have an old mode, so set the mode and ta each time.
   if (saved) {
-    await command(c, { type: "prompt", message: `/mode ${(["ask", "plan", "auto", "yolo"] as (string | undefined)[]).includes(saved.mode) ? saved.mode : "ask"}` });
+    // "yolo" is the old word for accept-edits.
+    const mode = saved.mode === "yolo" ? "accept-edits" : saved.mode;
+    await command(c, { type: "prompt", message: `/mode ${(["ask", "plan", "auto", "accept-edits"] as (string | undefined)[]).includes(mode) ? mode : "ask"}` });
     await command(c, { type: "prompt", message: `/mode ta ${saved.ta ? "on" : "off"}` });
     if (saved.thinking) await command(c, { type: "set_thinking_level", level: saved.thinking });
   }
@@ -1630,7 +1632,7 @@ async function buildMenu() {
         { label: "Undo Last Request", accelerator: "CmdOrCtrl+Alt+Z", enabled: !st.busy && !!st.canUndo, click: act("undo") },
         { type: "separator" as const },
         { label: "Permissions", enabled: false },
-        perm("ask", "Ask"), perm("plan", "Plan"), perm("auto", "Auto"), perm("yolo", "Yolo"),
+        perm("ask", "Ask"), perm("plan", "Plan"), perm("auto", "Auto"), perm("accept-edits", "Accept Edits"),
         { type: "separator" as const },
         { label: "Options", enabled: false },
         option("ta", "Teaching Assistant"), option("sandbox", "Sandbox"), option("ste", "Simple English"),

@@ -2628,7 +2628,7 @@ function ModeMenu({ state, onCommand }: { state?: AgentState; onCommand: (cmd: s
 }
 
 // One button for the model and the permissions: "Qwen3.8-27B · ask ▾". The menu opens upward.
-// "Permissions" is the app name for the CatChat CLI modes (ask, plan, auto, yolo). The CLI command is still /mode.
+// "Permissions" is the app name for the CatChat CLI modes (ask, plan, auto, accept-edits). The CLI command is still /mode.
 const THINKING_NOTES: Record<string, string> = {
   off: "No thinking. The fastest answers.",
   minimal: "Very little thinking.",

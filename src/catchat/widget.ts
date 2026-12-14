@@ -30,7 +30,7 @@ const appPrompt = () => `The student uses the CatChat Desktop app. The chat show
 - For a page that does not send an answer (for example a game), set wait to false. Then the tool returns at once and the page stays in the chat.
 - If the student asks for something interactive "here" or "in the chat", use show_widget. Use show_page only if the student wants a browser tab.
 - Do not say that the chat can show only text.
-${process.env.CATCHAT_DEMO === "1" ? DEMO_AREAS : "- For a new folder of files to work on, use new_project.\n"}- The student changes the permissions (ask, plan, auto, yolo) and the options (Teaching assistant, Sandbox, Simple English) with the model button at the bottom right of the app. Tell the student to use that button. Do not tell the student to type /mode.`;
+${process.env.CATCHAT_DEMO === "1" ? DEMO_AREAS : "- For a new folder of files to work on, use new_project.\n"}- The student changes the permissions (ask, plan, auto, accept-edits) and the options (Teaching assistant, Sandbox, Simple English) with the model button at the bottom right of the app. Tell the student to use that button. Do not tell the student to type /mode.`;
 
 const FIELD = Type.Object({
   name: Type.String({ description: "Key in the answer" }),

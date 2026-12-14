@@ -6,17 +6,19 @@
 //   - auto: ask only when an action can do damage. A CatChat model (judge.ts) decides the commands that the
 //           rules do not decide. Needs the sandbox: with the sandbox off, auto asks like ask mode for commands.
 //           See src/md/features/auto-mode.md.
-//   - yolo: ask nothing.
+//   - accept-edits: like ask, but a file change in the project folder runs with no question. delete, changes
+//           outside the project, git tools, commands, and http requests still ask.
 //   Flags (on or off):
 //   - ta:      teaching assistant. Block file changes and http requests other than GET, in all modes.
 //              The model explains and gives hints, but does not write the solution.
 //              Students can turn it off, so it is a learning aid, not an integrity control.
 //   - sandbox: sandbox.ts
 //   - ste:     Simplified Technical English, ste.ts
-// "/mode ask|plan|auto|yolo" sets the mode. "/mode ta|sandbox|ste [on|off]" turns an option on or off. Tab completes these words.
+// "/mode ask|plan|auto|accept-edits" sets the mode. "/mode yolo" is an old word for accept-edits.
+// "/mode ta|sandbox|ste [on|off]" turns an option on or off. Tab completes these words.
 // In RPC mode (the desktop app), the status "catchat" has the mode and options as JSON, for the app controls.
-// In ask, plan, and auto mode, risky commands and changes outside the project folder always ask.
-// The git remote tools (clone, pull, push) always ask, also in yolo mode: they send to or get from GitHub.
+// In all modes, risky commands and changes outside the project folder always ask.
+// The git remote tools (clone, pull, push) always ask in all modes: they send to or get from GitHub.
 // The mode, ta, and the "do not ask again" choices last for one session only.
 
 import type { ExtensionAPI, ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
@@ -30,14 +32,16 @@ import { sandboxOn, setSandbox, uncheckable } from "./sandbox.ts";
 import { setSte, steOn } from "./ste.ts";
 import { readCredential } from "./store.ts";
 
-type Mode = "ask" | "plan" | "auto" | "yolo";
-const MODES: Mode[] = ["ask", "plan", "auto", "yolo"];
+type Mode = "ask" | "plan" | "auto" | "accept-edits";
+const MODES: Mode[] = ["ask", "plan", "auto", "accept-edits"];
+// The old word for accept-edits. There is no mode that asks nothing.
+const OLD_ACCEPT_EDITS = "yolo";
 
 const MODE_HELP: Record<Mode, string> = {
   ask: "The agent will ask before each file change, command and http request.",
   plan: "Planning mode. The model will write a plan file for work but make no changes.",
   auto: "The agent will ask only when an action can do damage. A safety check decides. Needs the sandbox.",
-  yolo: "The agent will make changes without asking you to approve them.",
+  "accept-edits": "The agent will change files in the project without asking. It will ask before commands and http requests.",
 };
 
 type Flag = "ta" | "sandbox" | "ste";
@@ -241,7 +245,7 @@ export function registerPermissions(pi: ExtensionAPI) {
 
   const showStatus = (ctx: ExtensionContext) => {
     const t = ctx.ui.theme;
-    const color = mode === "ask" ? "muted" : mode === "yolo" ? "warning" : "accent";
+    const color = mode === "ask" ? "muted" : "accent";
     const shown = mode === "auto" && !sandboxOn() ? "auto (sandbox off: asks)" : mode;
     ctx.ui.setStatus("mode", `${t.fg("dim", "mode:")} ${t.fg(color, shown)}`);
     ctx.ui.setStatus("ta", ta ? `${t.fg("dim", "ta:")} ${t.fg("accent", "on")}` : undefined);
@@ -259,14 +263,14 @@ export function registerPermissions(pi: ExtensionAPI) {
     showStatus(ctx);
   };
 
-  // The /mode panel. Rows 0-2 are the modes, rows 3-5 are the flags.
+  // The /mode panel. Rows 0-3 are the modes, rows 4-6 are the flags.
   const panel = (ctx: ExtensionContext) =>
     ctx.ui.custom<void>((tui, theme: Theme, _kb, done) => {
       let row = MODES.indexOf(mode);
       const rows = MODES.length + FLAGS.length;
       const line = (i: number, mark: string, name: string, help: string) => {
         const cursor = i === row ? theme.fg("accent", "> ") : "  ";
-        const text = `${mark} ${name.padEnd(8)} ${theme.fg("muted", help)}`;
+        const text = `${mark} ${name.padEnd(12)} ${theme.fg("muted", help)}`;
         return `${cursor}${i === row ? theme.bold(text) : text}`;
       };
       return {
@@ -308,7 +312,7 @@ export function registerPermissions(pi: ExtensionAPI) {
 
   const WORDS = [...MODES, ...FLAGS];
   pi.registerCommand("mode", {
-    description: "Pick the mode (ask, plan, auto, yolo), and turn ta, the sandbox, and Simplified Technical English on or off",
+    description: "Pick the mode (ask, plan, auto, accept-edits), and turn ta, the sandbox, and Simplified Technical English on or off",
     getArgumentCompletions: (prefix: string) =>
       WORDS.filter((w) => w.startsWith(prefix.trim())).map((w) => ({
         value: w,
@@ -327,13 +331,15 @@ export function registerPermissions(pi: ExtensionAPI) {
         say(`${f}: ${flagOn(f) ? "on" : "off"}`);
         return;
       }
-      if (!MODES.includes(want as Mode)) {
-        ctx.ui.notify(`Unknown word "${want}". Use ask, plan, auto, yolo, ta, sandbox, or ste.`, "error");
+      const old = want === OLD_ACCEPT_EDITS;
+      if (!old && !MODES.includes(want as Mode)) {
+        ctx.ui.notify(`Unknown word "${want}". Use ask, plan, auto, accept-edits, ta, sandbox, or ste.`, "error");
         return;
       }
-      mode = want as Mode;
+      mode = old ? "accept-edits" : want as Mode;
       showStatus(ctx);
-      say(`Mode: ${mode}`, mode === "yolo" ? "warning" : "info");
+      if (old) say(`"${OLD_ACCEPT_EDITS}" is now "accept-edits": edits run with no question, commands still ask.`);
+      say(`Mode: ${mode}`);
       if (mode === "auto" && !sandboxOn()) say("The sandbox is off, so auto mode asks before each command. Turn on the sandbox with /mode sandbox on.", "warning");
     },
   });
@@ -350,28 +356,23 @@ export function registerPermissions(pi: ExtensionAPI) {
   });
 
   pi.on("tool_call", async (event, ctx) => {
-    // ta blocks changes in all modes, also in yolo.
+    // ta blocks changes in all modes.
     const changesFiles = CHANGE_TOOLS.includes(event.toolName) || GIT_CHANGE_TOOLS.includes(event.toolName) || ["git_clone", "git_pull"].includes(event.toolName);
     if (ta && changesFiles) return { block: true, reason: TA_BLOCK };
     if (ta && event.toolName === "http" && !isRead(event.input.method)) return { block: true, reason: `${TA_BLOCK} Send only GET requests.` };
     if (mode === "plan" && (GIT_CHANGE_TOOLS.includes(event.toolName) || ["git_clone", "git_pull"].includes(event.toolName))) return { block: true, reason: PLAN_BLOCK };
 
-    // Remote git tools: always ask, also in yolo mode.
+    // Remote git tools: always ask in all modes.
     if (GIT_REMOTE_TOOLS.includes(event.toolName)) {
       const what = event.toolName === "git_push" ? `Push the commits to GitHub${event.input.url ? ` (${event.input.url})` : ""}?`
         : event.toolName === "git_clone" ? `Clone ${event.input.url} into the project?` : "Pull the new commits from GitHub and merge them?";
       const choice = await ask(ctx, what, ["Yes", "No"]);
       return choice === "Yes" ? undefined : { block: true, reason: "The student did not allow this git command." };
     }
-    // A command that the sandbox text check cannot judge asks in all modes, also in yolo (sandbox.ts uncheckable).
+    // A command that the sandbox text check cannot judge asks in all modes (sandbox.ts uncheckable).
     const command = commandText(event.toolName, event.input);
     const unsure = command !== undefined && sandboxOn() ? uncheckable(command) : undefined;
     const unsureReason = unsure ? `The sandbox cannot check this command: ${unsure}.` : "";
-    if (unsure && mode === "yolo") {
-      const choice = await ask(ctx, `${unsureReason}\n\nRun this command?\n\n  ${command}`, ["Yes", "No"]);
-      return choice === "Yes" ? undefined : { block: true, reason: "The student did not allow this command." };
-    }
-    if (mode === "yolo") return;
 
     if (GIT_CHANGE_TOOLS.includes(event.toolName)) {
       if (event.toolName === "git_restore") {
@@ -396,8 +397,8 @@ export function registerPermissions(pi: ExtensionAPI) {
       if (mode === "plan") return rels.length && rels.every((r) => r === PLAN_FILE) ? undefined : { block: true, reason: PLAN_BLOCK };
       const inProject = rels.every((rel) => rel !== "" && !rel.startsWith("..") && !isAbsolute(rel));
       // delete always asks: a file in a folder can be outside the undo limits.
-      // Auto mode allows the other changes in the project: /undo can roll them back.
-      if ((editsAllowed || mode === "auto") && inProject && event.toolName !== "delete") return;
+      // Auto and accept-edits mode allow the other changes in the project: /undo can roll them back.
+      if ((editsAllowed || mode === "auto" || mode === "accept-edits") && inProject && event.toolName !== "delete") return;
       const where = `${paths.join(" -> ")}${inProject ? "" : " (outside the project folder)"}`;
       const choice = await ask(ctx, `Allow ${event.toolName} ${where}?`, inProject && event.toolName !== "delete" ? ["Yes", ALLOW_EDITS, "No"] : ["Yes", "No"]);
       if (choice === ALLOW_EDITS) editsAllowed = true;

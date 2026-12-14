@@ -13,8 +13,8 @@ Like all coding agents, CatChat CLI can read your code, run commands, and write 
 
 By default CatChat CLI runs in `ask` mode and will ask before making any changes. You can also run in `plan`, where it will
 write a plan to `PLAN.md` and make no other changes. Turn off `plan` to carry out the plan. In `auto` mode, it will
-ask only when an action can do damage, and a safety check decides. You can also run it in `yolo` where it will
-not ask permission to make changes.
+ask only when an action can do damage, and a safety check decides. In `accept-edits` mode, it will change files in
+the project without asking, but it will ask before commands and http requests.
 
 There is a `ta` option, which works in any mode, that will have the agent teach you and offer hints, rather than writing code for you. We suggest
 you use this option frequently.
@@ -130,7 +130,7 @@ In addition to the pi tools (read, write, edit, bash, grep, find, ls), the agent
 | `git_clone`, `git_pull`, `git_push` | Get and send commits on GitHub (with `/github login`)                  |
 
 The write tools, `run`, `server`, and the git change tools ask before they run, in the same way as `write` and `bash`.
-`git_clone`, `git_pull`, and `git_push` always ask, also in `yolo` mode.
+`git_clone`, `git_pull`, and `git_push` always ask, in all modes.
 
 CatChat CLI comes with its own git, so you do not need to install git. The git tools do not run git hooks, and they do not
 use your SSH keys or your other GitHub sign-ins. To push to GitHub, make a token for CatChat CLI with `/github login`.
@@ -170,7 +170,7 @@ line. Press Escape to close.
 | `ask`  | The agent will ask before each file change, command and http request. CatChat CLI starts in this mode. |
 | `plan` | Planning mode. The model will write a plan file (`PLAN.md`) for work but make no changes.          |
 | `auto` | The agent will ask only when an action can do damage. A safety check decides. Needs the sandbox.   |
-| `yolo` | The agent will make changes without asking you to approve them. Use this mode with care.           |
+| `accept-edits` | The agent will change files in the project without asking. It will ask before commands and http requests. |
 
 | Option    | What it does                                                                                  | Start value |
 |-----------|-----------------------------------------------------------------------------------------------|-------------|
@@ -178,7 +178,7 @@ line. Press Escape to close.
 | `sandbox` | The agent can use only the files in the project folder.                                       | on          |
 | `ste`     | Simplified Technical English. The agent writes short, clear sentences.                        | on          |
 
-`ta` works in all modes. When `ta` is on, the agent cannot change files, also in `yolo` mode.
+`ta` works in all modes. When `ta` is on, the agent cannot change files, in all modes.
 
 In `ask` mode, you can select "do not ask again" for some actions. This choice lasts until CatChat CLI stops.
 

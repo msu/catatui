@@ -112,8 +112,7 @@ button.chip { background: none; font-weight: 400; cursor: pointer; }
 .menu-row:hover { background: var(--user); }
 .menu-row input { margin-top: .25rem; accent-color: var(--gold); }
 .menu-row > span { display: flex; flex-direction: column; }
-.chip.mode-yolo { border-color: var(--warn); color: var(--warn); }
-.chip.mode-plan, .chip.mode-auto { border-color: var(--blue); color: var(--blue); }
+.chip.mode-plan, .chip.mode-auto, .chip.mode-accept-edits { border-color: var(--blue); color: var(--blue); }
 button.chip:disabled { opacity: .5; cursor: default; }
 
 button.project { font-size: .8rem; color: var(--muted); text-decoration: none; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; direction: rtl; text-align: left; -webkit-app-region: no-drag; }
@@ -187,8 +186,7 @@ button.project:hover { text-decoration: underline; }
 .btn.primary { background: linear-gradient(#e2b22a, #c8950f); border-color: #a87c0a; color: #1a1a1a; font-weight: 700; }
 .btn.danger { background: linear-gradient(#d0463b, #a92c22); border-color: #8c241c; color: #fff; font-weight: 700; }
 .btn-label { color: var(--muted); font-weight: 400; font-size: .75rem; }
-.btn.mode-yolo { border-color: var(--warn); }
-.btn.mode-plan, .btn.mode-auto { border-color: var(--blue); }
+.btn.mode-plan, .btn.mode-auto, .btn.mode-accept-edits { border-color: var(--blue); }
 .badge { background: var(--gold); color: #1a1a1a; border-radius: 999px; font-size: .7rem; font-weight: 700; padding: 0 .4rem; }
 
 /* Header: a raised bar. Project on the left, chat and account actions on the right. */

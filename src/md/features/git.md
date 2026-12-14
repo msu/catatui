@@ -12,7 +12,7 @@ The agent has git tools that work with no git installed. The code is in `src/cat
   - `git_commit` and `git_init` ask like a file change. The student can allow commits for the session. Auto mode does not ask for them.
   - The `git_commit` question shows the files and the diff that the commit saves (`commitPreview` in gittools.ts): the changes since the last commit, and the new files. It shows at most 60 lines of the diff. It does not change the index. This replaces a staging step (`git_add`): the student checks the commit before it happens.
   - `git_restore` always asks, because it loses changes.
-  - The remote tools always ask, also in yolo mode.
+  - The remote tools always ask, in all modes.
   - ta and plan mode block the change tools, `git_clone`, and `git_pull`. `git_push` only asks.
 - The repository must start in the project folder (sandbox on). `git_init` makes a new repository in the project if the repository around it starts outside, for example in the home folder.
 - If git has no user name or email, a commit uses the GitHub login with `<login>@users.noreply.github.com`, or the computer user name with `@localhost`.
