@@ -111,10 +111,15 @@ function real(path: string): string {
   return up === path ? path : join(real(up), basename(path));
 }
 
+// The path relative to the project folder, as the tools use it: without a leading "@", with ~ and $HOME expanded,
+// and with real paths. permissions.ts uses it too, so the question and the tool agree on the folder.
+export function projectRel(root: string, path: string): string {
+  return relative(real(root), real(resolve(root, expand(path))));
+}
+
 export function inside(root: string, path: string): boolean {
-  const full = resolve(root, expand(path));
-  if (ALLOWED.includes(full)) return true;
-  const rel = relative(real(root), real(full));
+  if (ALLOWED.includes(resolve(root, expand(path)))) return true;
+  const rel = projectRel(root, path);
   return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
 }
 

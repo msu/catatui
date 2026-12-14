@@ -28,7 +28,7 @@ import { CHANGE_TOOLS, GIT_CHANGE_TOOLS, GIT_REMOTE_TOOLS, toolPaths } from "./c
 import { type JudgeInput, type Judgment, judge as defaultJudge, logJudgment } from "./judge.ts";
 import { commitPreview } from "./gittools.ts";
 import { programName } from "./run.ts";
-import { sandboxOn, setSandbox, uncheckable } from "./sandbox.ts";
+import { projectRel, sandboxOn, setSandbox, uncheckable } from "./sandbox.ts";
 import { setSte, steOn } from "./ste.ts";
 import { readCredential } from "./store.ts";
 
@@ -393,7 +393,7 @@ export function registerPermissions(pi: ExtensionAPI) {
 
     if (CHANGE_TOOLS.includes(event.toolName)) {
       const paths = toolPaths(event.toolName, event.input);
-      const rels = paths.map((p) => relative(ctx.cwd, resolve(ctx.cwd, p)));
+      const rels = paths.map((p) => projectRel(ctx.cwd, p));
       if (mode === "plan") return rels.length && rels.every((r) => r === PLAN_FILE) ? undefined : { block: true, reason: PLAN_BLOCK };
       const inProject = rels.every((rel) => rel !== "" && !rel.startsWith("..") && !isAbsolute(rel));
       // delete always asks: a file in a folder can be outside the undo limits.

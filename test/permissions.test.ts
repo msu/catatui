@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, realpathSync } from "node:fs";
+import { mkdtempSync, realpathSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -120,6 +120,21 @@ test("accept-edits: delete, an edit outside the project, commands, and git_commi
   assert.equal((await s.call("run", { program: "npm", args: ["test"] })).block, true);
   assert.equal((await s.call("git_commit", { message: "m" })).block, true);
   assert.equal(s.asked.length, 5);
+});
+
+test("accept-edits: a path that the tool reads as outside asks (@, ~, $HOME, a link to outside)", async () => {
+  const outside = realpathSync(mkdtempSync(join(tmpdir(), "catchat-perm-out-")));
+  symlinkSync(outside, join(project, "link-out"));
+  const paths = ["@/etc/x", "@../x", "~/.zshenv", "~", "$HOME/.bashrc", "link-out/x"];
+  const s = setup(paths.map(() => "No"));
+  await s.mode("accept-edits");
+  for (const path of paths) assert.equal((await s.call("write", { path })).block, true, path);
+  assert.equal((await s.call("move", { from: "a.txt", to: "~/.zshenv" })).block, true);
+  assert.equal((await s.call("mkdir", { path: "~/Library/LaunchAgents" })).block, true);
+  assert.equal(s.asked.length, paths.length + 2);
+  for (const q of s.asked) assert.match(q.title, /outside the project folder/);
+  // "@a.txt" is a.txt in the project.
+  assert.equal(await s.call("write", { path: "@a.txt" }), undefined);
 });
 
 test("/mode yolo: the old word sets accept-edits, with a notice", async () => {
