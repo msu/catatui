@@ -1,6 +1,7 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { App, FeedbackForm, ReportButton } from "./App.tsx";
+import { LiveRegion } from "./a11y.tsx";
 // Atkinson Hyperlegible (SIL Open Font License) for the agent text. It is in the app, so it works with no network.
 import "@fontsource/atkinson-hyperlegible/latin-400.css";
 import "@fontsource/atkinson-hyperlegible/latin-700.css";
@@ -35,11 +36,12 @@ class ErrorScreen extends Component<{ children: ReactNode }, ErrorState> {
           <ReportButton onClick={() => this.report()} />
           <button className="btn primary" onClick={() => location.reload()}>Reload</button>
         </div>
-        {this.state.reportError && <p className="error">{this.state.reportError}</p>}
+        {this.state.reportError && <p className="error" role="alert">{this.state.reportError}</p>}
         {this.state.form && <FeedbackForm data={this.state.form} onClose={() => this.setState({ form: undefined })} />}
       </div>
     );
   }
 }
 
-createRoot(document.getElementById("root")!).render(<ErrorScreen><App /></ErrorScreen>);
+// The live region is outside the error screen, so it stays when the app has an error.
+createRoot(document.getElementById("root")!).render(<><LiveRegion /><ErrorScreen><App /></ErrorScreen></>);

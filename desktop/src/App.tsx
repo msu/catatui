@@ -8,6 +8,7 @@ import { isLocalUrl } from "../webapp.ts";
 import { closeDialog, EDITOR_PREFIX, explainError, initialState, itemsFromMessages, notice, plain, reduce, resultText, toolSummary, WIDGET_PREFIX, widgetAnswer, type ChatState, type Compacting, type Item as ChatItem } from "./chat.ts";
 import { editors, isEditable, TextEditor, type EditSpec } from "./editor.tsx";
 import type { PlanSpec, WidgetSpec } from "./widgets.tsx";
+import { announce, ErrorText, fieldError, tabKeys, useModal } from "./a11y.tsx";
 
 // The shapes that the app reads from main.ts (the IPC handlers). The pi RPC records stay `any` (bridge.d.ts).
 type Rec = any;
@@ -855,7 +856,7 @@ export function App() {
       {picking && <FolderPicker onCancel={() => setPicking(false)} onPick={async (p) => { setPicking(false); const err = await openProject(p); if (err) local((st) => notice(st, "error", err as string)); }} />}
 
       {state.dialogs[0] && (
-        <Dialog req={state.dialogs[0]} onAnswer={(resp) => { api.respond(resp); local((s) => closeDialog(s, state.dialogs[0].id)); }} />
+        <Dialog key={state.dialogs[0].id} req={state.dialogs[0]} onAnswer={(resp) => { api.respond(resp); local((s) => closeDialog(s, state.dialogs[0].id)); }} />
       )}
 
       {log && (state.items.at(-1) as { text?: string } | undefined)?.text?.startsWith("The agent stopped") && <pre className="log">{log}</pre>}
@@ -1215,16 +1216,18 @@ function CommitDialog({ count, onDone, onCancel }: { count: number; onDone: () =
     setBusy(false);
     if (r.error) setError(r.error); else onDone();
   };
+  const ref = useModal(() => { if (!busy) onCancel(); });
   return (
     <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && !busy && onCancel()}>
-      <div className="window new-file" role="dialog" aria-modal="true" aria-label="Commit all changes">
+      <div className="window new-file" role="dialog" aria-modal="true" aria-label="Commit all changes" ref={ref}>
         <div className="window-title"><img src={logo} alt="" /><span>Commit All Changes</span></div>
         <div className="new-file-body">
           <label htmlFor="commit-msg">A commit saves a version of the {count} changed file{count === 1 ? "" : "s"}. What changed?</label>
           <input id="commit-msg" className="input-field" autoFocus value={message} disabled={busy} placeholder="For example: Add the quiz page"
+            {...fieldError("commit-error", error)}
             onChange={(e) => { setMessage(e.target.value); setError(""); }}
-            onKeyDown={(e) => { if (e.key === "Enter") commit(); if (e.key === "Escape") { e.stopPropagation(); onCancel(); } }} />
-          {error && <p className="error">{error}</p>}
+            onKeyDown={(e) => { if (e.key === "Enter") commit(); }} />
+          <ErrorText id="commit-error" text={error} />
         </div>
         <div className="window-buttons">
           <span className="spacer" />
@@ -1250,19 +1253,21 @@ function NewFileDialog({ kind, dir, onDone, onCancel }: { kind: string; dir: str
     const r = await api.newFile(dir, name, kind);
     if (r.error) setError(r.error); else onDone(r);
   };
+  const ref = useModal(onCancel);
   return (
     <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onCancel()}>
-      <div className="window new-file" role="dialog" aria-modal="true" aria-label={`New ${what}`}>
+      <div className="window new-file" role="dialog" aria-modal="true" aria-label={`New ${what}`} ref={ref}>
         <div className="window-title"><img src={logo} alt="" /><span>New {what}</span></div>
         <div className="new-file-body">
           <label htmlFor="new-file-name">Name{dir ? <> in <bdi>{dir}</bdi></> : ""}</label>
           <div className="new-folder">
             <input id="new-file-name" className="input-field" autoFocus value={name} onChange={(e) => { setName(e.target.value); setError(""); }}
               placeholder={kind === "folder" ? "Folder name" : `File name, for example ${kind === "html" ? "index" : "notes"}`}
-              onKeyDown={(e) => { if (e.key === "Enter") create(); if (e.key === "Escape") { e.stopPropagation(); onCancel(); } }} />
+              {...fieldError("new-file-error", error)}
+              onKeyDown={(e) => { if (e.key === "Enter") create(); }} />
             {NEW_EXT[kind] && <span className="new-ext">{NEW_EXT[kind]}</span>}
           </div>
-          {error && <p className="error">{error}</p>}
+          <ErrorText id="new-file-error" text={error} />
         </div>
         <div className="window-buttons">
           <span className="spacer" />
@@ -1352,7 +1357,7 @@ function Projects({ onOpen, onCancel }: { onOpen: (path: string) => Promise<Open
               </div>
             ))}
           </div>
-          {error && <p className="error">{error}</p>}
+          <ErrorText text={error} />
         </div>
         <div className="window-buttons">
           <span className="spacer" />
@@ -2205,9 +2210,10 @@ function SettingsWindow({ onClose }: { onClose: () => void }) {
         onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLElement).blur(); }} />
     </label>
   );
+  const ref = useModal(onClose);
   return (
-    <div className="overlay" onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); onClose(); } }}>
-      <div className="window settings-window" role="dialog" aria-modal="true" aria-label="Settings">
+    <div className="overlay">
+      <div className="window settings-window" role="dialog" aria-modal="true" aria-label="Settings" ref={ref}>
         <div className="window-title"><img src={logo} alt="" /><span>Settings</span></div>
         {s === undefined ? <div className="list-empty">Loading...</div> : (
           <div className="settings-grid">
@@ -2267,16 +2273,16 @@ function HistoryWindow({ info, onClose, onOpen, onDeleted }: { info: AppInfo; on
   const openNew = (s: Session) => { onClose(); api.openInWindow(s.cwd, s.path); };
   const onKey = (e: React.KeyboardEvent) => {
     if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && shown[sel]?.exists) { e.preventDefault(); return openNew(shown[sel]); }
-    if (e.key === "Escape") { e.preventDefault(); onClose(); }
-    else if (e.key === "ArrowDown") { e.preventDefault(); setSel((i) => Math.min(shown.length - 1, i + 1)); }
+    if (e.key === "ArrowDown") { e.preventDefault(); setSel((i) => Math.min(shown.length - 1, i + 1)); }
     else if (e.key === "ArrowUp") { e.preventDefault(); setSel((i) => Math.max(0, i - 1)); }
     else if (e.key === "Enter" && shown[sel]?.exists) { e.preventDefault(); onOpen(shown[sel]); }
   };
   // Classes and Advising are only in the demo (--demo-mode).
   const TYPES = [["all", "All"], ["chat", "Chats"], ["project", "Projects"], ...(info.demo ? [["class", "Classes"], ["advising", "Advising"]] : [])];
+  const ref = useModal(onClose);
   return (
     <div className="overlay" onKeyDown={onKey}>
-      <div className="window history-window" role="dialog" aria-modal="true" aria-label="History">
+      <div className="window history-window" role="dialog" aria-modal="true" aria-label="History" ref={ref}>
         <div className="window-title"><img src={logo} alt="" /><span>History</span></div>
         <div className="history-tools">
           <input className="input-field" type="search" autoFocus placeholder="Search chats and projects" value={query} onChange={(e) => setQuery(e.target.value)} />
@@ -2316,7 +2322,7 @@ function HistoryWindow({ info, onClose, onOpen, onDeleted }: { info: AppInfo; on
           })}
         </div>
         <div className="window-buttons">
-          <span className="picker-target">{err ? <span className="error">{err}</span> : sessions ? `${shown.length} of ${sessions.length}` : ""}</span>
+          <span className="picker-target">{err ? <span className="error" role="alert">{err}</span> : sessions ? `${shown.length} of ${sessions.length}` : ""}</span>
           <span className="spacer" />
           <button className="btn" onClick={onClose}>Close</button>
           <button className="btn" disabled={!shown[sel]?.exists} onClick={() => openNew(shown[sel])} title={`${MAC ? "\u2318" : "Ctrl+"}Enter`}>Open in New Window</button>
@@ -2344,16 +2350,16 @@ function LinkProject({ code, onPick, onCancel }: { code?: string; onPick: (path:
     .sort((a, b) => Number(!!match(b)) - Number(!!match(a)));
   useEffect(() => setSel(0), [query]);
   useEffect(() => { document.querySelector<HTMLElement>(".link-list .list-row.selected")?.scrollIntoView({ block: "nearest" }); }, [sel]);
+  const ref = useModal(onCancel, !browsing);
   if (browsing) return <FolderPicker title={`Select A Folder For ${code}`} action="Link Project" createLabel="Create and Link" onCancel={() => setBrowsing(false)} onPick={onPick} />;
   const onKey = (e: React.KeyboardEvent) => {
-    if (e.key === "Escape") { e.preventDefault(); onCancel(); }
-    else if (e.key === "ArrowDown") { e.preventDefault(); setSel((i) => Math.min(shown.length - 1, i + 1)); }
+    if (e.key === "ArrowDown") { e.preventDefault(); setSel((i) => Math.min(shown.length - 1, i + 1)); }
     else if (e.key === "ArrowUp") { e.preventDefault(); setSel((i) => Math.max(0, i - 1)); }
     else if (e.key === "Enter" && shown[sel]) { e.preventDefault(); onPick(shown[sel].path); }
   };
   return (
     <div className="overlay" onKeyDown={onKey}>
-      <div className="window history-window link-window" role="dialog" aria-modal="true" aria-label={`Link a project to ${code}`}>
+      <div className="window history-window link-window" role="dialog" aria-modal="true" aria-label={`Link a project to ${code}`} ref={ref}>
         <div className="window-title"><img src={logo} alt="" /><span>Link a Project to {code}</span></div>
         <div className="history-tools">
           <input className="input-field" type="search" autoFocus placeholder="Search your projects by name or location" value={query} onChange={(e) => setQuery(e.target.value)} />
@@ -2395,11 +2401,12 @@ function FolderPicker({ onPick, onCancel, title = "Start Or Open A Project", act
   const [error, setError] = useState("");
   const go = async (path?: string) => { setSelected(undefined); setError(""); setDir(await api.listFolders(path)); };
   useEffect(() => { go(undefined); }, []);
+  const ref = useModal(onCancel, !!dir);
+  // After a move to another folder, the focus goes to the first row of the list (not into a text field).
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onCancel();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
+    if (!dir || naming || document.activeElement?.matches("input, textarea")) return;
+    document.querySelector<HTMLElement>(".picker-list [role=option]")?.focus();
+  }, [dir?.path]);
   if (!dir) return null;
   const join = (a: string, b: string) => `${a.replace(/[\\/]$/, "")}${dir.sep}${b}`;
   const target = selected ? join(dir.path, selected) : dir.path;
@@ -2416,46 +2423,75 @@ function FolderPicker({ onPick, onCancel, title = "Start Or Open A Project", act
   const nameBox = (
     <div className="new-folder">
       <input className="input-field" autoFocus value={name} placeholder="Project name, for example Budget Planner" aria-label="Project name"
+        {...fieldError("picker-error", error)}
         onChange={(e) => { setName(e.target.value); setError(""); }}
         onKeyDown={(e) => { if (e.key === "Enter") makeFolder(); if (e.key === "Escape" && dir.folders.length) { e.stopPropagation(); setNaming(false); } }} />
       <button className="btn primary" onClick={makeFolder}>{createLabel}</button>
     </div>
   );
+  // The folder list is a list box. Up and Down select, Home and End go to the ends, Enter opens the folder
+  // (or "New project"), Backspace goes up one folder. One row is in the Tab order (roving tabindex).
+  const NEW_ROW = "";
+  const active = selected ?? NEW_ROW;
+  // The row in the Tab order. While the name field shows, the "New project" row is not there.
+  const tabRow = naming && active === NEW_ROW ? dir.folders[0] : active;
+  const onListKeys = (e: React.KeyboardEvent<HTMLElement>) => {
+    const rows = [...e.currentTarget.querySelectorAll<HTMLElement>("[role=option]")];
+    const i = rows.indexOf(document.activeElement as HTMLElement);
+    const to = (j: number) => {
+      const r = rows[Math.max(0, Math.min(rows.length - 1, j))];
+      if (!r) return;
+      r.focus();
+      const f = r.dataset.folder ?? NEW_ROW;
+      setSelected(f === NEW_ROW ? undefined : f);
+    };
+    if (e.key === "ArrowDown") to(i + 1);
+    else if (e.key === "ArrowUp") to(i - 1);
+    else if (e.key === "Home") to(0);
+    else if (e.key === "End") to(rows.length - 1);
+    else if (e.key === "Enter" && i >= 0) { const f = rows[i].dataset.folder; if (f) go(join(dir.path, f)); else setNaming(true); }
+    else if (e.key === "Backspace" && dir.parent) go(dir.parent);
+    else return;
+    e.preventDefault();
+  };
   return (
     <div className="overlay">
-      <div className="window picker" role="dialog" aria-modal="true" aria-label={title}>
+      <div className="window picker" role="dialog" aria-modal="true" aria-label={title} ref={ref}>
         <div className="window-title"><img src={logo} alt="" /><span>{title}</span></div>
         <div className="picker-body">
-          <nav className="picker-places">
+          <nav className="picker-places" aria-label="Places">
             {dir.places.map((p) => (
-              <button key={p.path} className={dir.path === p.path ? "current" : ""} onClick={() => go(p.path)}><FolderIcon open={dir.path === p.path} /> {p.name}</button>
+              <button key={p.path} className={dir.path === p.path ? "current" : ""} aria-current={dir.path === p.path ? "location" : undefined} onClick={() => go(p.path)}><FolderIcon open={dir.path === p.path} /> {p.name}</button>
             ))}
           </nav>
           <div className="picker-main">
             <div className="picker-crumbs">
-              {dir.parent && <button className="icon-btn" onClick={() => go(dir.parent)} title="Up one folder" aria-label="Up one folder">↑</button>}
+              {dir.parent && <button className="icon-btn" onClick={() => go(dir.parent)} title="Up one folder (Backspace)" aria-label="Up one folder" aria-keyshortcuts="Backspace">↑</button>}
               <span className="crumbs"><bdi>{crumbs.slice(-3).join(` ${dir.sep} `)}</bdi></span>
             </div>
-            <div className="listbox picker-list">
+            {/* The list box gets the keys only from its rows, not from the name field in it. */}
+            <div className="listbox picker-list" {...(dir.folders.length ? { role: "listbox", "aria-label": `Folders in ${crumbs.at(-1) ?? dir.path}` } : {})}
+              onKeyDown={(e) => { if ((e.target as HTMLElement).matches("[role=option]")) onListKeys(e); }}>
               {dir.folders.length === 0 && (
                 <div className="picker-start">
                   <strong>Start a new project</strong>
                   <span>Enter a project name and CatChat Desktop will make a folder for it!</span>
                   {nameBox}
-                  {error && <p className="error">{error}</p>}
+                  <ErrorText id="picker-error" text={error} />
                   <button className="link-btn picker-gh-link" onClick={() => setCloning(true)}>Or get a project from GitHub</button>
                 </div>
               )}
               {dir.folders.length > 0 && (naming ? (
-                <div className="picker-new-row">{nameBox}{error && <p className="error">{error}</p>}</div>
+                <div className="picker-new-row">{nameBox}<ErrorText id="picker-error" text={error} /></div>
               ) : (
-                <div className="list-row folder-row new-row" role="button" tabIndex={0} onClick={() => { setNaming(true); setSelected(undefined); }}
-                  onKeyDown={(e) => e.key === "Enter" && setNaming(true)}>
+                <div className="list-row folder-row new-row" role="option" aria-selected={active === NEW_ROW} tabIndex={active === NEW_ROW ? 0 : -1}
+                  onFocus={() => setSelected(undefined)} onClick={() => { setNaming(true); setSelected(undefined); }}>
                   <span className="col-name"><span className="new-plus" aria-hidden="true">+</span> New project</span>
                 </div>
               ))}
               {dir.folders.map((f) => (
-                <div key={f} className={`list-row folder-row ${f === selected ? "selected" : ""}`} onClick={() => setSelected(f)} onDoubleClick={() => go(join(dir.path, f))}>
+                <div key={f} data-folder={f} role="option" aria-selected={f === selected} tabIndex={f === tabRow ? 0 : -1}
+                  className={`list-row folder-row ${f === selected ? "selected" : ""}`} onClick={() => setSelected(f)} onDoubleClick={() => go(join(dir.path, f))}>
                   <span className="col-name"><FolderIcon open={false} /> {f}</span>
                 </div>
               ))}
@@ -2492,12 +2528,8 @@ function GitHubClone({ parent, onCancel, onDone }: { parent: string; onCancel: (
   const [progress, setProgress] = useState<{ percent: number; label: string } | undefined>(undefined); // { percent, label } from git clone --progress
   useEffect(() => { api.githubRepos().then(setRepos); }, []);
   useEffect(() => api.onCloneProgress((p) => setProgress(p)), []);
-  // Escape closes this dialog only, not the picker under it.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !busy) { e.stopImmediatePropagation(); onCancel(); } };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [busy]);
+  // Escape closes this dialog only, not the picker under it (useModal: only the top dialog gets the keys).
+  const ref = useModal(() => { if (!busy) onCancel(); });
   // The folder name follows the address until the student types a name.
   const guess = (t: string) => {
     const m = /([\w.-]+?)(?:\.git)?\/*(?:\/tree\/.*)?$/.exec(t.trim().replace(/\/(tree|blob)\/.*$/, ""));
@@ -2519,11 +2551,11 @@ function GitHubClone({ parent, onCancel, onDone }: { parent: string; onCancel: (
   const shown = Array.isArray(repos) ? repos.filter((r) => words.every((w) => r.fullName.toLowerCase().includes(w))) : [];
   return (
     <div className="overlay">
-      <div className="window gh-clone" role="dialog" aria-modal="true" aria-label="Get a project from GitHub">
+      <div className="window gh-clone" role="dialog" aria-modal="true" aria-label="Get a project from GitHub" ref={ref}>
         <div className="window-title"><img src={logo} alt="" /><span>Get A Project From GitHub</span></div>
         <div className="gh-body">
           <label htmlFor="gh-url">GitHub address</label>
-          <input id="gh-url" className="input-field" autoFocus value={input} disabled={busy} placeholder="https://github.com/user/repo, or user/repo"
+          <input id="gh-url" className="input-field" autoFocus value={input} disabled={busy} placeholder="https://github.com/user/repo, or user/repo" {...fieldError("gh-error", error)}
             onChange={(e) => setAddress(e.target.value)} onKeyDown={(e) => e.key === "Enter" && clone()} />
           {Array.isArray(repos) && repos.length > 0 && (
             <>
@@ -2551,7 +2583,7 @@ function GitHubClone({ parent, onCancel, onDone }: { parent: string; onCancel: (
           <input id="gh-name" className="input-field" value={name} disabled={busy} placeholder="The repository name"
             onChange={(e) => { setName(e.target.value); setNameEdited(true); }} onKeyDown={(e) => e.key === "Enter" && clone()} />
           <p className="small muted">CatChat Desktop copies the repository into <bdi>{parent.split(/[\\/]/).slice(-2).join("/")}</bdi>, then opens it.</p>
-          {error && <p className="error">{error}</p>}
+          <ErrorText id="gh-error" text={error} />
           {busy && progress && (
             <div className="gh-progress">
               <div className="gh-progress-label"><span>{progress.label}<Dots /></span><span>{progress.percent}%</span></div>
@@ -2756,6 +2788,7 @@ function SignIn({ info, onDone }: { info: AppInfo; onDone: () => void }) {
   function success(user?: string) {
     setWho(netId(user) ?? "");
     setStep("done");
+    announce(`Signed in${netId(user) ? ` as ${netId(user)}` : ""}. Starting the agent.`);
     setTimeout(onDone, 1800);
   }
 
@@ -2810,13 +2843,13 @@ function SignIn({ info, onDone }: { info: AppInfo; onDone: () => void }) {
               <li>Give the key a name, select "Student" as your Team, then click "Create Key".</li>
               <li>Copy the key and paste it here.</li>
             </ol>
-            <textarea rows={2} value={key} placeholder="sk-..." onChange={(e) => setKey(e.target.value)} autoFocus />
+            <textarea rows={2} value={key} placeholder="sk-..." aria-label="CatChat key" {...fieldError("signin-error", error)} onChange={(e) => setKey(e.target.value)} autoFocus />
             <button className="big" onClick={useKey} disabled={!key.trim() || checking}>{checking ? "Checking..." : "Use this key"}</button>
             <button className="link" onClick={() => setStep("start")}>Back</button>
           </>
         )}
 
-        {error && <p className="error">{error}</p>}
+        <ErrorText id="signin-error" text={error} />
         {step !== "done" && <p className="muted small">The sign-in works only on the MSU network. If you are off campus, connect to the MSU VPN first.</p>}
       </div>
     </div>
@@ -2970,9 +3003,11 @@ function GitHubSignIn({ onDone }: { onDone: (state: GitHubState | null | undefin
     setBusy(false);
     if (r?.error) setError(r.error); else onDone(r);
   };
+  // The overlay stops all keys, so the account menu under it does not get them. So Escape is here, not in useModal.
+  const ref = useModal();
   return (
     <div className="overlay" onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Escape") { e.preventDefault(); onDone(undefined); } }}>
-      <div className="window github-window" role="dialog" aria-modal="true" aria-label="Sign in to GitHub">
+      <div className="window github-window" role="dialog" aria-modal="true" aria-label="Sign in to GitHub" ref={ref}>
         <div className="window-title"><img src={logo} alt="" /><span>Sign In to GitHub</span></div>
         <div className="window-body">
           <p>CatChat Desktop uses a GitHub token to push, pull, and clone your repositories. It uses only this token, not your other GitHub sign-ins or SSH keys.</p>
@@ -2981,9 +3016,10 @@ function GitHubSignIn({ onDone }: { onDone: (state: GitHubState | null | undefin
             <li>Pick an expiry, then click <b>Generate token</b>.</li>
             <li>Copy the token and paste it here.</li>
           </ol>
-          <input className="input-field" type="password" autoFocus placeholder="ghp_..." value={token} spellCheck={false}
+          <input className="input-field" type="password" autoFocus placeholder="ghp_..." aria-label="GitHub token" value={token} spellCheck={false}
+            {...fieldError("gh-token-error", error)}
             onChange={(e) => setToken(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") submit(); }} />
-          {error && <p className="error">{error}</p>}
+          <ErrorText id="gh-token-error" text={error} />
           <p className="muted small">To remove access later, sign out here, and delete the token on GitHub (Settings, Developer settings, Personal access tokens).</p>
         </div>
         <div className="window-buttons">
@@ -3431,22 +3467,17 @@ export function FeedbackForm({ data, onClose }: { data: FeedbackData; onClose: (
       setError(r.error);
     } else {
       setSent(r.id);
+      announce(`Thank you. Report ${r.id} sent.`);
     }
   };
   // Escape closes the form, but not while it sends.
-  const onKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === "Escape" && !busy) {
-      e.preventDefault();
-      e.stopPropagation();
-      onClose();
-    }
-  };
+  const ref = useModal(() => { if (!busy) onClose(); });
   const title = isError ? "Report This Error" : "Send Feedback";
   const textLabel = isError ? "What did you do when the error came? (You can leave this empty.)" : "Your feedback for the course staff (what worked, what did not work):";
   const canSend = isError || text.trim();
   return (
-    <div className="overlay" onKeyDown={onKeyDown}>
-      <div className="window feedback" role="dialog" aria-modal="true" aria-label="Send feedback">
+    <div className="overlay">
+      <div className="window feedback" role="dialog" aria-modal="true" aria-label={title} ref={ref}>
         <div className="window-title"><img src={logo} alt="" /><span>{title}</span></div>
         {sent ? (
           <div className="window-body"><p>Thank you. Report {sent} sent.</p></div>
@@ -3467,7 +3498,7 @@ export function FeedbackForm({ data, onClose }: { data: FeedbackData; onClose: (
                   You can contact me (NetID: {data.netid})</label></div>
               )}
               <p className="muted small">Only the parts that you tick go to the course staff, with {isError ? "the error, " : ""}the CatChat Desktop version, your system, and the model.</p>
-              {error && <p className="error">{error}</p>}
+              <ErrorText text={error} />
             </div>
             {show && (
               <div className="feedback-preview" aria-label={FEEDBACK_PREVIEW_LABEL[show]}>
@@ -3749,9 +3780,10 @@ function Diagnostics({ model, log, onClose }: { model: Model | undefined; log: s
     "== CatChat CLI stderr (last lines) ==", log.split("\n").slice(-40).join("\n"),
   ].join("\n");
   const copy = async () => { await navigator.clipboard.writeText(report()); setCopied(true); setTimeout(() => setCopied(false), 2000); };
+  const ref = useModal(onClose);
   return (
-    <div className="overlay" onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); onClose(); } }}>
-      <div className="window diagnostics" role="dialog" aria-modal="true" aria-label="Diagnostics">
+    <div className="overlay">
+      <div className="window diagnostics" role="dialog" aria-modal="true" aria-label="Diagnostics" ref={ref}>
         <div className="window-title"><img src={logo} alt="" /><span>Diagnostics</span></div>
         <div className="diag-tabs" role="tablist">
           {[["requests", `Requests (${rows.length})`], ["errors", `Errors (${errors.length})`], ["network", "Network"], ["raw", "Raw stream"], ["stderr", "CatChat CLI output"]].map(([k, label]) => (
@@ -3784,7 +3816,7 @@ function Diagnostics({ model, log, onClose }: { model: Model | undefined; log: s
             <div className="diag-net">
               <p>The test gets the model list 3 times, then asks {model?.id ?? "the model"} for a 1-token answer. The 1-token time includes the wait on the model server.</p>
               <div><button className="btn primary" onClick={test} disabled={testing}>{testing ? "Testing..." : "Test the connection"}</button></div>
-              {net?.error && <p className="error">{net.error}</p>}
+              <ErrorText text={net?.error} />
               {net?.results && (
                 <table className="diag-table"><tbody>
                   {net.results.map((r, i) => <tr key={i} className={r.error || (r.status ?? 0) >= 400 ? "bad" : r.ms > 5000 ? "warn" : ""}><td>{r.label}</td><td>{ms(r.ms)}</td><td>{r.status ?? ""}</td><td className="diag-result">{r.error ?? r.note}</td></tr>)}
@@ -3828,11 +3860,7 @@ function Dialog({ req, onAnswer }: { req: Rec; onAnswer: (resp: object) => void 
   const [value, setValue] = useState(req.prefill ?? "");
   const [always, setAlways] = useState(false);
   const cancel = () => onAnswer({ id: req.id, cancelled: true });
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && cancel();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [req.id]);
+  const ref = useModal(cancel);
 
   const lines = plain(req.title ?? "").split("\n");
   const question = lines[0];
@@ -3845,15 +3873,17 @@ function Dialog({ req, onAnswer }: { req: Rec; onAnswer: (resp: object) => void 
 
   return (
     <div className="overlay">
-      <div className="window dialog-window" role="dialog" aria-modal="true" aria-label={question}>
+      {/* The description has the command, the warning, and the message, so a screen reader says them with the question. */}
+      <div className="window dialog-window" role="dialog" aria-modal="true" aria-label={question} ref={ref}
+        aria-describedby={[detail && "dialog-detail", isCommand && "dialog-warning", req.message && "dialog-message"].filter(Boolean).join(" ") || undefined}>
         <div className="window-title">
           <img src={logo} alt="" />
           <span>{question}</span>
         </div>
         <div className="window-body">
-          {detail && <pre className="dialog-detail">{detail}</pre>}
-          {isCommand && <div className="what-note change">This command can change files on your computer. Allow it only if you trust it.</div>}
-          {req.message && <p>{plain(req.message)}</p>}
+          {detail && <pre id="dialog-detail" className="dialog-detail">{detail}</pre>}
+          {isCommand && <div id="dialog-warning" className="what-note change">This command can change files on your computer. Allow it only if you trust it.</div>}
+          {req.message && <p id="dialog-message">{plain(req.message)}</p>}
           {(req.method === "input" || req.method === "editor") && (
             <textarea className="input-field" autoFocus rows={req.method === "editor" ? 10 : 2} value={value} placeholder={req.placeholder}
               onChange={(e) => setValue(e.target.value)}
