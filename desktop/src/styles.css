@@ -1156,3 +1156,99 @@ body.resizing webview { pointer-events: none; }
 .error-details { margin-top: .35rem; }
 .error-details summary { cursor: pointer; font-size: .85rem; }
 .error-details pre { white-space: pre-wrap; margin: .3rem 0 0; font-size: .8rem; }
+
+/* ---- Accessibility (src/md/plans/accessibility.md). Overrides of the rules above. ---- */
+/* Text for screen readers only. */
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; border: 0; }
+
+/* Focus rings: 3:1 on all backgrounds. Light: a darker gold (#a77e12: 3.73 on #ffffff, 3.38 on #f4f4f2,
+   3.20 on #e8eef9, 3.01 on #e7e7e3, 3.21 on #002f87). Dark: the gold (6.97 on #1a1f26, 6.03 on #1d2a44).
+   An outline, not only a box-shadow, so the ring stays in forced-colors mode.
+   --sel-ring: the ring on a selected row (dark: #101317 on #8fb3ff = 8.92). */
+:root { --focus: #a77e12; --sel-ring: var(--focus); }
+@media (prefers-color-scheme: dark) { :root { --focus: var(--gold); --sel-ring: #101317; } }
+.composer .input-field:focus { outline: 2px solid var(--focus); outline-offset: -1px; border-color: var(--focus); box-shadow: inset 0 2px 4px rgba(0, 0, 0, .12); }
+.tree-search:focus-within { outline: 2px solid var(--focus); outline-offset: -2px; box-shadow: inset 0 1px 3px rgba(0, 0, 0, .12); }
+.listbox:focus { outline-color: var(--focus); }
+.tree-row:focus-visible, .menu button:focus-visible, .menu input:focus-visible { outline-color: var(--focus); }
+.diff-view:focus-visible, .files:focus-visible, main.chat:focus-visible, .diag-body:focus-visible, .xl-scroll:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; box-shadow: none; }
+.listbox .list-row:focus-visible, .link-list .list-row:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.listbox .list-row.selected:focus-visible { outline-color: var(--sel-ring); }
+.tree-resize:focus-visible, .side-resize:focus-visible { background: var(--focus); opacity: 1; outline: none; }
+.editor-host .cm-editor.cm-focused { outline: 2px solid var(--focus); outline-offset: -2px; }
+/* A default button has a blue outline all the time. With the focus it also gets an outer ring, so the focus shows. */
+.btn.default:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; box-shadow: 0 0 0 6px var(--bg), 0 0 0 8px var(--focus); }
+
+/* Buttons that show only on hover also show with the focus. Tooltips show with the focus too. */
+.history-list .row-with-action .history-delete:focus-visible { opacity: 1; }
+[data-tip]:focus-visible::after { content: attr(data-tip); position: absolute; right: 0; top: calc(100% + 4px); z-index: 30; white-space: nowrap; background: #1d2433; color: #fff; font-size: .72rem; padding: .25rem .5rem; border-radius: 5px; pointer-events: none; }
+
+/* A button with aria-disabled keeps the focus (the reason is in its title). It looks disabled. */
+.btn[aria-disabled="true"] { opacity: .5; cursor: default; filter: none; transform: none; }
+
+/* Field borders: 3:1 (light #908d85: 3.32 on #ffffff, 3.01 on #f4f4f2. Dark #606a76: 3.01 on #1a1f26, 3.47 on #0d1014). */
+:root { --field-border: #908d85; }
+@media (prefers-color-scheme: dark) { :root { --field-border: #606a76; } }
+.composer .input-field, .listbox { border-color: var(--field-border); }
+.tree-search { border-bottom-color: var(--field-border); }
+
+/* Dark theme: a selected row is light blue (#8fb3ff), so the text is dark (#101317: 8.92, #1a1f26: 7.93). */
+@media (prefers-color-scheme: dark) {
+  .list-row.selected, .list-row.selected:hover, .listbox .list-row.selected:not(.list-header), .listbox .list-row.selected:not(.list-header):hover,
+  .link-list .list-row.selected, .picker-places button.current { color: #101317; }
+  .list-row.selected .col-path, .list-row.selected .col-when, .list-row.selected .col-count,
+  .link-list .list-row.selected .col-path, .link-list .list-row.selected .col-when { color: #1a1f26; }
+}
+
+/* Dark theme due dates: --warn #e3b341 (8.51 on #1a1f26) and --err #ff7b72 (6.57). */
+@media (prefers-color-scheme: dark) {
+  .class-next.soon, .due-row.soon .due-when { color: var(--warn); }
+  .class-next.late, .due-row.late .due-when { color: var(--err); }
+}
+
+/* Text just under 4.5:1. Suggestion: 85% (4.74 light, 6.34 dark). Queued message: 65% (5.02 light, 6.46 dark).
+   A new file on the current row: #197c36 (4.53 on #e8eef9). */
+.ghost-hint { opacity: .85; }
+.queued-msg { opacity: .65; }
+.tree-row.current .git-new, .tree-row:hover .git-new { color: #197c36; }
+@media (prefers-color-scheme: dark) { .tree-row.current .git-new, .tree-row:hover .git-new { color: #4ac26b; } }
+
+/* The git status letter after a file name, in the color of the name. */
+.tree-row .tree-status { flex-shrink: 0; padding-left: .3rem; }
+.tree-status.git-new { color: #1a7f37; }
+.tree-status.git-M { color: #1f5fc4; }
+.tree-status.git-D { color: #c62828; }
+@media (prefers-color-scheme: dark) { .tree-status.git-new { color: #4ac26b; } .tree-status.git-M { color: #6ea8ff; } .tree-status.git-D { color: #ff7b72; } }
+
+/* Elements with a new tag, with the look of the old one. */
+.title .app-name { margin: 0; color: var(--blue); font-family: ui-monospace, Menlo, Consolas, monospace; font-weight: 700; }
+h3.widget-title { margin: 0; font-size: inherit; }
+fieldset.quiz-q { margin: 0; min-width: 0; border: 0; border-bottom: 1px solid var(--line); padding: .3rem 0 .5rem; }
+fieldset.quiz-q:last-of-type { border-bottom: 0; }
+legend.quiz-question { float: left; width: 100%; padding: 0; }
+legend.quiz-question + * { clear: both; }
+.status-chips { display: flex; gap: .5rem; align-items: center; }
+.a11y-item { display: flex; align-items: flex-start; gap: .5rem; }
+.a11y-item > details { flex: 1; min-width: 0; }
+.a11y-fix { margin: .4rem .6rem 0 0; flex-shrink: 0; }
+
+/* Reduced motion: no spinner, pulse, flash, or slides. */
+@media (prefers-reduced-motion: reduce) {
+  .spinner, .loading img, .tree-row.flash, .signed-in { animation: none; }
+  .check circle, .check path { animation: none; stroke-dashoffset: 0; }
+  .btn, .recent-strip, .xl-readonly, .gh-progress-fill { transition: none; }
+}
+
+/* Reflow: in a narrow window (or at a high zoom) the columns go under each other, and the header wraps. */
+@media (max-width: 40rem) {
+  .body { flex-direction: column; }
+  .main-col, .body:has(.side-panel) .main-col { min-width: 0; min-height: 20rem; }
+  .tree, .body:has(.side-panel) .tree, .side-panel { width: auto !important; max-width: none; max-height: 40vh; min-width: 0; border-right: 0; border-left: 0; border-bottom: 1px solid var(--btn-border); }
+  .tree-resize, .side-resize { display: none; }
+  .tree-strip { width: auto; padding: .2rem 0; border-right: 0; border-bottom: 1px solid var(--btn-border); }
+  .top, .pathbar { flex-wrap: wrap; }
+  .top > .session-menu { margin-left: 0; }
+  .session-btn, .conversation-btn { width: auto; max-width: 100%; }
+  .conversation-label { margin-left: 0; }
+  .composer-right { min-width: 0; }
+}
