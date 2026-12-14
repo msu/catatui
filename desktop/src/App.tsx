@@ -128,6 +128,19 @@ function noteError(text: string) {
   }
 }
 
+// The screen reader hears the start of a turn and each finished answer (message_end), not each token.
+// Errors are role="alert" items in the chat (noticeRow, assistantError).
+function sayEvent(rec: Rec) {
+  if (rec.type === "agent_start") return announce("CatChat is working.");
+  if (rec.type !== "message_end" || rec.message?.role !== "assistant" || rec.message.stopReason === "error") return;
+  const content = rec.message.content;
+  const text = (Array.isArray(content) ? content : []).filter((b: Rec) => b?.type === "text").map((b: Rec) => b.text).join(" ")
+    .replace(/[`*_#>|\[\]]/g, "").replace(/\s+/g, " ").trim();
+  if (!text) return;
+  const first = /^.{1,200}?[.!?](\s|$)/.exec(text)?.[0] ?? text.slice(0, 200);
+  announce(`CatChat replied: ${first.trim()}`);
+}
+
 function reducer(state: ChatState, action: Action): ChatState {
   if (action.type === "local") return action.fn(state);
   return reduce(state, action.rec);
@@ -329,6 +342,7 @@ export function App() {
         activity.last = now;
         if (rec.type === "message_end" && rec.message?.stopReason === "error") noteError(`Model error: ${rec.message.errorMessage ?? "(no text)"}`);
         if (rec.type === "extension_error") noteError(`Extension error (${rec.event}): ${rec.error}`);
+        sayEvent(rec);
         dispatch({ type: "event", rec });
       }),
       api.onStderr((t) => setLog((l) => (l + t).slice(-20_000))),
@@ -661,6 +675,12 @@ export function App() {
   };
   const askAboutFile = (path: string) => addFiles([path]);
 
+  // A widget or a plan card waits for the student: say it.
+  const widgetCount = useRef(0);
+  useEffect(() => {
+    if (state.widgets.length > widgetCount.current) announce("CatChat is waiting for your answer in the chat.");
+    widgetCount.current = state.widgets.length;
+  }, [state.widgets.length]);
   // show_preview (preview.ts) opens the web preview.
   useEffect(() => { if (state.preview) openSide({ type: "web", url: state.preview.url, at: state.preview.at }); }, [state.preview?.at]);
   const wasBusy = useRef(false);
@@ -782,12 +802,15 @@ export function App() {
       <header className="top">
         <img src={logo} alt="" className="logo big" />
         <div className="title">
-          <strong className="app-name">CatChat Desktop</strong>
+          <h1 className="app-name">CatChat Desktop</h1>
         </div>
         <SessionMenu info={info} name={names.chat} busy={state.busy} onNewChat={startChat} onNewProject={() => setPicking(true)}
           onNewChatHere={newChat} onAdvising={goAdvising} onClasses={() => goClasses()} onOpen={openAnySession} onAllProjects={() => setPhase("projects")} onHistory={() => setHistory(true)} />
         <div className="actions">
-          {Object.entries(state.status).filter(([k]) => !CONTROLLED.includes(k)).map(([k, v]) => <span key={k} className="chip">{plain(v)}</span>)}
+          {/* The status chips from CatChat CLI: a status region, so a screen reader hears a change. */}
+          <span className="status-chips" role="status">
+            {Object.entries(state.status).filter(([k]) => !CONTROLLED.includes(k)).map(([k, v]) => <span key={k} className="chip">{plain(v)}</span>)}
+          </span>
           <AccountMenu user={info.user} expiryDays={info.expiryDays} profile={info.profile} onSignOut={signOut} />
         </div>
       </header>
@@ -1519,12 +1542,14 @@ function ConversationMenu({ project, busy, tick, onNew, onOpen }: { project: str
   }
   return (
     <span className="menu-wrap conversation-menu" {...keys}>
-      <button className={`btn small conversation-btn ${open ? "pressed" : ""}`} disabled={busy} onClick={async () => { if (!open) await load(); setOpen(!open); }}
+      {/* aria-disabled, not disabled: the button keeps the focus, and a screen reader says the reason (title). */}
+      <button className={`btn small conversation-btn ${open ? "pressed" : ""}`} aria-disabled={busy} onClick={async () => { if (busy) return; if (!open) await load(); setOpen(!open); }}
+        aria-expanded={open} aria-controls={open ? "conversation-menu" : undefined}
         title={busy ? "Wait until the agent is done" : "The conversations in this project"}>
         <ChatIcon /> <span className="split-label">{label}</span> <Caret />
       </button>
       {open && (
-        <div className="menu conversations" tabIndex={-1} onMouseLeave={() => { if (!editing) close(); }}>
+        <div className="menu conversations" id="conversation-menu" tabIndex={-1}>
           <button className="menu-strong menu-icon-row" onClick={() => { close(); onNew(); }}>
             <ChatIcon /> <span className="grow">New Conversation</span> <Shortcut k={MAC ? "Cmd+Ctrl+N" : "Ctrl+Alt+Shift+N"} />
           </button>
@@ -1881,7 +1906,7 @@ function WebPane({ hidden, tab, reloadTick, webApp, onOpen, onStartServer }: {
         <button className="icon-btn" onClick={() => call("goBack")} aria-label="Back" title="Back">&larr;</button>
         <button className="icon-btn" onClick={() => call("goForward")} aria-label="Forward" title="Forward">&rarr;</button>
         <button className="icon-btn" onClick={() => { setFailed(undefined); call("reload"); }} aria-label="Reload" title="Reload">&#x21bb;</button>
-        <input className="input-field pane-address" value={address} placeholder={webApp?.server ? `localhost:${webApp.server.port}` : webApp?.pages?.[0] ?? "A project file"} spellCheck={false}
+        <input className="input-field pane-address" aria-label="Page address" value={address} placeholder={webApp?.server ? `localhost:${webApp.server.port}` : webApp?.pages?.[0] ?? "A project file"} spellCheck={false}
           onChange={(e) => setAddress(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") go(address); }} />
         <FileButtons path={projectFileOf(url)} except={["launch"]} />
         {url && <button className="btn small" onClick={() => call("openDevTools")} title="Developer tools for the page">Tools</button>}
@@ -2014,11 +2039,11 @@ function ClassesPanel({ kind, busy, onAsk, onClass, onOpenProject, onLink, tick 
 }) {
   const [data, setData] = useState<ClassData | undefined>(undefined);
   useEffect(() => { api.classInfo().then(setData); }, [kind, tick]);
-  if (!data) return <aside className="tree advising-tasks" />;
+  if (!data) return <aside className="tree advising-tasks" aria-label="Classes" />;
   const me = data.classes.find((c) => c.code === data.code);
   const tasks = kind === "class" ? CLASS_TASKS : CLASSES_TASKS;
   return (
-    <aside className="tree advising-tasks classes-panel">
+    <aside className="tree advising-tasks classes-panel" aria-label="Classes">
       {kind === "class" && me ? (
         <div className="class-card current">
           <button className="link-btn" onClick={() => onClass()} disabled={busy}>&larr; All classes</button>
@@ -2118,7 +2143,7 @@ const ADVISING_EXAMPLES = [
 // The left panel of the advising view: the advising tasks. A click sends the task. It is always there.
 function AdvisingTasks({ busy, onAsk }: { busy: boolean; onAsk: (q: string) => unknown }) {
   return (
-    <aside className="tree advising-tasks">
+    <aside className="tree advising-tasks" aria-label="Advising tasks">
       <div className="tree-head"><span className="small muted">Advising tasks</span></div>
       <div className="tree-body">
         {ADVISING_EXAMPLES.map(([title, q]) => (
@@ -2206,12 +2231,13 @@ function SessionMenu({ info, name, busy, onNewChat, onNewProject, onNewChatHere,
   );
   return (
     <span className="menu-wrap session-menu" {...keys}>
-      <button className={`btn session-btn kind-${kind} ${open ? "pressed" : ""}`} onClick={toggle} disabled={busy}
+      <button className={`btn session-btn kind-${kind} ${open ? "pressed" : ""}`} onClick={() => { if (!busy) toggle(); }} aria-disabled={busy}
+        aria-expanded={open} aria-controls={open ? "session-menu" : undefined}
         title={busy ? "Wait until the agent is done" : info.project}>
         <KindIcon kind={kind} open /> <span className="split-label">{label}</span> <Caret />
       </button>
       {open && (
-        <div className="menu session" tabIndex={-1} onMouseLeave={close}>
+        <div className="menu session" id="session-menu" tabIndex={-1}>
           <div className="session-col">
             {item(<ChatIcon />, "New Chat", "Cmd+N", onNewChat, "menu-strong")}
             {item(<FolderIcon open={false} />, "New Project...", "Cmd+Shift+N", onNewProject, "menu-strong")}
@@ -2721,15 +2747,16 @@ const OPTION_NAMES: Record<string, string> = { ta: "Teaching assistant", sandbox
 // The mode and options, like the /mode panel in the terminal. Changes go to CatChat CLI as /mode commands.
 function ModeMenu({ state, onCommand }: { state?: AgentState; onCommand: (cmd: string) => void }) {
   const [open, setOpen] = useState(false);
+  const keys = useMenuKeys(open, setOpen);
   if (!state) return null;
   const on = state.flags.filter((f) => state[f]);
   return (
-    <span className="menu-wrap">
-      <button className={`btn mode-${state.mode} ${open ? "pressed" : ""}`} onClick={() => setOpen(!open)} title="Mode and options">
+    <span className="menu-wrap" {...keys}>
+      <button className={`btn mode-${state.mode} ${open ? "pressed" : ""}`} onClick={() => setOpen(!open)} title="Mode and options" aria-expanded={open}>
         <span className="btn-label">Mode</span> {state.mode}{state.ta ? " + ta" : ""}{state.sandbox ? "" : " (no sandbox)"} <Caret />
       </button>
       {open && (
-        <div className="menu wide up" onMouseLeave={() => setOpen(false)}>
+        <div className="menu wide up">
           <div className="menu-head">Mode</div>
           {state.modes.map((m) => (
             <label key={m} className="menu-row">
@@ -2778,38 +2805,43 @@ function AgentMenu({ model, busy, onPick, state, onCommand, thinking, onThinking
   const keys = useMenuKeys(open, setOpen);
   return (
     <span className="menu-wrap agent-menu" {...keys}>
-      <button className={`btn mode-${perm} ${open ? "pressed" : ""}`} onClick={toggle} title="Permissions, options, and model">
+      <button className={`btn mode-${perm} ${open ? "pressed" : ""}`} onClick={toggle} title="Permissions, options, and model"
+        aria-expanded={open} aria-controls={open ? "agent-menu" : undefined}>
         <span className="agent-model">{model?.id ?? "No model"}</span>
         <span className="agent-perm">{perm}{state?.ta ? " + ta" : ""}{thinking?.level && thinking.levels.length > 1 && thinking.level !== "medium" ? ` \u00b7 ${thinking.level}` : ""}</span> <Caret />
       </button>
       {open && (
-        <div className="menu up agent" tabIndex={-1} onMouseLeave={() => setOpen(false)}>
+        <div className="menu up agent" id="agent-menu" tabIndex={-1}>
           {/* Left: permissions and options. They can change while the agent works. */}
           <div className="agent-col">
             {state && (
               <>
-                <div className="menu-head">Permissions</div>
-                {state.modes.map((m) => (
-                  <label key={m} className="menu-row">
-                    <input type="radio" name="perm" checked={state.mode === m} onChange={() => onCommand(`/mode ${m}`)} />
-                    <span><span className="menu-id">{m}</span><span className="menu-note">{state.help[m]}</span></span>
-                  </label>
-                ))}
-                <div className="menu-head">Options</div>
-                {state.flags.map((f) => (
-                  <label key={f} className="menu-row">
-                    <input type="checkbox" checked={!!state[f]} onChange={(e) => onCommand(`/mode ${f} ${e.target.checked ? "on" : "off"}`)} />
-                    <span><span className="menu-id">{OPTION_NAMES[f] ?? f}</span><span className="menu-note">{state.help[f]}</span></span>
-                  </label>
-                ))}
+                <div className="menu-head" id="agent-perm-head">Permissions</div>
+                <div role="radiogroup" aria-labelledby="agent-perm-head">
+                  {state.modes.map((m) => (
+                    <label key={m} className="menu-row">
+                      <input type="radio" name="perm" checked={state.mode === m} onChange={() => onCommand(`/mode ${m}`)} />
+                      <span><span className="menu-id">{m}</span><span className="menu-note">{state.help[m]}</span></span>
+                    </label>
+                  ))}
+                </div>
+                <div className="menu-head" id="agent-opt-head">Options</div>
+                <div role="group" aria-labelledby="agent-opt-head">
+                  {state.flags.map((f) => (
+                    <label key={f} className="menu-row">
+                      <input type="checkbox" checked={!!state[f]} onChange={(e) => onCommand(`/mode ${f} ${e.target.checked ? "on" : "off"}`)} />
+                      <span><span className="menu-id">{OPTION_NAMES[f] ?? f}</span><span className="menu-note">{state.help[f]}</span></span>
+                    </label>
+                  ))}
+                </div>
               </>
             )}
           </div>
           {/* Right: the models, Qwen first. The model cannot change while the agent works. */}
           <div className="agent-col models">
            <div className="models-inner">
-            <div className="menu-head">Model{busy ? " (wait until the agent is done)" : ""}</div>
-            <div className="model-list">
+            <div className="menu-head" id="agent-model-head">Model{busy ? " (wait until the agent is done)" : ""}</div>
+            <div className="model-list" role="radiogroup" aria-labelledby="agent-model-head">
             {models.map((m) => (
               <label key={`${m.provider}/${m.id}`} className={`menu-row ${busy ? "disabled" : ""}`}>
                 <input type="radio" name="model" disabled={busy} checked={m.id === model?.id} onChange={() => onPick(m)} />
@@ -2820,7 +2852,7 @@ function AgentMenu({ model, busy, onPick, state, onCommand, thinking, onThinking
             </div>
             {thinking?.levels.length > 1 && (
               <div className="thinking-section">
-                    <div className="menu-head">Thinking <span className="menu-head-key">{keyText("Cmd+Shift+T")}</span></div>
+                    <div className="menu-head">Thinking <span className="menu-head-key" aria-label="Shortcut: Command or Control, Shift, T">{keyText("Cmd+Shift+T")}</span></div>
                     {/* A slider: one stop for each level that the model supports. */}
                     <div className="thinking-slider">
                       <input type="range" min={0} max={thinking.levels.length - 1} step={1}
@@ -2958,13 +2990,14 @@ function ModelMenu({ model, busy, onPick }: { model?: Model; busy: boolean; onPi
     }
     setOpen(!open);
   }
+  const keys = useMenuKeys(open, setOpen);
   return (
-    <span className="menu-wrap">
-      <button className={`btn ${open ? "pressed" : ""}`} onClick={toggle} disabled={busy} title={busy ? "Wait until the agent is done" : "Pick a model"}>
+    <span className="menu-wrap" {...keys}>
+      <button className={`btn ${open ? "pressed" : ""}`} onClick={toggle} disabled={busy} title={busy ? "Wait until the agent is done" : "Pick a model"} aria-expanded={open}>
         {model?.id ?? "No model"} <Caret />
       </button>
       {open && (
-        <div className="menu up" onMouseLeave={() => setOpen(false)}>
+        <div className="menu up">
           {models.map((m) => (
             <button key={`${m.provider}/${m.id}`} className={m.id === model?.id ? "current" : ""} onClick={() => { setOpen(false); onPick(m); }}>
               <span className="menu-id">{m.id}</span>
@@ -3057,12 +3090,13 @@ function AccountMenu({ user, expiryDays, profile, onSignOut }: { user?: string; 
   </>;
   return (
     <span className="menu-wrap" {...keys}>
-      <button className={`btn ${open ? "pressed" : ""}`} onClick={() => setOpen(!open)} title={id ? `Signed in to CatChat as ${id}` : "Account"}>
+      <button className={`btn ${open ? "pressed" : ""}`} onClick={() => setOpen(!open)} title={id ? `Signed in to CatChat as ${id}` : "Account"}
+        aria-expanded={open} aria-controls={open ? "account-menu" : undefined}>
         <svg className="person" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="7" r="4" /><path d="M2.5 18c.8-4 4-6 7.5-6s6.7 2 7.5 6z" /></svg>
         {profile ? `${profile.first_name} ${profile.last_name}` : id ?? "MSU account"} <Caret />
       </button>
       {open && (
-        <div className={`menu ${profile ? "account-menu" : ""}`} tabIndex={-1} onMouseLeave={() => setOpen(false)}>
+        <div className={`menu ${profile ? "account-menu" : ""}`} id="account-menu" tabIndex={-1}>
           {profile ? <ProfilePanel profile={profile}>
             <div className="profile-signin">
               <span className="signin-label">CatChat:</span>
@@ -3184,7 +3218,7 @@ function Chat({ items, busy, onShowChanges, changed, scrollTick, fileTick, resum
       {items.map((it, i) => {
         const item = <Item key={i} it={it} onShowChanges={onShowChanges} changed={changed} fileTick={fileTick} widgets={widgets} onWidgetAnswer={onWidgetAnswer}
           onPin={onPin} onRemove={busy ? undefined : onRemove} onOpenWeb={onOpenWeb} onOpenView={busy ? undefined : onOpenView}
-          onFixA11y={busy ? undefined : onFixA11y} onReport={onReport} model={model} live={busy && i === items.length - 1} />;
+          onFixA11y={busy ? undefined : onFixA11y} onReport={onReport} model={model} live={busy && i === items.length - 1} last={i === items.length - 1} />;
         // File cards have their own buttons. A removed message has nothing to remove.
         if (it.kind === "user" && (it.text.startsWith(FILE_PREFIX) || it.text === "[removed]")) return item;
         // "Remove" on a message or a tool call, when the agent is not working.
@@ -3228,6 +3262,8 @@ interface ItemProps {
   it: ChatItem; onShowChanges: (p: string) => void; changed: Tree; fileTick: string; widgets: Rec[]; onWidgetAnswer: OnWidgetAnswer;
   onPin: (p: string) => void; onRemove?: OnRemove; onOpenWeb: (url: string) => void; onOpenView?: OnOpenView;
   onFixA11y?: (paths: string[]) => unknown; onReport: OnReport; model?: string; live: boolean;
+  // last: the newest item. Only a new error is an alert, so an old chat does not say all its errors again.
+  last: boolean;
 }
 function A11yCard({ it, onFix }: { it: ToolItem; onFix?: (paths: string[]) => unknown }) {
   if (it.running) return <div className="a11y-card"><div className="a11y-head"><strong>Accessibility audit</strong><span className="a11y-sub">Checking the documents<Dots /></span></div></div>;
@@ -3260,16 +3296,14 @@ function A11yCard({ it, onFix }: { it: ToolItem; onFix?: (paths: string[]) => un
             const warnings = f.findings.length - errors;
             const what = st === "skipped" ? "Not checked" : st === "ok" ? "No problems found" : [errors && plural(errors, "error"), warnings && plural(warnings, "warning")].filter(Boolean).join(", ");
             return (
-              <li key={f.path}>
+              // The Fix button is next to the summary, not in it: a control in a summary is a problem for screen readers.
+              <li key={f.path} className="a11y-item">
                 <details>
                   <summary title={f.path}>
                     <span className={`a11y-dot ${st}`} aria-hidden="true" />
                     <bdi className="a11y-name">{name(f.path)}</bdi>
                     <span className="a11y-dir">{f.path.slice(0, -name(f.path).length).replace(/[\\/]$/, "")}</span>
                     <span className={`a11y-what ${st}`}>{what}</span>
-                    {(st === "error" || st === "warning") && (
-                      <button className="link-btn" disabled={!onFix} onClick={(e) => { e.preventDefault(); onFix?.([f.path]); }}>Fix</button>
-                    )}
                   </summary>
                   <ul className="a11y-findings">
                     {f.error && <li className="skipped">{f.error}</li>}
@@ -3277,6 +3311,9 @@ function A11yCard({ it, onFix }: { it: ToolItem; onFix?: (paths: string[]) => un
                     {st === "ok" && f.summary && <li className="ok">{f.summary}</li>}
                   </ul>
                 </details>
+                {(st === "error" || st === "warning") && (
+                  <button className="link-btn a11y-fix" disabled={!onFix} aria-label={`Fix ${name(f.path)}`} onClick={() => onFix?.([f.path])}>Fix</button>
+                )}
               </li>
             );
           })}
@@ -3401,12 +3438,14 @@ function toolCard(it: ToolItem, { widgets, onWidgetAnswer, onOpenWeb, onOpenView
 
 // A user message that attaches project files: one file card for each file.
 function fileCards(it: UserItem, { changed, fileTick, onShowChanges, onPin, onRemove }: ItemProps) {
+  // The hidden heading: a screen reader user can go from message to message with the heading keys.
   const paths = it.text.split("\n").filter((l) => l.startsWith(FILE_PREFIX)).map((l) => l.slice(FILE_PREFIX.length));
   // A diff only for a file that git shows as modified (not new or deleted). FileCard also checks that it is text.
   const isModified = (p: string) => changed?.git && ["M", "R"].includes(changed.status?.[p]);
   const canRemove = it.ts !== undefined && onRemove;
   return (
     <div className="file-cards">
+      <h2 className="sr-only">You added {paths.length === 1 ? "a file" : `${paths.length} files`}</h2>
       {paths.map((p) => <FileCard key={p} path={p} tick={fileTick} onShowChanges={isModified(p) ? () => onShowChanges(p) : undefined}
         onPin={() => onPin(p)} onRemove={canRemove ? () => onRemove({ ts: it.ts! }) : undefined} />)}
     </div>
@@ -3419,36 +3458,38 @@ function isRemoved(it: ChatItem) {
   return removedUser || removedAssistant;
 }
 
-function noticeRow(it: NoticeItem, onReport?: OnReport) {
+function noticeRow(it: NoticeItem, onReport: OnReport | undefined, last: boolean) {
+  const alert = it.level === "error" && last ? "alert" : undefined;
   if (it.level === "error" && onReport) {
     return (
       <div className="notice-row">
-        <pre className="notice error">{plain(it.text)}</pre>
+        <pre className="notice error" role={alert}>{plain(it.text)}</pre>
         <ReportButton onClick={() => onReport(it.report ?? { text: plain(it.text) })} />
       </div>
     );
   }
-  return <pre className={`notice ${it.level}`}>{plain(it.text)}</pre>;
+  return <pre className={`notice ${it.level}`} role={alert}>{plain(it.text)}</pre>;
 }
 
 // The error of an assistant turn. "Stopped." has no report button.
-function assistantError(it: AssistantItem, onReport: OnReport | undefined, model?: string) {
+function assistantError(it: AssistantItem, onReport: OnReport | undefined, model: string | undefined, last: boolean) {
   if (it.error === "Stopped." || !onReport) {
-    return <div className="notice error">{it.error}</div>;
+    return <div className="notice error" role={last ? "alert" : undefined}>{it.error}</div>;
   }
   const modelText = model ? ` (model ${model})` : "";
   return (
     <div className="notice-row">
-      <ModelError text={it.error ?? ""} />
+      <ModelError text={it.error ?? ""} alert={last} />
       <ReportButton onClick={() => onReport({ text: `Model or server error${modelText}:\n${it.error}` }, it.ts)} />
     </div>
   );
 }
 
-function assistantMessage(it: AssistantItem, { onReport, model, live }: ItemProps) {
+function assistantMessage(it: AssistantItem, { onReport, model, live, last }: ItemProps) {
   const lastIndex = it.blocks.length - 1;
   return (
-    <div className="msg assistant">
+    <article className="msg assistant">
+      <h2 className="sr-only">CatChat said</h2>
       {it.blocks.map((b, i) =>
         b.type === "thinking" ? (
           <details key={i} className="thinking"><summary>Thinking{live && i === lastIndex && <Dots />}</summary><div>{b.text}</div></details>
@@ -3459,8 +3500,8 @@ function assistantMessage(it: AssistantItem, { onReport, model, live }: ItemProp
       {it.retry && (
         <div className="notice info">{it.retry}{it.retryError && <details className="error-details"><summary>Details</summary><pre>{it.retryError}</pre></details>}</div>
       )}
-      {it.error && assistantError(it, onReport, model)}
-    </div>
+      {it.error && assistantError(it, onReport, model, last)}
+    </article>
   );
 }
 
@@ -3476,10 +3517,10 @@ function Item(props: ItemProps) {
     return <div className={`msg removed ${it.kind}`}>Removed</div>;
   }
   if (it.kind === "user") {
-    return <div className="msg user">{it.text}</div>;
+    return <article className="msg user"><h2 className="sr-only">You said</h2>{it.text}</article>;
   }
   if (it.kind === "notice") {
-    return noticeRow(it, props.onReport);
+    return noticeRow(it, props.onReport, props.last);
   }
   return assistantMessage(it, props);
 }
@@ -3684,7 +3725,8 @@ function FileCard({ path, tick, onShowChanges, onPin, onRemove }: { path: string
       </div>
       <div className="file-card-page">
         {p?.error && <div className="file-card-msg">{p.error}</div>}
-        {p && !p.error && !p.binary && <pre className="file-card-text">{p.text}</pre>}
+        {/* The text is a small picture of the page (.55rem). The name and Open are the real content. */}
+        {p && !p.error && !p.binary && <pre className="file-card-text" aria-hidden="true">{p.text}</pre>}
         {p?.image && <img className="file-card-image" src={p.image} alt={name} />}
         {p?.binary && !p.image && <div className="file-card-big"><FileIcon name={name} /></div>}
       </div>
@@ -3780,8 +3822,8 @@ function Composer({ busy, onSend, onStop, editorText, clearEditorText, canUndo, 
         {busy
           ? <button className="btn danger send" onClick={onStop} title="The agent is working. Click or press Escape to stop it."><span className="spinner" aria-hidden="true" />Stop</button>
           : <button className="btn primary send" onClick={submit} disabled={!text.trim()}>Send</button>}
-        <button className="btn" onClick={onUndo} disabled={busy || !canUndo}
-          title={canUndo ? "Put back the files the agent changed in your last request" : "Nothing to undo yet"}>Undo</button>
+        <button className="btn" onClick={() => { if (!busy && canUndo) onUndo(); }} aria-disabled={busy || !canUndo}
+          title={busy ? "Wait until the agent is done" : canUndo ? "Put back the files the agent changed in your last request" : "Nothing to undo yet"}>Undo</button>
         <div className="below-send">{below}</div>
       </div>
     </section>
@@ -3792,11 +3834,12 @@ function Composer({ busy, onSend, onStop, editorText, clearEditorText, canUndo, 
 const Dots = () => <span className="dots" aria-hidden="true">...</span>;
 
 // A model error in plain words, with the full text under "Details". explainError (chat.ts) knows the CatChat errors.
-function ModelError({ text }: { text: string }) {
+function ModelError({ text, alert }: { text: string; alert?: boolean }) {
   const plainText = explainError(text);
-  if (!plainText) return <div className="notice error">{text}</div>;
+  const role = alert ? "alert" : undefined;
+  if (!plainText) return <div className="notice error" role={role}>{text}</div>;
   return (
-    <div className="notice error">
+    <div className="notice error" role={role}>
       <div>{plainText}</div>
       <details className="error-details"><summary>Details</summary><pre>{text}</pre></details>
     </div>
@@ -3911,7 +3954,7 @@ function Diagnostics({ model, log, onClose }: { model: Model | undefined; log: s
                     <td>{new Date(r.t).toLocaleTimeString()}</td><td className="diag-id">{r.id ?? ""}</td><td>{r.model}</td><td>{r.status ?? (r.live ? "..." : "")}</td>
                     <td>{ms(r.ttfbMs)}</td><td>{ms(r.firstChunkMs)}</td><td>{ms(r.durationMs)}</td><td>{ms(r.maxGapMs)}{r.live && (r.gapMs ?? 0) >= 5000 ? ` (now ${ms(r.gapMs)})` : ""}</td><td>{r.chunks}</td>
                     <td>{num(rawThinking(r))} / {num(r.uiThinkingChars)}</td><td>{num(r.fields?.content ?? 0)}</td><td>{num(r.maxTokens)}</td>
-                    <td className="diag-result">{r.live ? "Running" : r.error ? r.error.slice(0, 160) : `${r.stopReason ?? ""}${r.finish ? ` (${r.finish})` : ""}`}</td>
+                    <td className="diag-result">{requestFlag(r) && <strong>{requestFlag(r) === "bad" ? "Error: " : "Check: "}</strong>}{r.live ? "Running" : r.error ? r.error.slice(0, 160) : `${r.stopReason ?? ""}${r.finish ? ` (${r.finish})` : ""}`}</td>
                   </tr>
                 ))}
               </tbody>
@@ -3930,7 +3973,10 @@ function Diagnostics({ model, log, onClose }: { model: Model | undefined; log: s
               <ErrorText text={net?.error} />
               {net?.results && (
                 <table className="diag-table"><tbody>
-                  {net.results.map((r, i) => <tr key={i} className={r.error || (r.status ?? 0) >= 400 ? "bad" : r.ms > 5000 ? "warn" : ""}><td>{r.label}</td><td>{ms(r.ms)}</td><td>{r.status ?? ""}</td><td className="diag-result">{r.error ?? r.note}</td></tr>)}
+                  {net.results.map((r, i) => {
+                    const flag = r.error || (r.status ?? 0) >= 400 ? "bad" : r.ms > 5000 ? "warn" : "";
+                    return <tr key={i} className={flag}><td>{r.label}</td><td>{ms(r.ms)}</td><td>{r.status ?? ""}</td><td className="diag-result">{flag && <strong>{flag === "bad" ? "Error: " : "Slow: "}</strong>}{r.error ?? r.note}</td></tr>;
+                  })}
                 </tbody></table>
               )}
               {net?.api && <p className="muted small">Server: {net.api}</p>}

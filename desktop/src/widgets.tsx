@@ -41,6 +41,9 @@ const COLORS = ["#002f87", "#d4a017", "#1a7f37", "#c62828", "#6f42c1", "#0b7a8f"
 export function Widget({ spec, answer: saved, onSubmit }: { spec: WidgetSpec; answer?: unknown; onSubmit?: (value: unknown) => void }) {
   const answer = saved as WidgetAnswer | undefined;
   const live = !!onSubmit && answer === undefined;
+  // Models sometimes put HTML tags in the title. Show the text only.
+  const title = String(spec.title ?? "").replace(/<[^>]*>/g, "").trim();
+  spec = { ...spec, title };
   const body = (() => {
     switch (spec.type) {
       case "choice": return <Choice spec={spec} answer={answer} live={live} onSubmit={onSubmit} />;
@@ -57,8 +60,8 @@ export function Widget({ spec, answer: saved, onSubmit }: { spec: WidgetSpec; an
   })();
   return (
     <div className={`widget widget-${spec.type} ${live ? "live" : ""}`}>
-      {/* Models sometimes put HTML tags in the title. Show the text only. */}
-      <div className="widget-title">{String(spec.title ?? "").replace(/<[^>]*>/g, "").trim()}</div>
+      {/* A heading, so a screen reader user can find the widget. */}
+      <h3 className="widget-title">{title}</h3>
       <div className="widget-body">{body}</div>
       {!live && answer === undefined && !["chart", "table"].includes(spec.type) && spec.wait !== false && <div className="widget-note">No answer.</div>}
     </div>
@@ -70,7 +73,9 @@ function Choice({ spec, answer, live, onSubmit }: WidgetProps) {
   return (
     <div className="widget-options">
       {(spec.options ?? []).map((o) => (
-        <button key={o} className={`btn ${picked === o ? "primary" : ""}`} disabled={!live} onClick={() => onSubmit!({ choice: o })}>{o}</button>
+        <button key={o} className={`btn ${picked === o ? "primary" : ""}`} disabled={!live} aria-pressed={picked === o} onClick={() => onSubmit!({ choice: o })}>
+          {o}{picked === o && <span className="sr-only"> (your answer)</span>}
+        </button>
       ))}
     </div>
   );
@@ -94,7 +99,7 @@ function TextAnswer({ spec, answer, live, onSubmit }: WidgetProps) {
   const Field = spec.multiline ? "textarea" : "input";
   return (
     <>
-      <Field className="input-field" rows={spec.multiline ? 4 : undefined} value={t} disabled={!live} placeholder={spec.placeholder}
+      <Field className="input-field" rows={spec.multiline ? 4 : undefined} value={t} disabled={!live} placeholder={spec.placeholder} aria-label={spec.title || "Your answer"}
         onChange={(e) => setT(e.target.value)}
         onKeyDown={(e) => { if (live && e.key === "Enter" && !e.shiftKey && !spec.multiline) onSubmit!({ text: t }); }} />
       {live && <div className="widget-actions"><button className="btn primary" onClick={() => onSubmit!({ text: t })} disabled={!t.trim()}>Submit</button></div>}
@@ -110,7 +115,8 @@ function Slider({ spec, answer, live, onSubmit }: WidgetProps) {
     <>
       <div className="widget-slider">
         <span className="muted">{min}</span>
-        <input type="range" min={min} max={max} step={spec.step ?? 1} value={v} disabled={!live} onChange={(e) => setV(Number(e.target.value))} />
+        <input type="range" min={min} max={max} step={spec.step ?? 1} value={v} disabled={!live} onChange={(e) => setV(Number(e.target.value))}
+          aria-label={spec.title || "Value"} aria-valuetext={`${v}${spec.unit ? ` ${spec.unit}` : ""}`} />
         <span className="muted">{max}</span>
         <strong>{v}{spec.unit ? ` ${spec.unit}` : ""}</strong>
       </div>
@@ -157,21 +163,21 @@ function Quiz({ spec, answer, live, onSubmit }: WidgetProps) {
   return (
     <>
       {qs.map((q, i) => (
-        <div key={i} className="quiz-q">
-          <div className="quiz-question">{i + 1}. {q.question}</div>
+        <fieldset key={i} className="quiz-q">
+          <legend className="quiz-question">{i + 1}. {q.question}</legend>
           {q.options.map((o, j) => {
             const mark = done ? (j === q.answer ? "right" : picks[i] === j ? "wrong" : "") : "";
             return (
               <label key={j} className={`widget-check quiz-opt ${mark}`}>
                 <input type="radio" name={`q${i}-${spec.title}`} disabled={!live} checked={picks[i] === j}
                   onChange={() => setPicks((p) => p.map((x, k) => (k === i ? j : x)))} /> {o}
-                {mark === "right" && <span className="quiz-mark">✓</span>}
-                {mark === "wrong" && <span className="quiz-mark">✗</span>}
+                {mark === "right" && <span className="quiz-mark"><span aria-hidden="true">✓</span><span className="sr-only">Correct answer</span></span>}
+                {mark === "wrong" && <span className="quiz-mark"><span aria-hidden="true">✗</span><span className="sr-only">Your answer, wrong</span></span>}
               </label>
             );
           })}
           {done && q.explain && <div className="quiz-explain">{q.explain}</div>}
-        </div>
+        </fieldset>
       ))}
       {done && <div className="quiz-score">Score: {score} of {qs.length}</div>}
       {live && (
@@ -211,7 +217,20 @@ function ChartView({ spec }: { spec: WidgetSpec }) {
     });
     return () => chart.destroy();
   }, [JSON.stringify(spec)]);
-  return <div className="widget-chart"><canvas ref={canvas} /></div>;
+  // A canvas has no text. The name says what the chart is, and a hidden table has the data.
+  const series = spec.series ?? [];
+  const labels = spec.labels ?? [];
+  const summary = `${spec.chart_type ?? "bar"} chart${spec.title ? `: ${spec.title}` : ""}. ${series.length} series, ${labels.length} values. The data is in the table after the chart.`;
+  return (
+    <div className="widget-chart">
+      <canvas ref={canvas} role="img" aria-label={summary} />
+      <table className="sr-only">
+        <caption>{spec.title || "Chart data"}</caption>
+        <thead><tr><th scope="col">Label</th>{series.map((s) => <th key={s.name} scope="col">{s.name}</th>)}</tr></thead>
+        <tbody>{labels.map((l, j) => <tr key={j}><th scope="row">{l}</th>{series.map((s) => <td key={s.name}>{s.values?.[j]}</td>)}</tr>)}</tbody>
+      </table>
+    </div>
+  );
 }
 
 function Table({ spec }: { spec: WidgetSpec }) {
@@ -242,7 +261,7 @@ function HtmlFrame({ spec, answer, live, onSubmit }: WidgetProps) {
   }, [live, onSubmit]);
   return (
     <>
-      {url && <iframe ref={frame} className="widget-frame" src={url} sandbox="allow-scripts" title={spec.title} style={{ height }} />}
+      {url && <iframe ref={frame} className="widget-frame" src={url} sandbox="allow-scripts" title={spec.title || "Widget"} style={{ height }} />}
       {/* A page that never calls catchat.submit (for example a game) must not keep the agent waiting. */}
       {live && <div className="widget-actions"><button className="btn" onClick={() => onSubmit!({ done: true })} title="Tell the agent that you are done with this page">Done</button></div>}
       {answer !== undefined && !answer?.done && <div className="widget-note">Answer: {JSON.stringify(answer)}</div>}
