@@ -28,6 +28,7 @@
       "main.ts",
       "preload.cjs",
       "redact.ts",
+      "project-files.ts",
       "webapp.ts",
       "dist/**",
       "build/icon.png",

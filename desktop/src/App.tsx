@@ -595,6 +595,10 @@ export function App() {
     const url = await api.fileUrl(path);
     if (url) openSide({ type: "web", url, at: Date.now() });
   }
+  function openPreview(url: string) {
+    if (isLocalUrl(url)) openSide({ type: "web", url, at: Date.now() });
+    else if (url.startsWith("file:")) void previewFile(url);
+  }
   // The file actions (FileButtons, the tree menu): Launch, Open, View, and Diff.
   const fileActions: FileActionSet = {
     canLaunch: (p) => launchable(p, tree.webApp),
@@ -682,7 +686,7 @@ export function App() {
     widgetCount.current = state.widgets.length;
   }, [state.widgets.length]);
   // show_preview (preview.ts) opens the web preview.
-  useEffect(() => { if (state.preview) openSide({ type: "web", url: state.preview.url, at: state.preview.at }); }, [state.preview?.at]);
+  useEffect(() => { if (state.preview) openPreview(state.preview.url); }, [state.preview?.at]);
   const wasBusy = useRef(false);
   useEffect(() => {
     if (wasBusy.current && !state.busy) setReloadTick((t) => t + 1);
@@ -850,7 +854,7 @@ export function App() {
             widgets={state.widgets} onWidgetAnswer={(req, data) => { api.respond({ id: req.id, value: JSON.stringify(data) }); local((st) => closeDialog(st, req.id)); }}
             resume={info.kind === "chat" ? info.resumeProject : undefined} onResume={openProject} advising={info.kind === "advising"} onAsk={send}
             kind={info.kind} project={info.project} onOpenSession={openAnySession} onRemove={removeFromChat}
-            onPin={(p) => openSide({ type: "file", path: p })} onOpenWeb={(url) => openSide({ type: "web", url, at: Date.now() })}
+            onPin={(p) => openSide({ type: "file", path: p })} onOpenWeb={openPreview}
             onOpenView={(view, course) => (view === "advising" ? goAdvising() : goClasses(course))}
             onReport={(err, ts) => openFeedback("error", ts, err)} model={model?.id}
             onFixA11y={fixA11y} queued={state.queued} onUnqueue={unqueue} />
@@ -1691,10 +1695,9 @@ function changesSince(diff?: FileDiff) {
 }
 
 // The note for a file that the pane cannot show as text, with the name of the button that opens it.
-function notTextNote(f: FileData, ext: string) {
+function notTextNote(f: FileData) {
   const reason = f.big ? "This file is too large to show." : "This file is not text.";
-  const button = OPEN_IN[ext] ? `"Open in ${OPEN_IN[ext]}"` : "\"Open\"";
-  return <p className="muted pad">{reason} Click {button}.</p>;
+  return <p className="muted pad">{reason} Choose “Show in Folder” to find it.</p>;
 }
 
 // The note above the changes. A diff that the editor cannot show inline gets a Roll back button.
@@ -1755,12 +1758,12 @@ function FilePane({ path, changesAt, tick, onReveal, onPreview, busy, onEdited, 
             title={`Show the changes ${since}`}>Changes</button>
         )}
         <button className="btn small" onClick={() => onReveal(path)}>Show In Project</button>
-        <FileButtons path={path} except={["view", "diff"]} primaryOpen />
+        <FileButtons path={path} except={["view", "diff"]} />
       </div>
       {f?.error && <p className="error pad">{f.error}</p>}
       {f?.image && <div className="pane-image"><img src={f.image} alt={path} /></div>}
       {f?.sheets && <ExcelGrid sheets={f.sheets} />}
-      {(f?.binary || f?.big) && notTextNote(f, ext)}
+      {(f?.binary || f?.big) && notTextNote(f)}
       {showDiff && changed && diffNote({ diff, since, original, rollBack })}
       {editable && <TextEditor path={path} text={f!.text} busy={busy} onSaved={onEdited} onFocusInfo={onEditorFocus} original={original} />}
       {!editable && f?.text !== undefined && (
@@ -1809,7 +1812,7 @@ function ExcelGrid({ sheets }: { sheets: Sheet[] }) {
   const uncalculated = sheet.cells.some((r) => r.some((c) => c?.f && c.v === ""));
   return (
     <div className="xl">
-      <div className={`xl-readonly ${note ? "show" : ""}`} role="status" aria-live="polite">{note ? <>Read-only view. To edit, click &quot;Open in Excel&quot;.</> : ""}</div>
+      <div className={`xl-readonly ${note ? "show" : ""}`} role="status" aria-live="polite">{note ? <>Read-only view. Choose “Show in Folder” to find the spreadsheet.</> : ""}</div>
       {sheets.length > 1 && (
         <div className="xl-tabs" role="tablist" aria-label="Sheets" onKeyDown={tabKeys}>
           {sheets.map((s, i) => <button key={s.name} id={`xl-tab-${i}`} role="tab" aria-selected={i === tab} aria-controls="xl-sheet" tabIndex={i === tab ? 0 : -1} className={i === tab ? "on" : ""} onClick={() => setTab(i)}>{s.name}</button>)}
@@ -1854,14 +1857,13 @@ function previewUrl(input: string) {
   return t;
 }
 
-// The project path of a file:// URL in the preview, or undefined (a server page or a file outside the project).
-function projectFileOf(url?: string) {
-  if (!url?.startsWith("file:") || !PROJECT) return undefined;
-  let p: string;
-  try { p = decodeURIComponent(new URL(url).pathname); } catch { return undefined; }
-  if (/^\/[A-Za-z]:\//.test(p)) p = p.slice(1); // Windows: /C:/x -> C:/x
-  const root = PROJECT.replace(/\\/g, "/").replace(/\/$/, "");
-  return p.startsWith(`${root}/`) ? p.slice(root.length + 1) : undefined;
+// Static previews use an isolated session issued by the main process.
+function staticPreview(url?: string) {
+  if (!url?.startsWith("catchat-preview://")) return undefined;
+  try {
+    const parsed = new URL(url);
+    return { partition: `catchat-preview-${parsed.hostname}`, path: decodeURIComponent(parsed.pathname.slice(1)) };
+  } catch { return undefined; }
 }
 
 // The web preview: an embedded browser for a local server or a project HTML file. It reloads after each agent turn.
@@ -1872,7 +1874,9 @@ function WebPane({ hidden, tab, reloadTick, webApp, onOpen, onStartServer }: {
   const [address, setAddress] = useState(tab?.url ?? "");
   const [failed, setFailed] = useState<string | undefined>(undefined);
   const url = tab?.url;
-  useEffect(() => { setAddress(url ?? ""); setFailed(undefined); }, [url, tab?.at]);
+  const staticPage = staticPreview(url);
+  const partition = staticPage?.partition ?? "persist:catchat-preview";
+  useEffect(() => { setAddress(staticPage?.path ?? url ?? ""); setFailed(undefined); }, [url, tab?.at]);
   // The webview methods throw until the webview gives "dom-ready" (for example a reload just after Launch).
   // So call them only after dom-ready. A new url makes a new page, so it is not ready again.
   const ready = useRef(false);
@@ -1884,7 +1888,7 @@ function WebPane({ hidden, tab, reloadTick, webApp, onOpen, onStartServer }: {
     if (!v) return;
     const onReady = () => { ready.current = true; };
     v.addEventListener("dom-ready", onReady);
-    const nav = (e: DidNavigate) => { setAddress(e.url); setFailed(undefined); };
+    const nav = (e: DidNavigate) => { setAddress(staticPreview(e.url)?.path ?? e.url); setFailed(undefined); };
     const fail = (e: DidFailLoad) => { if (e.errorCode !== -3 && e.isMainFrame !== false) setFailed(e.errorDescription || "The page did not load."); };
     // The webview events are not in the DOM types, so the listeners are cast to EventListener.
     v.addEventListener("did-navigate", nav as EventListener);
@@ -1896,7 +1900,7 @@ function WebPane({ hidden, tab, reloadTick, webApp, onOpen, onStartServer }: {
   async function go(input: string) {
     let u = previewUrl(input);
     if (/^https?:/i.test(u) && !isLocalUrl(u)) return setFailed("The preview shows only this project: a local server (localhost) or a project file. Open other sites in the browser.");
-    if (!/^(https?|file):/i.test(u)) u = await api.fileUrl(u);
+    if (!isLocalUrl(u)) u = await api.fileUrl(u);
     if (u) onOpen(u); else setFailed(`There is no file ${input} in the project.`);
   }
   const server = webApp?.server;
@@ -1908,13 +1912,13 @@ function WebPane({ hidden, tab, reloadTick, webApp, onOpen, onStartServer }: {
         <button className="icon-btn" onClick={() => { setFailed(undefined); call("reload"); }} aria-label="Reload" title="Reload">&#x21bb;</button>
         <input className="input-field pane-address" aria-label="Page address" value={address} placeholder={webApp?.server ? `localhost:${webApp.server.port}` : webApp?.pages?.[0] ?? "A project file"} spellCheck={false}
           onChange={(e) => setAddress(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") go(address); }} />
-        <FileButtons path={projectFileOf(url)} except={["launch"]} />
+        <FileButtons path={staticPage?.path} except={["launch"]} />
         {url && <button className="btn small" onClick={() => call("openDevTools")} title="Developer tools for the page">Tools</button>}
         {url && /^https?:/.test(url) && <button className="btn small" onClick={() => api.openExternal(address || url)} title="Open in the browser">Browser</button>}
       </div>
       {url ? (
         <div className="web-frame">
-          <webview ref={view} src={url} partition="persist:catchat-preview" />
+          <webview key={partition} ref={view} src={url} partition={partition} />
           {failed && (
             <div className="web-failed">
               <strong>The page did not load.</strong>
@@ -3681,37 +3685,30 @@ function serverEntry(server?: Server) {
 }
 const launchable = (p: string, webApp?: WebApp) => /\.html?$/i.test(p) || (!!webApp?.server && p === serverEntry(webApp.server));
 
-// primaryOpen: "Open in Excel" (Word, PowerPoint) is the gold button, because the preview is read-only.
-// compact (file cards): "Open in Default App" is an icon button, so the buttons fit in one row. Office files keep the name.
-function FileButtons({ path, except = [], primaryOpen = false, compact = false }: { path?: string; except?: string[]; primaryOpen?: boolean; compact?: boolean }) {
+function FileButtons({ path, except = [], compact = false }: { path?: string; except?: string[]; compact?: boolean }) {
   const a = useContext(FileActions);
   if (!a || !path) return null;
-  const ext = path.split(".").pop()!.toLowerCase();
   const show = (k: string) => !except.includes(k);
   return <>
     {show("launch") && a.canLaunch(path) && <button className="btn small" onClick={() => a.launch(path)} title="Run the page or app in the preview, next to the chat">Launch</button>}
     {show("view") && <button className="btn small" onClick={() => a.view(path)} title="Open the file in CatChat Desktop, in the side panel">Open</button>}
-    {show("open") && (compact && !OPEN_IN[ext]
-      ? <button className="btn small icon-only" onClick={() => a.open(path)} title="Open in Default App (outside CatChat Desktop)" aria-label="Open in Default App">
+    {show("open") && (compact
+      ? <button className="btn small icon-only" onClick={() => a.open(path)} title="Show in Folder" aria-label="Show in Folder">
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9 2.5h4.5V7M13.5 2.5 7.5 8.5M12 9.5v3.5a.5.5 0 0 1-.5.5h-8a.5.5 0 0 1-.5-.5v-8a.5.5 0 0 1 .5-.5H7" /></svg>
         </button>
-      : <button className={`btn small ${primaryOpen && OPEN_IN[ext] ? "primary" : ""}`} onClick={() => a.open(path)} title="Open the file in an app outside CatChat Desktop">Open in {OPEN_IN[ext] ?? "Default App"}</button>)}
+      : <button className="btn small" onClick={() => a.open(path)}>Show in Folder</button>)}
     {show("diff") && a.canDiff(path) && <button className="btn small" onClick={() => a.diff(path)} title="Show the changes since the last commit">Changes</button>}
   </>;
 }
 
-// Only Office files get a name. Other files get "Open".
-const OPEN_IN: Record<string, string> = { xlsx: "Excel", xls: "Excel", csv: "Excel", docx: "Word", doc: "Word", pptx: "PowerPoint", ppt: "PowerPoint" };
 const sizeText = (n: number) => (n < 1024 ? `${n} bytes` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`);
 
 // A file that the student selected: the type icon, the name, a preview of a text file, and buttons.
-// Binary files (Excel, Word, PDF) are not shown here. "Open in ..." opens them in their own app.
+// Binary files (Excel, Word, PDF) get a type icon.
 function FileCard({ path, tick, onShowChanges, onPin, onRemove }: { path: string; tick: string; onShowChanges?: () => void; onPin: () => void; onRemove?: () => void }) {
   const [p, setP] = useState<FileCardData | undefined>(undefined);
   useEffect(() => { api.filePreview(path).then(setP); }, [path, tick]);
   const name = path.split("/").pop()!;
-  const ext = name.includes(".") ? name.split(".").pop()!.toLowerCase() : "";
-  const app = OPEN_IN[ext];
   const meta = [path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "", p && !p.error ? sizeText(p.size) : ""].filter(Boolean).join(" - ");
   // A page: a small header, then the first lines of a text file (like a thumbnail), or a large icon.
   return (

@@ -38,7 +38,7 @@ contextBridge.exposeInMainWorld("catchat", {
   renameSession: (path, title) => ipcRenderer.invoke("rename-session", path, title),
   deleteSession: (path) => ipcRenderer.invoke("delete-session", path),
   redactSession: (target) => ipcRenderer.invoke("redact-session", target),
-  // The side panel: a whole file, and a project file as a file:// URL for the web preview.
+  // The side panel: a whole file, and a project file as an isolated URL for the web preview.
   fileRead: (path) => ipcRenderer.invoke("file-read", path),
   suggest: (text, context) => ipcRenderer.invoke("suggest", text, context),
   getSettings: () => ipcRenderer.invoke("get-settings"),
