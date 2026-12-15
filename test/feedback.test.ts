@@ -194,3 +194,23 @@ test("/feedback: No to the error makes a normal report, and empty text then send
   await aborted.go();
   assert.equal(aborted.asked.length, 0);
 });
+
+test("/feedback: a failed send asks Send again, with the same report; Cancel stops", async () => {
+  const sent: any[] = [];
+  const { pi, commands } = fakePi();
+  registerFeedback(pi, { send: async (r) => (sent.push(r), sent.length === 1 ? { error: "CatChat Desktop cannot connect to the feedback server." } : { id: "r-2" }), conversation: () => "", netId: () => undefined });
+  const f = fakeCtx("/tmp", { answers: ["It is slow.", "Send again"] });
+  await commands.get("feedback").handler("", f.ctx);
+  assert.equal(sent.length, 2);
+  assert.equal(sent[1], sent[0]);
+  assert.match(f.asked[0].title, /not sent: .*cannot connect.*\nSend it again\?/);
+  assert.match(f.notices.at(-1)!.text, /Report r-2 sent/);
+
+  const down = fakePi();
+  let n = 0;
+  registerFeedback(down.pi, { send: async () => (n++, { error: "down" }), conversation: () => "", netId: () => undefined });
+  const g = fakeCtx("/tmp", { answers: ["x", "Cancel"] });
+  await down.commands.get("feedback").handler("", g.ctx);
+  assert.equal(n, 1);
+  assert.match(g.notices.at(-1)!.text, /No feedback sent/);
+});

@@ -71,9 +71,24 @@ function note(e: ListEntry): string {
   return parts.filter(Boolean).join(" ") || e.id;
 }
 
+export const NO_LIST_TEXT = "CatChat did not return a model list. Run /login again.";
+
+// The model list from CatChat. With no network (no answer, a timeout), the saved list, so that CatChat CLI
+// starts and the student can read the old chat. The first message then gets the network error.
+// An answer that is not OK (for example a refused key) is not a network error: it still fails.
+// undefined: use the saved list.
+export async function modelsOrSaved<T>(get: () => Promise<T[]>, haveSaved: boolean, signal?: AbortSignal): Promise<T[] | undefined> {
+  try {
+    return await get();
+  } catch (e) {
+    if (signal?.aborted || !haveSaved || (e as Error)?.message === NO_LIST_TEXT) throw e;
+    return undefined;
+  }
+}
+
 export async function fetchModels(key: string, signal: AbortSignal): Promise<ProviderModelConfig[]> {
   const list = await getJson<{ data: ListEntry[] }>("/v1/models", key, signal);
-  if (!list) throw new Error("CatChat did not return a model list. Run /login again.");
+  if (!list) throw new Error(NO_LIST_TEXT);
   const mindRouter = list.data.some((e) => typeof e.context_length === "number");
   const [v2, v1] = mindRouter ? [null, null] : await Promise.all(["/v2/model/info", "/v1/model/info"].map((path) =>
     getJson<{ data: ModelInfo[] }>(path, key, signal).catch(() => null)));

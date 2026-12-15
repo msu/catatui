@@ -28,12 +28,20 @@ export function cleanKey(raw: string): string {
     .replace(/\s+/g, "");
 }
 
+// No connection on the key check: one more try after retryMs (a short Wi-Fi drop). Tests set retryMs to 0.
+export const keyCheck = { retryMs: 2000 };
+
 async function keyWorks(key: string): Promise<boolean> {
+  const check = async () => (await fetch(`${CATCHAT_API}/v1/models`, { headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(15_000) })).status === 200;
   try {
-    const res = await fetch(`${CATCHAT_API}/v1/models`, { headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(15_000) });
-    return res.status === 200;
-  } catch (e) {
-    throw noConnection(e);
+    return await check();
+  } catch {
+    await new Promise((ok) => setTimeout(ok, keyCheck.retryMs));
+    try {
+      return await check();
+    } catch (e) {
+      throw noConnection(e);
+    }
   }
 }
 

@@ -26,7 +26,7 @@ import { registerViews } from "./views.ts";
 import { registerAdvising } from "./advising.ts";
 import { registerClasses } from "./classes.ts";
 import { CATCHAT_API, MAIN_MODELS, pickModelId, PREFERRED_MODELS, PROVIDER_ID } from "./config.ts";
-import { fetchModels } from "./models.ts";
+import { fetchModels, modelsOrSaved } from "./models.ts";
 import { setFooter } from "./footer.ts";
 import { clearSignIn, expiryDays, knownModelIds, readCredential, savedDefaultProvider } from "./store.ts";
 import { registerHttpTool } from "./http.ts";
@@ -132,7 +132,8 @@ export default async function (pi: ExtensionAPI) {
     async refreshModels({ credential, stored, allowNetwork, signal, publish }) {
       const cached = (stored?.models ?? []) as Model<Api>[];
       if (!allowNetwork || credential?.type !== "oauth") return cached;
-      const models = await fetchModels(credential.access, signal);
+      const models = await modelsOrSaved(() => fetchModels(credential.access, signal), cached.length > 0, signal);
+      if (!models) return cached;
       if (loginDefaults) loginDefaults[PROVIDER_ID] = pickModelId(models.map((m) => m.id), MAIN_MODELS);
       const full = models.map((m) => ({ ...m, api: "openai-completions", provider: PROVIDER_ID, baseUrl: `${CATCHAT_API}/v1` }));
       await publish({ persist: { models: full as Model<Api>[], checkedAt: Math.floor(Date.now() / 1000) } });

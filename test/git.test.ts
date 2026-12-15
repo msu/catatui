@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { git, GitRefused, gitSync, repoRisk } from "../src/catchat/git.ts";
 import { clearGitHub, readGitHub, signInGitHub } from "../src/catchat/github.ts";
-import { commitPreview, registerGitTools } from "../src/catchat/gittools.ts";
+import { commitPreview, registerGitTools, show } from "../src/catchat/gittools.ts";
 import { fakeCtx, fakePi } from "./fake-pi.ts";
 
 const tmp = (name: string) => realpathSync(mkdtempSync(join(tmpdir(), `catchat-${name}-`)));
@@ -236,4 +236,10 @@ test("commitPreview: the files and the diff that git_commit will commit, new fil
   assert.match(await commitPreview(dir) ?? "", /more lines\. To see all, choose No and ask for git_diff/);
   // No repository.
   assert.equal(await commitPreview(tmp("none")), undefined);
+});
+
+test("git errors: no connection adds the network and VPN hint; other errors do not", () => {
+  const r = (stderr: string) => show({ code: 128, stdout: "", stderr } as never);
+  assert.match(r("fatal: unable to access 'https://github.com/a/b/': Could not resolve host: github.com"), /check the network and the MSU VPN/);
+  assert.doesNotMatch(r("fatal: not a git repository"), /MSU VPN/);
 });

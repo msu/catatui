@@ -126,3 +126,13 @@ describe("store", () => {
     assert.equal(expiryDays(), 3);
   });
 });
+
+test("modelsOrSaved: no network gives the saved list; a refused key, no saved list, or a cancel still fails", async () => {
+  const { modelsOrSaved, NO_LIST_TEXT } = await import("../src/catchat/models.ts");
+  const offline = async () => { throw new TypeError("fetch failed"); };
+  assert.deepEqual(await modelsOrSaved(async () => [1], true), [1]);
+  assert.equal(await modelsOrSaved(offline, true), undefined);
+  await assert.rejects(modelsOrSaved(offline, false), /fetch failed/);
+  await assert.rejects(modelsOrSaved(async () => { throw new Error(NO_LIST_TEXT); }, true), /Run \/login again/);
+  await assert.rejects(modelsOrSaved(offline, true, AbortSignal.abort()), /fetch failed/);
+});

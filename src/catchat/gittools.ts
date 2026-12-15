@@ -28,7 +28,7 @@ function clip(s: string): string {
 }
 
 // The text for the model: the output, or the error and what to do.
-function show(r: GitResult, empty = "(no output)"): string {
+export function show(r: GitResult, empty = "(no output)"): string {
   const out = `${r.stdout}${r.stderr ? `${r.stdout ? "\n" : ""}${r.stderr}` : ""}`.trim();
   if (r.code === 0) return clip(out || empty);
   if (/terminal prompts disabled|Authentication failed|could not read Username|403/i.test(out)) {
@@ -36,6 +36,10 @@ function show(r: GitResult, empty = "(no output)"): string {
   }
   if (/protocol 'ssh' is not allowed|transport 'ssh' not allowed/i.test(out)) {
     return `${clip(out)}\n\nCatChat Desktop uses only HTTPS. It changes GitHub SSH addresses to HTTPS, but not other SSH servers. The student can use their own git for this repository.`;
+  }
+  // No retry: a pull or a push that stopped part way is not safe to do again by itself.
+  if (/Could not resolve host|Failed to connect|Connection (timed out|refused|reset)|Operation timed out|unable to access|early EOF|RPC failed|network is unreachable/i.test(out)) {
+    return `git failed (exit code ${r.code}):\n${clip(out)}\n\ngit cannot connect to the server. Tell the student to check the network and the MSU VPN, then try again.`;
   }
   return `git failed (exit code ${r.code}):\n${clip(out)}`;
 }

@@ -92,13 +92,19 @@ export function registerFeedback(pi: ExtensionAPI, deps: FeedbackDeps = defaults
       } catch (e) {
         return ctx.ui.notify((e as Error).message, "error");
       }
-      ctx.ui.notify("Sending the feedback...", "info");
-      const r = await deps.send(report);
-      if ("id" in r) {
-        ctx.ui.notify(`Thank you. Report ${r.id} sent.`, "info");
-        if (error) lastError = undefined;
+      // If the send fails, the student can send the same report again. The answers are not lost.
+      for (;;) {
+        ctx.ui.notify("Sending the feedback...", "info");
+        const r = await deps.send(report);
+        if ("id" in r) {
+          ctx.ui.notify(`Thank you. Report ${r.id} sent.`, "info");
+          if (error) lastError = undefined;
+          return;
+        }
+        ctx.ui.notify(r.error, "error");
+        const again = await ctx.ui.select(`The feedback was not sent: ${r.error}\nSend it again?`, ["Send again", "Cancel"]);
+        if (again !== "Send again") return ctx.ui.notify("No feedback sent.", "info");
       }
-      else ctx.ui.notify(r.error, "error");
     },
   });
 }

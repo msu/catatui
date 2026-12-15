@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { afterEach, describe, test } from "node:test";
-import { cleanKey, keyPageName, keySteps, login, pastedKey, refreshToken, ssoLogin } from "../src/catchat/auth.ts";
+import { cleanKey, keyCheck, keyPageName, keySteps, login, pastedKey, refreshToken, ssoLogin } from "../src/catchat/auth.ts";
 import { CATCHAT_ACCESS, CATCHAT_API, keyPage, MINDROUTER_SWITCH, ssoOn } from "../src/catchat/config.ts";
 
 const realFetch = globalThis.fetch;
@@ -59,9 +59,18 @@ describe("auth", () => {
     await assert.rejects(pastedKey("sk-bad"), /CatChat did not accept the key/);
   });
 
-  test("pastedKey: no connection tells the student to check the network and the VPN", async () => {
+  test("pastedKey: no connection (2 tries) tells the student to check the network and the VPN", async () => {
+    keyCheck.retryMs = 0;
     fakeCatChat(() => { throw new TypeError("fetch failed"); });
     await assert.rejects(pastedKey("sk-x"), /Cannot connect to CatChat \(fetch failed\).*MSU VPN/);
+    assert.equal(calls.length, 2);
+  });
+
+  test("pastedKey: one dropped connection, then the second try works", async () => {
+    keyCheck.retryMs = 0;
+    let n = 0;
+    fakeCatChat(() => { if (n++ === 0) throw new TypeError("fetch failed"); return new Response("{}", { status: 200 }); });
+    assert.equal((await pastedKey("sk-x")).access, "sk-x");
   });
 
   test("login with CATCHAT_SSO=1: no choice cancels the sign-in", async () => {
