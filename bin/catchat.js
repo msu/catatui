@@ -9,7 +9,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { printVersion, update } from "./update.js";
 import { migrate } from "./migrate.js";
-import { agentCommand, appFolder, osSandboxSupported, SANDBOX_EXEC } from "./os-sandbox.js";
+import { agentCommand, appFolder, osSandboxSupported, SANDBOX_EXEC, unsafeProject } from "./os-sandbox.js";
 
 const root = (p) => fileURLToPath(new URL(`../${p}`, import.meta.url));
 const args = process.argv.slice(2);
@@ -32,6 +32,13 @@ process.env.PI_CODING_AGENT_DIR ??= join(homedir(), ".catchat");
 // pi shows "Update Available ... Run pi update" for new pi versions. Students cannot update pi, because
 // CatChat CLI sets the pi version. CatChat CLI --version checks for CatChat CLI updates instead.
 process.env.PI_SKIP_VERSION_CHECK ??= "1";
+
+// The project is the start folder. In the home folder (or above it), the agent could change all files there.
+if (unsafeProject(process.cwd()) && !args.includes("--help") && !args.includes("-h")) {
+  console.error("CatChat CLI does not start in your home folder, a folder above it, or the top folder of a disk.\n" +
+    "Open a project folder, not your home folder: make a folder for the project, go into it with cd, and start CatChat CLI again.");
+  process.exit(1);
+}
 
 // macOS: start CatChat CLI again in the OS sandbox (os-sandbox.js), after the update and the move above
 // (they need files outside the sandbox), and before pi loads. The desktop app starts CatChat CLI in the

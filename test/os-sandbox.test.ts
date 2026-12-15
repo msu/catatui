@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { agentCommand, appFolder, osSandboxSupported, SANDBOX_EXEC, sandboxArgs } from "../bin/os-sandbox.js";
+import { agentCommand, appFolder, osSandboxSupported, SANDBOX_EXEC, sandboxArgs, unsafeProject } from "../bin/os-sandbox.js";
 import { osSandboxWarning, registerOsSandbox } from "../src/catchat/os-sandbox.ts";
 import { fakeCtx, fakePi } from "./fake-pi.ts";
 
@@ -93,4 +93,24 @@ test("the warning: only when sandbox-exec failed", async () => {
     // Put back only these keys. A new process.env object does not change the real environment (os.homedir reads HOME there).
     for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
   }
+});
+
+test("unsafeProject: the home folder, a folder above it, and / are refused; a project in home is not", () => {
+  const home = join(root, "home");
+  mkdirSync(join(home, "Documents", "lab"), { recursive: true });
+  symlinkSync(home, join(root, "home-link"));
+  assert.equal(unsafeProject(home, home), true);
+  assert.equal(unsafeProject(join(root, "home-link"), home), true, "a link to home");
+  assert.equal(unsafeProject(root, home), true, "a folder above home");
+  assert.equal(unsafeProject("/", home), true);
+  assert.equal(unsafeProject(join(home, "Documents", "lab"), home), false);
+  assert.equal(unsafeProject(project, home), false, "a folder next to home");
+});
+
+test("bin/catchat.js does not start in the home folder", () => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "catchat-home-")));
+  const r = spawnSync(process.execPath, [join(import.meta.dirname, "..", "bin", "catchat.js"), "-p", "hi"],
+    { cwd: home, env: { ...process.env, HOME: home, USERPROFILE: home }, encoding: "utf8", timeout: 20_000 });
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /Open a project folder, not your home folder/);
 });

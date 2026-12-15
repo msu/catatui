@@ -11,7 +11,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, realpathSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // Only this path, never PATH: a program named sandbox-exec in PATH must not replace it.
@@ -25,6 +25,16 @@ export function appFolder() {
   const pi = fileURLToPath(import.meta.resolve("@earendil-works/pi-coding-agent"));
   const nm = pi.lastIndexOf(`${sep}node_modules${sep}`);
   return nm >= 0 && pkg.startsWith(pi.slice(0, nm)) ? pi.slice(0, nm) : pkg;
+}
+
+// True if the project is the home folder, a folder above it, or a root (/ or C:\). There the agent can change
+// shell start files and login items, also in the OS sandbox. bin/catchat.js does not start there (the human, 2026-12-14).
+export function unsafeProject(project, home = homedir()) {
+  const real = (p) => { try { return realpathSync(p); } catch { return resolve(p); } };
+  const p = real(project);
+  if (dirname(p) === p) return true;
+  const rel = relative(p, real(home));
+  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
 }
 
 // The sandbox works only on macOS.
