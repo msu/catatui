@@ -80,6 +80,8 @@ const NETWORK = ["curl", "wget", "nc", "ncat", "netcat", "scp", "sftp", "rsync",
   "Invoke-WebRequest", "iwr", "Invoke-RestMethod", "irm", "Start-BitsTransfer"];
 const NETWORK_RE = new RegExp(`(^|[\\s;&|(\`])(${NETWORK.join("|")})(\\.exe)?(?=\\s|$)`, "i");
 export const networkCommand = (command: string) => NETWORK_RE.test(command);
+// git clone, pull, or fetch in a command (also "git -C x pull"): the new files are outside content, like git_clone.
+export const gitDownload = (command: string) => /(^|[\s;&|(`])git(\.exe)?\s([^;&|\n]*\s)?(clone|pull|fetch)(?=\s|$)/i.test(command);
 
 // A bash command that the student cannot allow for the session: a risky command, a runner program, a network
 // program, or a chain. A chain (for example "ls && python x.py") can hide a second command after an allowed first word.
@@ -452,7 +454,9 @@ export function registerPermissions(pi: ExtensionAPI) {
       const first = command.trim().split(/\s+/)[0] ?? "";
       const risky = riskyCommand(command) || !!unsure;
       if (!risky && allowedCommands.has(first)) return;
-      const reason = unsureReason || await autoCheck(ctx, serverStart ? "bash" : event.toolName, command);
+      // server start uses Node's shell: sh, or cmd.exe on Windows (no "#" comments, judge.ts stripComments).
+      const shell = serverStart ? (process.platform === "win32" ? "cmd" : "bash") : event.toolName;
+      const reason = unsureReason || await autoCheck(ctx, shell, command);
       if (reason === "allow") return;
       const always = `Yes, and do not ask again for "${first}" commands this session`;
       const question = serverStart ? "Run this command in the background (server)?" : "Run this command?";
@@ -477,6 +481,10 @@ export function registerPermissions(pi: ExtensionAPI) {
     else if (event.toolName === "git_clone" || event.toolName === "git_pull") {
       outside = event.toolName;
       cloned = event.toolName;
+    }
+    else if (["bash", "powershell", "run", "server"].includes(event.toolName) && gitDownload(command)) {
+      outside = "git clone, pull, or fetch in a command";
+      cloned = outside;
     }
     else if (["bash", "powershell", "run", "server"].includes(event.toolName) && networkCommand(command)) outside = "a network command";
   });
