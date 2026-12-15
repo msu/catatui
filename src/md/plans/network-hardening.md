@@ -1,6 +1,15 @@
 # Plan: network failure hardening (CLI and Desktop)
 
-Status: a plan. It waits for the human's approval (card-35). Mobile is out of scope (Zach).
+Status: built (card-35). The human approved the plan as written on 2026-12-15. Mobile is out of scope (Zach).
+
+Where the code is:
+- `bin/settings.js`: 5 retries, 90 s idle timeout (pi settings.json; a value that the student set stays).
+- `src/catchat/answer-room.ts`: the CLI final network line and "Continue" in the editor (`networkFailed`, `NETWORK_TEXT`).
+- `desktop/src/chat.ts` and `App.tsx`: `networkFailed`, "Try Again", the offline banner, "Stop and Retry" at 60 s, the typed text back on a failed send, `shouldRestart` and "Restart Agent".
+- `src/catchat/models.ts` (`modelsOrSaved`), `auth.ts` (`keyCheck`), `feedback-command.ts` ("Send again"), `gittools.ts` (`show`: the network hint).
+- `test/network.test.ts`: the fake server (drop, stop in a stream, stall, 503) with the real pi-ai client.
+
+Found in the tests: pi's idle timeout is also the time to the first byte (undici `headersTimeout`). A slow model that sends nothing for 90 s before the first token gets a timeout and a retry.
 Source: the 2026-12-14 meeting with UIT (Travis, Zach): "handling network failures" before the beta.
 
 ## What happens now (catchat cec7a32)

@@ -5,7 +5,7 @@ import logo from "./logo.png";
 import { FileIcon, FolderIcon } from "./icons.tsx";
 import { PlanCard, Widget } from "./widgets.tsx";
 import { isLocalUrl } from "../webapp.ts";
-import { closeDialog, EDITOR_PREFIX, explainError, initialState, KEY_ERROR, keyRejected, networkFailed, itemsFromMessages, notice, plain, reduce, resultText, toolSummary, WIDGET_PREFIX, widgetAnswer, type ChatState, type Compacting, type Item as ChatItem } from "./chat.ts";
+import { closeDialog, EDITOR_PREFIX, explainError, initialState, KEY_ERROR, keyRejected, networkFailed, shouldRestart, itemsFromMessages, notice, plain, reduce, resultText, toolSummary, WIDGET_PREFIX, widgetAnswer, type ChatState, type Compacting, type Item as ChatItem } from "./chat.ts";
 import { editors, isEditable, TextEditor, type EditSpec } from "./editor.tsx";
 import type { PlanSpec, WidgetSpec } from "./widgets.tsx";
 import { announce, ErrorText, fieldError, tabKeys, useModal } from "./a11y.tsx";
@@ -329,6 +329,9 @@ export function App() {
   // error, so the banner offers "Try Again".
   const [online, setOnline] = useState(navigator.onLine);
   const [netBack, setNetBack] = useState(false);
+  // The agent process: the time of its last stop, and agentDown when it stopped twice in a minute (a "Restart Agent" banner).
+  const lastExit = useRef<number | undefined>(undefined);
+  const [agentDown, setAgentDown] = useState(false);
   const lastItem = useRef<ChatItem | undefined>(undefined);
   lastItem.current = state.items[state.items.length - 1];
   useEffect(() => {
@@ -370,7 +373,15 @@ export function App() {
         dispatch({ type: "event", rec });
       }),
       api.onStderr((t) => setLog((l) => (l + t).slice(-20_000))),
-      api.onExit(({ code }) => local((s) => notice({ ...s, busy: false, compacting: undefined }, "error", `The agent stopped (exit code ${code}). Close the app and open it again.`, { report: { crash: true } }))),
+      api.onExit(({ code }) => {
+        const now = Date.now();
+        const again = shouldRestart(lastExit.current, now);
+        lastExit.current = now;
+        const text = again ? `The agent stopped (exit code ${code}). CatChat Desktop started it again.` : `The agent stopped again (exit code ${code}). Use Restart Agent.`;
+        local((s) => notice({ ...s, busy: false, compacting: undefined }, "error", text, { report: { crash: true } }));
+        if (again) restartAgent();
+        else setAgentDown(true);
+      }),
       // App errors: a notice with "Report this error". Nothing opens and nothing is sent automatically.
       api.onAppError((msg) => appError(`CatChat Desktop had an error: ${msg}`, { main: true })),
     ];
@@ -470,6 +481,19 @@ export function App() {
     // An opened chat starts at the bottom, at the newest message.
     setScrollTick((t) => t + 1);
     refreshNames();
+    refreshModel();
+  }
+
+  // Start the agent process again after it stopped, and open the last chat of this folder (the chat that was open).
+  // The chat file has all the messages up to the stop.
+  async function restartAgent() {
+    const last = ((await api.listSessions()) ?? []).find((x: Session) => x.cwd === PROJECT);
+    const r = await api.start();
+    if (!r.success) return local((s) => notice(s, "error", r.error ?? "The agent did not start."));
+    if (last) await api.command({ type: "switch_session", sessionPath: last.path });
+    const m = await api.command({ type: "get_messages" });
+    // Keep the notices of this window (the stop notice) after the chat.
+    local((s) => ({ ...s, items: [...itemsFromMessages(m.data?.messages), ...s.items.filter((it) => it.kind === "notice")], busy: false, dialogs: [] }));
     refreshModel();
   }
 
@@ -852,7 +876,12 @@ export function App() {
         <ConversationMenu project={info.project} busy={state.busy} tick={state.items.length} onNew={newChat} onOpen={openSession} />
       </div>}
 
-      {!online ? (
+      {agentDown ? (
+        <div className="banner" role="alert">
+          The agent stopped.
+          <button onClick={() => { setAgentDown(false); restartAgent(); }}>Restart Agent</button>
+        </div>
+      ) : !online ? (
         <div className="banner" role="status">No network connection. CatChat Desktop waits for the network.</div>
       ) : netBack && !state.busy ? (
         <div className="banner" role="status">

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 // @ts-ignore: plain JavaScript module of the desktop app
-import { closeDialog, explainError, initialState, itemsFromMessages, KEY_ERROR, keyRejected, networkFailed, plain, reduce, toolSummary, widgetAnswer } from "../desktop/src/chat.ts";
+import { closeDialog, explainError, initialState, itemsFromMessages, KEY_ERROR, keyRejected, networkFailed, plain, RESTART_WINDOW_MS, shouldRestart, reduce, toolSummary, widgetAnswer } from "../desktop/src/chat.ts";
 
 const run = (records: any[], state: any = initialState) => records.reduce(reduce, state);
 
@@ -179,4 +179,10 @@ test("networkFailed: connection errors and timeouts, not a 401 or a context erro
   assert.equal(networkFailed("read ECONNRESET"), true);
   assert.equal(networkFailed("401 Invalid API key"), false);
   assert.equal(networkFailed("400 maximum context length is 262144 tokens"), false);
+});
+
+test("shouldRestart: the first stop restarts the agent; a second stop in 60 s does not", () => {
+  assert.equal(shouldRestart(undefined, 1000), true);
+  assert.equal(shouldRestart(1000, 1000 + RESTART_WINDOW_MS - 1), false);
+  assert.equal(shouldRestart(1000, 1000 + RESTART_WINDOW_MS), true);
 });

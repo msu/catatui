@@ -75,6 +75,11 @@ function replaceAt(items: Item[], i: number, item: Item): Item[] {
 export const KEY_ERROR = "Your CatChat key does not work. Sign in again.";
 export const keyRejected = (error: string | undefined) => /\b401\b|Authentication Error|invalid api key|missing api key|token_not_found/i.test(error ?? "");
 
+// The agent process stopped when the app did not ask. Start it again by itself only if it did not stop in the last
+// RESTART_WINDOW_MS: a second stop soon after is not a short problem, so the student gets a "Restart Agent" button.
+export const RESTART_WINDOW_MS = 60_000;
+export const shouldRestart = (lastExit: number | undefined, now: number) => lastExit === undefined || now - lastExit >= RESTART_WINDOW_MS;
+
 // No connection to CatChat after pi's retries. The same test as networkFailed in src/catchat/answer-room.ts.
 // App.tsx then shows "Try Again" on the error. See src/md/plans/network-hardening.md.
 export const networkFailed = (error: string | undefined) =>
