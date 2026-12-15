@@ -83,6 +83,12 @@ export function saveCredential(cred: { access: string; refresh?: string; expires
   writeAgentJson("auth.json", data);
 }
 
+// The CatChat model ids that pi saved at the last model list (models-store.json). Empty before the first list.
+export function knownModelIds(): string[] {
+  const entry = readAgentJson("models-store.json")?.[PROVIDER_ID] as { models?: { id?: unknown }[] } | undefined;
+  return Array.isArray(entry?.models) ? entry.models.map((m) => String(m?.id ?? "")).filter(Boolean) : [];
+}
+
 // Remove the CatChat key, the cached model list, and a saved CatChat default model.
 // pi keeps these in memory, so CatChat CLI must start again after this.
 export function clearSignIn() {

@@ -3,11 +3,13 @@
 // See src/md/features/suggest.md.
 // This file does not import pi, so the desktop app can load it without loading pi.
 
-import { CATCHAT_API } from "./config.ts";
+import { CATCHAT_API, FAST_MODELS, pickModelId } from "./config.ts";
 import { readSettings } from "./settings.ts";
+import { knownModelIds } from "./store.ts";
 
 // gemma4 answers in about 0.5 s. Qwen and gpt-oss think first, so they are too slow for this.
-const SUGGEST_MODEL = "gemma4-31B-it";
+// FAST_MODELS: gemma-newest on MindRouter, gemma4-31B-it on LiteLLM.
+const suggestModel = () => pickModelId(knownModelIds(), FAST_MODELS);
 // The pause in typing before a request.
 export const SUGGEST_DELAY_MS = 450;
 
@@ -32,7 +34,7 @@ export async function fetchSuggestion(text: string, context: string | undefined,
       method: "POST",
       headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
       body: JSON.stringify({
-        model: SUGGEST_MODEL, max_tokens: 40, temperature: 0.2,
+        model: suggestModel(), max_tokens: 40, temperature: 0.2,
         messages: [
           { role: "system", content: SYSTEM },
           { role: "user", content: `${context ? `The assistant said before: ${String(context).slice(-600)}\n\n` : ""}The student's text: ${text}` },

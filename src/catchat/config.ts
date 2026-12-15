@@ -43,22 +43,32 @@ export const MAX_OUTPUT_TOKENS = 32768;
 // waited many minutes in an exam. This is also the window for the /context grid and the footer percent.
 export const MAX_CONTEXT_WINDOW = 80_000;
 
-// pi selects this model after /login catchat.
-// This must be the exact CatChat model id. If CatChat renames it, pi asks the student to use /model after /login.
-export const DEFAULT_MODEL = "Qwen3.8-27B";
+// Models for a job: the first id that CatChat has (pickModelId). On 2026-12-21 the CatChat API moves to MindRouter.
+// MindRouter has the -newest aliases: UIT points each one at the newest model of a family, so the ids here do not
+// change when UIT adds a model. Before the move (LiteLLM), the old ids. Remove the old ids after the move.
+// MAIN: the chat model at the start, and chat titles (desktop). FAST: the auto mode judge and suggestions.
+export const MAIN_MODELS = ["qwen-newest", "Qwen3.8-27B"];
+export const FAST_MODELS = ["gemma-newest", "gemma4-31B-it"];
+
+export function pickModelId(ids: string[], choices: string[]): string {
+  return choices.find((c) => ids.includes(c)) ?? choices[0];
+}
 
 // At startup, the first match in this list becomes the model, if the student did not save one with /model.
 // Qwen is first by choice. The rest are in order from a tool-call test on 2026-10-28 (read, edit, and no edit when told not to).
-export const PREFERRED_MODELS = [/^qwen3\.\d+-27b$/i, /^gpt-oss:120b$/, /^gemma4-31b/i];
+// The old ids are for LiteLLM, until the move. If nothing matches: the first model with tools (models.ts lists them first).
+export const PREFERRED_MODELS = [/^qwen-newest$/, /^gpt-newest$/, /^gemma-newest$/, /^qwen3\.\d+-27b$/i, /^gpt-oss:120b$/, /^gemma4-31b/i];
 
 // Notes shown after the model id in /model. Keys are CatChat model ids. Keep them short: /model shows one line.
 // Each note gives the maker and type, then the result of a small tool-call test on 2026-10-28. The test is a guide only.
 // CatChat does not describe muse-glimmer and nimble. Ask RCI, then update the notes.
 // The README and docs/index.html have the same list. Change all three together.
+// An alias (MindRouter, for example qwen-newest) gets the note of its target model, after "Now <target>.".
 export const MODEL_NOTES: Record<string, string> = {
   "Qwen3.8-27B": "Alibaba. General and coding model, with thinking. Recommended. Passed all tool tests.",
   "gpt-oss:120b": "OpenAI open-weight model, with thinking. Good for coding. Passed all tool tests. Fastest.",
   "gemma4-31B-it": "Google. General model, long context. Good for coding. Passed all tool tests.",
+  "gemma4": "Google. General model, long context. Good for coding.",
   "muse-glimmer:30b": "Unknown Model. Passed all tool tests, but very slow.",
   "nimble:9b": "Unknown Model.",
   "mistral-small:24b": "Mistral. General chat model. Weak at file edits.",

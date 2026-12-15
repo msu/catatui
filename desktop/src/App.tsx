@@ -2909,8 +2909,8 @@ function AgentMenu({ model, busy, onPick, state, onCommand, thinking, onThinking
 }
 
 // Qwen first, then the other recommended models, then the rest in the CatChat order.
-// The same order as PREFERRED_MODELS in src/catchat/config.ts.
-const MODEL_ORDER = [/^qwen/i, /^gpt-oss:120b$/, /^gemma4/i];
+// The same order as PREFERRED_MODELS in src/catchat/config.ts: the -newest aliases (MindRouter), then the old ids (LiteLLM).
+const MODEL_ORDER = [/^qwen-newest$/, /^gpt-newest$/, /^gemma-newest$/, /^qwen/i, /^gpt-oss:120b$/, /^gemma4/i];
 function sortModels(models: Model[]) {
   const rank = (m: Model) => { const i = MODEL_ORDER.findIndex((re) => re.test(m.id)); return i < 0 ? MODEL_ORDER.length : i; };
   return [...models].sort((a, b) => rank(a) - rank(b));

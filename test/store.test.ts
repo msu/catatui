@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, test } from "node:test";
 import { PROVIDER_ID } from "../src/catchat/config.ts";
 import { readSettings, writeSetting } from "../src/catchat/settings.ts";
-import { clearSignIn, expiryDays, readCredential, saveCredential, savedDefaultProvider } from "../src/catchat/store.ts";
+import { clearSignIn, expiryDays, knownModelIds, readCredential, saveCredential, savedDefaultProvider } from "../src/catchat/store.ts";
 
 let dir = "";
 let old: string | undefined;
@@ -112,6 +112,13 @@ describe("store", () => {
     assert.equal(expiryDays(cred(60_000)), 1);
     assert.ok((expiryDays(cred(-2 * day)) ?? 1) <= 0);
     assert.equal(expiryDays({ access: "a" } as never), undefined);
+  });
+
+  test("knownModelIds: the ids of the saved CatChat model list", () => {
+    assert.deepEqual(knownModelIds(), []);
+    saveCredential({ access: "sk-1", expires: 1 });
+    write("models-store.json", { [PROVIDER_ID]: { models: [{ id: "qwen-newest" }, { id: "gpt-oss:120b" }, {}], checkedAt: 1 }, other: { models: [{ id: "x" }] } });
+    assert.deepEqual(knownModelIds(), ["qwen-newest", "gpt-oss:120b"]);
   });
 
   test("expiryDays reads the saved key", () => {

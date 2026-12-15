@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { JUDGE_MODEL, judge, judgeLogFile, judgeState, logJudgment, stripComments } from "../src/catchat/judge.ts";
+import { judge, judgeModel, judgeLogFile, judgeState, logJudgment, stripComments } from "../src/catchat/judge.ts";
 
 process.env.PI_CODING_AGENT_DIR = mkdtempSync(join(tmpdir(), "catchat-judge-"));
 
@@ -31,7 +31,7 @@ test("judge: the request has the model, the command, and the student message, an
   const f = fake("allow");
   await judge(input, "k", { fetchFn: f.fetchFn });
   const body = f.bodies[0];
-  assert.equal(body.model, JUDGE_MODEL);
+  assert.equal(body.model, judgeModel());
   assert.equal(body.temperature, 0);
   assert.match(body.messages[1].content, /Run this bash command: npm test/);
   assert.match(body.messages[1].content, /last message: run the tests/);

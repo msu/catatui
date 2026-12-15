@@ -7,10 +7,11 @@
 
 import { appendFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { CATCHAT_API } from "./config.ts";
-import { agentDir } from "./store.ts";
+import { CATCHAT_API, FAST_MODELS, pickModelId } from "./config.ts";
+import { agentDir, knownModelIds } from "./store.ts";
 
-export const JUDGE_MODEL = "gemma4-31B-it";
+// gemma-newest on MindRouter, gemma4-31B-it on LiteLLM (config.ts FAST_MODELS).
+export const judgeModel = () => pickModelId(knownModelIds(), FAST_MODELS);
 export const NIMBLE_MODEL = "nimble:9b";
 // gemma4 answers in about 0.2 s (p95 about 0.3 s). After a timeout, the command asks, so a slow judge is safe.
 export const JUDGE_TIMEOUT_MS = 3000;
@@ -122,7 +123,7 @@ export async function judge(input: JudgeInput, key: string, opts: FetchOpts = {}
   const ms = () => Math.round(performance.now() - start);
   try {
     const data = (await post("/v1/chat/completions", key, {
-      model: JUDGE_MODEL, max_tokens: 5, temperature: 0,
+      model: judgeModel(), max_tokens: 5, temperature: 0,
       messages: [
         { role: "system", content: `${QUESTION}\nReply with one word: allow or ask.` },
         { role: "user", content: judgeState(input) },

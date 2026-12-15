@@ -89,3 +89,44 @@ test("fetchModels reads /v2/model/info when /v1 has no limits", async () => {
     globalThis.fetch = orig;
   }
 });
+
+test("fetchModels (MindRouter): limits and features from /v1/models, aliases, no /model/info, embeddings hidden", async () => {
+  const { fetchModels } = await import("../src/catchat/models.ts");
+  const orig = globalThis.fetch;
+  const urls: string[] = [];
+  // The shape of the MindRouter docs (v2.9.117) and the test server's model catalog (2026-12-14).
+  const caps = (tools: boolean, thinking = false, embeddings = false) => ({ multimodal: false, embeddings, structured_output: true, thinking, tools });
+  const data = [
+    { id: "Qwen3.8-27B", context_length: 1000000, capabilities: { ...caps(true, true), multimodal: true } },
+    { id: "codegemma:7b", context_length: 8192, capabilities: caps(false) },
+    { id: "gpt-oss:120b", context_length: 32768, capabilities: caps(true, true) },
+    { id: "qwen3-embedding:8b", context_length: 32768, capabilities: caps(true, false, true) },
+    { id: "qwen-newest", context_length: 1000000, capabilities: caps(true, true), is_alias: true, alias_target: "Qwen3.8-27B" },
+  ];
+  globalThis.fetch = (async (url: string) => { urls.push(String(url)); return { ok: true, json: async () => ({ object: "list", data }) }; }) as unknown as typeof fetch;
+  try {
+    const models = await fetchModels("k", new AbortController().signal);
+    assert.deepEqual(urls.map((u) => new URL(u).pathname), ["/v1/models"]);
+    assert.deepEqual(models.map((m) => m.id), ["Qwen3.8-27B", "gpt-oss:120b", "qwen-newest", "codegemma:7b"]);
+    const [q, g, alias, cg] = models;
+    assert.equal(q.contextWindow, 80_000);
+    assert.equal(q.maxTokens, 32768);
+    assert.deepEqual(q.input, ["text", "image"]);
+    assert.equal(g.contextWindow, 32768);
+    assert.equal(g.maxTokens, 16384);
+    assert.equal(g.reasoning, true);
+    assert.match(alias.name ?? "", /^Now Qwen3\.8-27B\. Alibaba/);
+    assert.equal(cg.reasoning, false);
+    assert.match(cg.name ?? "", /No tools/);
+  } finally {
+    globalThis.fetch = orig;
+  }
+});
+
+test("pickModelId: the first choice that CatChat has, else the first choice", async () => {
+  const { pickModelId, MAIN_MODELS, FAST_MODELS } = await import("../src/catchat/config.ts");
+  assert.equal(pickModelId(["Qwen3.8-27B", "qwen-newest"], MAIN_MODELS), "qwen-newest");
+  assert.equal(pickModelId(["Qwen3.8-27B", "gemma4-31B-it"], MAIN_MODELS), "Qwen3.8-27B");
+  assert.equal(pickModelId(["Qwen3.8-27B", "gemma4-31B-it"], FAST_MODELS), "gemma4-31B-it");
+  assert.equal(pickModelId([], FAST_MODELS), "gemma-newest");
+});

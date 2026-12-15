@@ -99,7 +99,7 @@ const { createJiti } = await import(pathToFileURL(JITI).href);
 const jiti = createJiti(import.meta.url);
 const auth = await jiti.import(join(ROOT, "src", "catchat", "auth.ts"));
 const store = await jiti.import(join(ROOT, "src", "catchat", "store.ts"));
-const { CHANGE_TOOLS, CATCHAT_API, DEFAULT_MODEL, toolPaths } = await jiti.import(join(ROOT, "src", "catchat", "config.ts"));
+const { CHANGE_TOOLS, CATCHAT_API, MAIN_MODELS, pickModelId, toolPaths } = await jiti.import(join(ROOT, "src", "catchat", "config.ts"));
 // git from the dugite package (git.ts), with the safety settings. The student does not need to install git.
 const { gitSync, git: gitAsync } = await jiti.import(join(ROOT, "src", "catchat", "git.ts"));
 // The CatChat Desktop GitHub sign-in (a pasted token) for the git tools.
@@ -1421,7 +1421,7 @@ async function makeTitle(text: string): Promise<string | undefined> {
     method: "POST",
     headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
     body: JSON.stringify({
-      model: DEFAULT_MODEL, max_tokens: 800, temperature: 0.2,
+      model: pickModelId(store.knownModelIds(), MAIN_MODELS), max_tokens: 800, temperature: 0.2,
       messages: [
         { role: "system", content: "Write a short title (3 to 6 words) for the conversation that the user gives. Reply with the title only, no quotes. Think very briefly." },
         { role: "user", content: text },
