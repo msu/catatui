@@ -48,6 +48,8 @@ interface Profile {
 interface AppInfo {
   project: string; chat?: boolean; kind?: string; resumeProject?: string; lastProject?: string; openSession?: string;
   signedIn?: boolean; user?: string; expiryDays?: number; demo?: boolean; profile?: Profile;
+  // The sign-in screen (config.ts ssoOn and keyPage, auth.ts keySteps).
+  sso?: boolean; keyPage?: string; keyPageName?: string; keySteps?: string[];
 }
 // The model of the agent (pi get_state, get_available_models).
 interface Model { id: string; provider: string; name?: string }
@@ -2918,8 +2920,8 @@ function sortModels(models: Model[]) {
 
 // The first screen when there is no sign-in, and the screen to get a new key.
 function SignIn({ info, onDone }: { info: AppInfo; onDone: () => void }) {
-  // "start", "waiting" (for the browser), or "key" (paste a key)
-  const [step, setStep] = useState("start");
+  // "start", "waiting" (for the browser), or "key" (paste a key). Without SSO, the key step is the first step.
+  const [step, setStep] = useState(info.sso ? "start" : "key");
   const [error, setError] = useState("");
   const [url, setUrl] = useState("");
   const [key, setKey] = useState("");
@@ -2965,7 +2967,7 @@ function SignIn({ info, onDone }: { info: AppInfo; onDone: () => void }) {
           <>
             <p className="muted">CatChat Desktop uses the free MSU CatChat models. Sign in with your MSU account, then click "Create key" in the browser.</p>
             <button className="big" onClick={sso}>Sign in with your MSU account</button>
-            <button className="link" onClick={() => setStep("key")}>Use a key from catchat access instead</button>
+            <button className="link" onClick={() => setStep("key")}>Use a key from {info.keyPageName ?? "catchat access"} instead</button>
           </>
         )}
 
@@ -2991,14 +2993,12 @@ function SignIn({ info, onDone }: { info: AppInfo; onDone: () => void }) {
         {step === "key" && (
           <>
             <ol className="steps">
-              <li>Open <button className="link inline" onClick={() => api.openExternal("https://catchat-access.msu.montana.edu")}>catchat access</button>.</li>
-              <li>Click "API Keys", then "+ Free Key".</li>
-              <li>Give the key a name, select "Student" as your Team, then click "Create Key".</li>
-              <li>Copy the key and paste it here.</li>
+              <li>Open <button className="link inline" onClick={() => api.openExternal(info.keyPage ?? "https://catchat-access.msu.montana.edu")}>{info.keyPageName ?? "catchat access"}</button>.</li>
+              {(info.keySteps ?? []).map((s) => <li key={s}>{s}</li>)}
             </ol>
-            <textarea rows={2} value={key} placeholder="sk-..." aria-label="CatChat key" {...fieldError("signin-error", error)} onChange={(e) => setKey(e.target.value)} autoFocus />
+            <textarea rows={2} value={key} placeholder="Paste your key here" aria-label="CatChat key" {...fieldError("signin-error", error)} onChange={(e) => setKey(e.target.value)} autoFocus />
             <button className="big" onClick={useKey} disabled={!key.trim() || checking}>{checking ? "Checking..." : "Use this key"}</button>
-            <button className="link" onClick={() => setStep("start")}>Back</button>
+            {info.sso && <button className="link" onClick={() => setStep("start")}>Back</button>}
           </>
         )}
 

@@ -3,6 +3,16 @@
 export const PROVIDER_ID = "catchat";
 export const CATCHAT_API = "https://catchat-api.msu.montana.edu";
 export const CATCHAT_ACCESS = "https://catchat-access.msu.montana.edu";
+
+// On the evening of 2026-12-21 the CatChat API moves to MindRouter (UIT). The /v1 API stays at CATCHAT_API, but all
+// keys stop, and catchat-access (its keys and its SSO, App Connect) goes away. The time is not exact: "evening".
+export const MINDROUTER_SWITCH = Date.parse("2026-12-21T17:00:00-07:00");
+// Where the student makes a key: catchat access before the switch, the MindRouter dashboard after it.
+// TODO: UIT did not confirm the dashboard address. The MindRouter docs name /dashboard ("active API keys").
+export const keyPage = (now = Date.now()) => (now < MINDROUTER_SWITCH ? CATCHAT_ACCESS : `${CATCHAT_API}/dashboard`);
+// The MSU SSO sign-in (App Connect at catchat-access) is off: MindRouter has no app sign-in yet. UIT must build it,
+// and it needs a server for the app credential. CATCHAT_SSO=1 turns the old SSO on (it works until the switch).
+export const ssoOn = (env: Record<string, string | undefined> = process.env) => env.CATCHAT_SSO === "1";
 // The key name for SSO sign-in. CatChat names the key <username>_catatui.
 // TODO: the old name stays until the CatChat team confirms that a new client name works.
 export const CLIENT_NAME = "catatui";

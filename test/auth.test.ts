@@ -4,8 +4,8 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { afterEach, describe, test } from "node:test";
-import { cleanKey, login, pastedKey, refreshToken, ssoLogin } from "../src/catchat/auth.ts";
-import { CATCHAT_ACCESS, CATCHAT_API } from "../src/catchat/config.ts";
+import { cleanKey, keyPageName, keySteps, login, pastedKey, refreshToken, ssoLogin } from "../src/catchat/auth.ts";
+import { CATCHAT_ACCESS, CATCHAT_API, keyPage, MINDROUTER_SWITCH, ssoOn } from "../src/catchat/config.ts";
 
 const realFetch = globalThis.fetch;
 type Call = { url: string; init?: RequestInit };
@@ -64,20 +64,35 @@ describe("auth", () => {
     await assert.rejects(pastedKey("sk-x"), /Cannot connect to CatChat \(fetch failed\).*MSU VPN/);
   });
 
-  test("login: no choice cancels the sign-in", async () => {
-    await assert.rejects(login({ onSelect: async () => undefined } as never), /The sign-in was cancelled/);
+  test("login with CATCHAT_SSO=1: no choice cancels the sign-in", async () => {
+    process.env.CATCHAT_SSO = "1";
+    try {
+      await assert.rejects(login({ onSelect: async () => undefined } as never), /The sign-in was cancelled/);
+    } finally {
+      delete process.env.CATCHAT_SSO;
+    }
   });
 
-  test("login paste: the browser opens catchat access, then the pasted key is tested", async () => {
+  test("SSO is off unless CATCHAT_SSO=1; the key page is catchat access before the switch, the dashboard after", () => {
+    assert.equal(ssoOn({}), false);
+    assert.equal(ssoOn({ CATCHAT_SSO: "1" }), true);
+    assert.equal(keyPage(MINDROUTER_SWITCH - 1), CATCHAT_ACCESS);
+    assert.equal(keyPage(MINDROUTER_SWITCH), `${CATCHAT_API}/dashboard`);
+    assert.equal(keyPageName(MINDROUTER_SWITCH - 1), "catchat access");
+    assert.match(keySteps(MINDROUTER_SWITCH - 1).join(" "), /Free Key/);
+    assert.match(keySteps(MINDROUTER_SWITCH).join(" "), /Dashboard/);
+  });
+
+  test("login (no SSO): no choice; the browser opens the key page, then the pasted key is tested", async () => {
     fakeCatChat(() => new Response("{}", { status: 200 }));
     const prompts: string[] = [];
     let opened = "";
     const cred = await login({
-      onSelect: async () => "paste",
+      onSelect: async () => assert.fail("no choice without SSO"),
       onPrompt: async (p: { message: string }) => { prompts.push(p.message); return prompts.length === 1 ? "" : " sk-pasted "; },
       onAuth: (a: { url: string }) => { opened = a.url; },
     } as never);
-    assert.equal(opened, CATCHAT_ACCESS);
+    assert.equal(opened, keyPage());
     assert.match(prompts[0], /Press <enter>/);
     assert.match(prompts[1], /Paste your key/);
     assert.equal(cred.access, "sk-pasted");

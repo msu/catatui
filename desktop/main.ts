@@ -99,7 +99,7 @@ const { createJiti } = await import(pathToFileURL(JITI).href);
 const jiti = createJiti(import.meta.url);
 const auth = await jiti.import(join(ROOT, "src", "catchat", "auth.ts"));
 const store = await jiti.import(join(ROOT, "src", "catchat", "store.ts"));
-const { CHANGE_TOOLS, CATCHAT_API, MAIN_MODELS, pickModelId, toolPaths } = await jiti.import(join(ROOT, "src", "catchat", "config.ts"));
+const { CHANGE_TOOLS, CATCHAT_API, MAIN_MODELS, keyPage, pickModelId, ssoOn, toolPaths } = await jiti.import(join(ROOT, "src", "catchat", "config.ts"));
 // git from the dugite package (git.ts), with the safety settings. The student does not need to install git.
 const { gitSync, git: gitAsync } = await jiti.import(join(ROOT, "src", "catchat", "git.ts"));
 // The CatChat Desktop GitHub sign-in (a pasted token) for the git tools.
@@ -1067,6 +1067,8 @@ ipcMain.handle("info", (e) => {
   const resumeProject = st.lastKind === "project" ? lastProject : undefined;
   return {
     project, chat: isChat(project), kind: kindOf(project), resumeProject, lastProject, openSession, signedIn: !!cred, user: cred?.user, expiryDays: store.expiryDays(cred),
+    // The sign-in screen: SSO only with CATCHAT_SSO=1 (config.ts ssoOn), else a pasted key from the key page.
+    sso: ssoOn(), keyPage: keyPage(), keyPageName: auth.keyPageName(), keySteps: auth.keySteps(),
     demo: DEMO, profile: DEMO ? profileData.PROFILE : undefined,
   };
 });
@@ -1141,9 +1143,10 @@ ipcMain.on("sign-in-cancel", () => signIn?.abort());
 ipcMain.handle("sign-in-key", async (_e, raw: unknown) => {
   try {
     const cred = await auth.pastedKey(String(raw ?? ""));
-    // A pasted key has no name. CatChat knows the key alias (<NetID>_<name>) and the user id (the NetID).
+    // A pasted key has no name. LiteLLM knows the key alias (<NetID>_<name>) and the user id (the NetID).
+    // MindRouter (from 2026-12-21) has no key info for users, so the app shows "MSU account".
     try {
-      const res = await fetch("https://catchat-api.msu.montana.edu/key/info", { headers: { Authorization: `Bearer ${cred.access}` }, signal: AbortSignal.timeout(10_000) });
+      const res = await fetch(`${CATCHAT_API}/key/info`, { headers: { Authorization: `Bearer ${cred.access}` }, signal: AbortSignal.timeout(10_000) });
       const info = (await res.json())?.info;
       cred.user = info?.key_alias ?? info?.user_id;
     } catch {

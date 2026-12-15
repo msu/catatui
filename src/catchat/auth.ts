@@ -1,13 +1,13 @@
 // CatChat sign-in for pi's /login.
-// Default: MSU SSO in a browser (CatChat App Connect) gives CatChat CLI a key.
-// Other option: the student makes a key at catchat-access and pastes it.
+// The student makes a key on the key page (config.ts keyPage) and pastes it.
+// MSU SSO in a browser (CatChat App Connect) is off (config.ts ssoOn): catchat-access goes away on 2026-12-21.
 // See src/md/features/sign-in.md.
 
 import type { OAuthCredentials, OAuthLoginCallbacks } from "@earendil-works/pi-ai/compat";
 import { createHash, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
-import { CATCHAT_ACCESS, CATCHAT_API, CLIENT_NAME } from "./config.ts";
+import { CATCHAT_ACCESS, CATCHAT_API, CLIENT_NAME, keyPage, MINDROUTER_SWITCH, ssoOn } from "./config.ts";
 
 // A pasted key has no refresh token. Treat it as valid for 180 days (the catchat-access maximum).
 const PASTED_KEY_LIFETIME_MS = 180 * 86_400_000;
@@ -37,42 +37,43 @@ async function keyWorks(key: string): Promise<boolean> {
   }
 }
 
-// The key steps. Both login dialog steps show them, so the student can follow them on the catchat access page (issue #1).
-const KEY_STEPS = [
-  'Click on "API Keys" and then "+ Free Key".',
-  'Give the key a unique name and select "Student" as your Team.',
-  'Click "Create Key".',
-  "You will be shown a key to copy and paste back here.",
-];
-
-// Step 1 of the login dialog. The browser opens only after the student presses Enter.
-const INTRO = [
-  "To use CatChat CLI, you need to generate an API key.",
-  "Press <enter> and I will open the catchat access website.",
-  ...KEY_STEPS,
-  "",
-  "Hit <enter> to open catchat access.",
-].join("\n");
-
-// Step 2: shown under the catchat-access URL, after the browser opens.
-const AFTER_OPEN = [
-  ...KEY_STEPS,
-  "",
-  "If the page does not open, Cmd+click or Ctrl+click the URL above.",
-  "The page works only on the MSU network. If the page does not load, connect to the MSU VPN.",
-].join("\n");
+// The key steps on the key page. Both login dialog steps show them, so the student can follow them (issue #1).
+// Before the switch: catchat access. After it: the MindRouter dashboard (the steps are from its docs, not tested).
+export function keySteps(now = Date.now()): string[] {
+  if (now < MINDROUTER_SWITCH) {
+    return [
+      'Click on "API Keys" and then "+ Free Key".',
+      'Give the key a unique name and select "Student" as your Team.',
+      'Click "Create Key".',
+      "You will be shown a key to copy and paste back here.",
+    ];
+  }
+  return [
+    "Sign in with your MSU account.",
+    "On the Dashboard, make a new API key.",
+    "You will be shown the key one time. Copy it and paste it back here.",
+  ];
+}
+// The name of the key page for the student.
+export const keyPageName = (now = Date.now()) => (now < MINDROUTER_SWITCH ? "catchat access" : "the CatChat dashboard");
 
 async function pasteLogin(cb: OAuthLoginCallbacks): Promise<OAuthCredentials> {
-  await cb.onPrompt({ message: INTRO, allowEmpty: true });
-  cb.onAuth({ url: CATCHAT_ACCESS, instructions: AFTER_OPEN });
+  const name = keyPageName();
+  // Step 1 of the login dialog. The browser opens only after the student presses Enter.
+  const intro = ["To use CatChat CLI, you need an API key.", `Press <enter> and I will open ${name}.`, ...keySteps(), "", `Hit <enter> to open ${name}.`];
+  await cb.onPrompt({ message: intro.join("\n"), allowEmpty: true });
+  // Step 2: shown under the URL, after the browser opens.
+  const after = [...keySteps(), "", "If the page does not open, Cmd+click or Ctrl+click the URL above.",
+    "The page works only on the MSU network. If the page does not load, connect to the MSU VPN."];
+  cb.onAuth({ url: keyPage(), instructions: after.join("\n") });
   return pastedKey(await cb.onPrompt({ message: "Paste your key, then press <enter>:" }));
 }
 
 // Clean a pasted key, test it with CatChat, and return the credential. The desktop app uses this too.
 export async function pastedKey(raw: string): Promise<OAuthCredentials> {
   const key = cleanKey(raw);
-  if (!key) throw new Error("The key is empty. Copy your key from catchat access, then paste it again.");
-  if (!(await keyWorks(key))) throw new Error("CatChat did not accept the key. Make a new key at catchat access, then try again.");
+  if (!key) throw new Error(`The key is empty. Copy your key from ${keyPageName()}, then paste it again.`);
+  if (!(await keyWorks(key))) throw new Error(`CatChat did not accept the key. Make a new key at ${keyPageName()}, then try again.`);
   return { access: key, refresh: "", expires: Date.now() + PASTED_KEY_LIFETIME_MS };
 }
 
@@ -217,6 +218,7 @@ export async function ssoLogin(cb: Pick<OAuthLoginCallbacks, "onAuth" | "onProgr
 // ---- pi entry points ----
 
 export async function login(cb: OAuthLoginCallbacks): Promise<OAuthCredentials> {
+  if (!ssoOn()) return pasteLogin(cb);
   const method = await cb.onSelect({
     message: "How do you want to sign in to CatChat?",
     options: [
