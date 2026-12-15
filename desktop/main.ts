@@ -11,7 +11,7 @@ import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, re
 import { homedir, userInfo } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { isWithin, previewFileResponse, readSessionFile, replaceSessionFile } from "./project-files.ts";
+import { isWithin, previewFileResponse, readSessionFile, replaceSessionFile, sameDirectory } from "./project-files.ts";
 import { REMOVED, redactSession, type RedactTarget } from "./redact.ts";
 import { detectWebApp, isLocalUrl } from "./webapp.ts";
 
@@ -505,9 +505,16 @@ ipcMain.handle("git-commit", async (e, message: string) => {
   if (!c?.project) return { error: "No project is open." };
   const msg = String(message ?? "").trim();
   if (!msg) return { error: "Type a short message that says what changed." };
-  const add = await gitAsync(c.project, ["add", "--all"]);
+  const project = c.project;
+  const top = await gitAsync(project, ["rev-parse", "--show-toplevel"]);
+  if (top.code !== 0 || !sameDirectory(project, top.stdout.trimEnd())) {
+    return { error: "Open the Git repository’s top folder as the project before committing all changes." };
+  }
+  if (c.project !== project) return { error: "Open the project again before committing changes." };
+  const identity = commitIdentity(c);
+  const add = await gitAsync(project, ["add", "--all", "--", "."]);
   if (add.code !== 0) return { error: `git could not add the files: ${add.stderr.trim()}` };
-  const out = await gitAsync(c.project, [...commitIdentity(c), "commit", "-m", msg]);
+  const out = await gitAsync(project, [...identity, "commit", "-m", msg]);
   if (out.code !== 0) return { error: /nothing to commit/i.test(out.stdout + out.stderr) ? "There are no changes to commit." : `git could not commit: ${out.stderr.trim() || out.stdout.trim()}` };
   toRenderer(c, "files-changed");
   return { ok: true };
@@ -758,6 +765,7 @@ function agentCommand(folder: string): [string, string[], Record<string, string>
 }
 
 function spawnEntry(folder: string): PoolEntry {
+  if (osSandbox.unsafeProject(folder)) throw new Error(UNSAFE_PROJECT);
   if (resolve(folder) !== folder || !isFolder(folder) || realpathSync.native(folder) !== folder) {
     throw new Error("Open the project’s original folder before starting CatChat.");
   }
@@ -1539,6 +1547,8 @@ ipcMain.handle("pick-folder", async (e) => {
   return r.canceled ? undefined : r.filePaths[0];
 });
 
+const UNSAFE_PROJECT = "Open a project folder, not your home folder, a folder above it, or a disk root.";
+
 // Change the project of a window. The renderer then calls "start", which starts CatChat CLI in the new folder.
 // sessionPath: an old chat to open there.
 ipcMain.handle("open-project", async (e, path: string, sessionPath: string | undefined) => {
@@ -1549,6 +1559,7 @@ ipcMain.handle("open-project", async (e, path: string, sessionPath: string | und
 // Move a window to a folder. If another window has the folder, bring that window to the front (and open the
 // session there). The renderer gets { moved: true } and does nothing.
 function moveTo(c: WindowCtx | undefined, path: string, sessionPath?: string) {
+  if (osSandbox.unsafeProject(path)) return { ok: false, error: UNSAFE_PROJECT };
   const other = windowFor(path);
   if (other && other !== c) {
     focusWindow(other);
@@ -1575,6 +1586,10 @@ function focusWindow(c: WindowCtx) {
 // sessionPath: an old chat to open in the window.
 ipcMain.handle("open-in-window", async (_e, path: string | undefined, sessionPath: string | undefined) => {
   if (path && !isFolder(path)) return { ok: false, error: `The folder ${path} does not exist.` };
+  if (path && osSandbox.unsafeProject(path)) {
+    dialog.showErrorBox("CatChat Desktop", UNSAFE_PROJECT);
+    return { ok: false, error: UNSAFE_PROJECT };
+  }
   const other = path && windowFor(path);
   if (other) {
     focusWindow(other);
@@ -1603,10 +1618,13 @@ function saveState(data: AppState) {
 // Without one, the windows from the last run open again (each folder must still exist). Else a new chat.
 async function startWindows() {
   const arg = process.argv.slice(app.isPackaged ? 1 : 2).find((a) => !a.startsWith("-") && a !== ".");
-  if (arg && isFolder(arg)) return [{ project: resolve(arg), bounds: SNAPSHOT ? undefined : fitBounds(readState().window) }];
+  if (arg && isFolder(arg)) {
+    if (!osSandbox.unsafeProject(arg)) return [{ project: resolve(arg), bounds: SNAPSHOT ? undefined : fitBounds(readState().window) }];
+    dialog.showErrorBox("CatChat Desktop", UNSAFE_PROJECT);
+  }
   if (!SNAPSHOT) {
     const seen = new Set<string>();
-    const saved = (readState().windows ?? []).filter((w): w is SavedWindow & { project: string } => !!(w?.project && isFolder(w.project) && (DEMO || !isDemoArea(w.project)) && !seen.has(w.project) && seen.add(w.project)));
+    const saved = (readState().windows ?? []).filter((w): w is SavedWindow & { project: string } => !!(w?.project && isFolder(w.project) && !osSandbox.unsafeProject(w.project) && (DEMO || !isDemoArea(w.project)) && !seen.has(w.project) && seen.add(w.project)));
     if (saved.length) return saved.map((w) => ({ project: w.project, bounds: fitBounds(w) }));
   }
   return [{ project: await newChatFolder(), bounds: SNAPSHOT ? undefined : fitBounds(readState().window) }];

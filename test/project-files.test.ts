@@ -3,7 +3,7 @@ import { mkdtempSync, mkdirSync, readdirSync, realpathSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { isWithin, previewFileResponse, readSessionFile, replaceSessionFile } from "../desktop/project-files.ts";
+import { isWithin, previewFileResponse, readSessionFile, replaceSessionFile, sameDirectory } from "../desktop/project-files.ts";
 
 test("static preview serves pages and their own project assets", async (t) => {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), "catchat-preview-")));
@@ -32,4 +32,14 @@ test("conversation redaction replaces the saved regular file and cleans up the t
   replaceSessionFile(file, "[removed]");
   assert.equal(readSessionFile(root, file), "[removed]");
   assert.deepEqual(readdirSync(root), ["conversation.jsonl"]);
+});
+
+test("Commit All Changes requires the project folder itself to be the repository root", (t) => {
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), "catchat-git-root-")));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const subfolder = join(root, "lab");
+  mkdirSync(subfolder);
+  assert.equal(sameDirectory(root, root), true);
+  assert.equal(sameDirectory(subfolder, root), false);
+  assert.equal(sameDirectory(subfolder, ""), false);
 });

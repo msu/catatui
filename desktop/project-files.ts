@@ -8,6 +8,12 @@ export function isWithin(root: string, path: string) {
   return rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
 }
 
+export function sameDirectory(first: string, second: string) {
+  if (!isAbsolute(first) || !isAbsolute(second)) return false;
+  try { return relative(realpathSync.native(first), realpathSync.native(second)) === ""; }
+  catch { return false; }
+}
+
 // Bind the checked path to the opened regular file. Compare again before using the descriptor.
 function openRegularFile(root: string, path: string, followLinks: boolean): number | undefined {
   let fd: number | undefined;
