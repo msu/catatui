@@ -4,9 +4,7 @@
 // The token is in ~/.catchat/github.json. Only the student can read the file (the same as the CatChat key).
 // The model never sees the token. This file does not import pi, so the desktop app can load it.
 
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { agentDir } from "./store.ts";
+import { readAgentJson, removeAgentJson, writeAgentJson } from "./store.ts";
 
 // The GitHub page that makes a token, with the form filled in: the "repo" scope (push to private repositories).
 export const TOKEN_URL = "https://github.com/settings/tokens/new?scopes=repo&description=CatChat Desktop";
@@ -15,19 +13,18 @@ const api = () => process.env.CATCHAT_GITHUB_API ?? "https://api.github.com";
 
 export interface GitHubSignIn { token: string; login: string; expires?: number }
 
-const file = () => join(agentDir(), "github.json");
-
 export function readGitHub(): GitHubSignIn | undefined {
   try {
-    const data = JSON.parse(readFileSync(file(), "utf8"));
-    return typeof data?.token === "string" && typeof data?.login === "string" ? data : undefined;
+    const data = readAgentJson("github.json");
+    if (typeof data?.token !== "string" || typeof data?.login !== "string") return undefined;
+    return { token: data.token, login: data.login, ...(typeof data.expires === "number" ? { expires: data.expires } : {}) };
   } catch {
     return undefined;
   }
 }
 
 export function clearGitHub() {
-  if (existsSync(file())) rmSync(file());
+  removeAgentJson("github.json");
 }
 
 // Check the token with GitHub, then save it. Returns the sign-in, or an error message for the student.
@@ -50,9 +47,9 @@ export async function signInGitHub(token: string): Promise<GitHubSignIn | { erro
   // GitHub sends the expiry of a token that has one, for example "2027-01-02 03:04:05 UTC".
   const exp = Date.parse(String(res.headers.get("github-authentication-token-expiration") ?? "").replace(" UTC", "Z").replace(" ", "T"));
   const signIn: GitHubSignIn = { token: t, login, ...(Number.isFinite(exp) ? { expires: exp } : {}) };
-  mkdirSync(agentDir(), { recursive: true });
-  writeFileSync(file(), `${JSON.stringify(signIn, null, 2)}\n`, { mode: 0o600 });
-  chmodSync(file(), 0o600);
+  try { writeAgentJson("github.json", { ...signIn }); } catch (e) {
+    return { error: `CatChat Desktop could not save the GitHub sign-in. ${(e as Error).message}` };
+  }
   return signIn;
 }
 

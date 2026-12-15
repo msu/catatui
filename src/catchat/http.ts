@@ -64,29 +64,35 @@ export function registerHttpTool(pi: ExtensionAPI) {
     async execute(_id, params, signal) {
       let method = (params.method ?? "GET").toUpperCase();
       let url = new URL(params.url);
-      let headers = params.headers;
+      const headers = params.headers;
       let body = params.body;
       const timeout = AbortSignal.timeout(TIMEOUT_MS);
       // Follow the redirects here, not in fetch, so each new URL gets the link-local check.
       let res: Response;
+      let redirect: string | undefined;
       for (let hops = 0; ; hops++) {
         checkUrl(url);
         res = await fetch(url, { method, headers, body, redirect: "manual", signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
         const location = res.headers.get("location");
         if (res.status < 300 || res.status > 399 || res.status === 304 || !location) break;
-        if (hops >= MAX_REDIRECTS) throw new Error(`Too many redirects: more than ${MAX_REDIRECTS} from ${params.url}.`);
         await res.body?.cancel();
         const next = new URL(location, url);
+        checkUrl(next);
+        if (next.origin !== url.origin) {
+          redirect = next.href;
+          break;
+        }
+        if (hops >= MAX_REDIRECTS) throw new Error(`Too many redirects: more than ${MAX_REDIRECTS} from ${params.url}.`);
         // Like fetch: 303, and 301 or 302 after a POST, become GET with no body.
         if (res.status === 303 || ((res.status === 301 || res.status === 302) && method === "POST")) {
           if (method !== "HEAD") method = "GET";
           body = undefined;
         }
-        // Like fetch: do not send the Authorization header to a different origin.
-        if (next.origin !== url.origin && headers) {
-          headers = Object.fromEntries(Object.entries(headers).filter(([k]) => k.toLowerCase() !== "authorization"));
-        }
         url = next;
+      }
+      if (redirect) {
+        const message = `${method} ${url.href}\nStatus: ${res.status} ${res.statusText}\nLocation: ${redirect}\n\nThe redirect changes origin. Make a separate HTTP request to follow it.`;
+        return { content: [{ type: "text", text: message }], details: { status: res.status, redirect } };
       }
       const type = res.headers.get("content-type") ?? "";
       let text = await res.text();

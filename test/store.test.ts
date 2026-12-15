@@ -1,11 +1,12 @@
 // store.ts: the CatChat key on disk (auth.json), sign-out, and the expiry warning. A temporary PI_CODING_AGENT_DIR.
 
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, test } from "node:test";
 import { PROVIDER_ID } from "../src/catchat/config.ts";
+import { readSettings, writeSetting } from "../src/catchat/settings.ts";
 import { clearSignIn, expiryDays, readCredential, saveCredential, savedDefaultProvider } from "../src/catchat/store.ts";
 
 let dir = "";
@@ -23,6 +24,7 @@ describe("store", () => {
   afterEach(() => {
     if (old === undefined) delete process.env.PI_CODING_AGENT_DIR;
     else process.env.PI_CODING_AGENT_DIR = old;
+    rmSync(dirname(dir), { recursive: true, force: true });
   });
 
   test("no auth.json: no credential, no default provider", () => {
@@ -77,6 +79,28 @@ describe("store", () => {
     clearSignIn();
     assert.equal(existsSync(join(dir, "auth.json")), false);
     assert.equal(existsSync(join(dir, "settings.json")), false);
+  });
+
+  test("settings and sign-in require regular data files", { skip: process.platform === "win32" }, () => {
+    mkdirSync(dir);
+    const fixture = join(dirname(dir), "fixture.json");
+    writeFileSync(fixture, '{"original":true}');
+    symlinkSync(fixture, join(dir, "catchat.json"));
+    symlinkSync(fixture, join(dir, "auth.json"));
+
+    assert.deepEqual(readSettings(), {});
+    assert.throws(() => writeSetting("suggest", true), /regular files/);
+    assert.throws(() => saveCredential({ access: "test", expires: 1 }), /regular files/);
+    assert.throws(() => clearSignIn(), /regular files/);
+    assert.equal(readFileSync(fixture, "utf8"), '{"original":true}');
+  });
+
+  test("sign-in and settings require a real data directory", { skip: process.platform === "win32" }, () => {
+    const fixture = join(dirname(dir), "fixture");
+    mkdirSync(fixture);
+    symlinkSync(fixture, dir, "dir");
+    assert.throws(() => writeSetting("suggest", true), /regular directory/);
+    assert.throws(() => saveCredential({ access: "test", expires: 1 }), /regular directory/);
   });
 
   test("expiryDays: no warning before the last 14 days, then the days left, then 0 or less", () => {

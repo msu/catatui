@@ -112,16 +112,17 @@ test("too many redirects fail with a plain message", async () => {
   });
 });
 
-test("the Authorization header does not go to a different origin after a redirect", async () => {
-  await withServer((req) => (req.url === "/same" ? { status: 200, body: "ok" } : { status: 200, body: "ok" }), async (other, otherSeen) => {
+test("the tool reports a different origin as a separate request", async () => {
+  await withServer(() => ({ status: 200, body: "ok" }), async (other, otherSeen) => {
     await withServer((req) => {
       if (req.url === "/a") return { status: 302, headers: { Location: "/same" } };
-      if (req.url === "/same") return { status: 302, headers: { Location: `${other}/x` } };
-      return { status: 200 };
+      return { status: 302, headers: { Location: `${other}/x` } };
     }, async (base, seen) => {
-      await httpTool()({ url: `${base}/a`, headers: { Authorization: "Bearer t" } });
-      assert.deepEqual(seen.map((s) => s.auth), ["Bearer t", "Bearer t"]);
-      assert.deepEqual(otherSeen.map((s) => s.auth), [undefined]);
+      const result = await httpTool()({ url: `${base}/a`, headers: { Accept: "text/plain" } });
+      assert.match(textOf(result), /Make a separate HTTP request/);
+      assert.equal(result.details.redirect, `${other}/x`);
+      assert.deepEqual(seen.map((s) => s.url), ["/a", "/same"]);
+      assert.equal(otherSeen.length, 0);
     });
   });
 });
