@@ -75,6 +75,11 @@ function replaceAt(items: Item[], i: number, item: Item): Item[] {
 export const KEY_ERROR = "Your CatChat key does not work. Sign in again.";
 export const keyRejected = (error: string | undefined) => /\b401\b|Authentication Error|invalid api key|missing api key|token_not_found/i.test(error ?? "");
 
+// No connection to CatChat after pi's retries. The same test as networkFailed in src/catchat/answer-room.ts.
+// App.tsx then shows "Try Again" on the error. See src/md/plans/network-hardening.md.
+export const networkFailed = (error: string | undefined) =>
+  /fetch failed|network.?error|connection.?(error|refused|lost)|other side closed|ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|ENETUNREACH|EHOSTUNREACH|getaddrinfo|socket hang up|timed? ?out|terminated/i.test(error ?? "");
+
 // The error text of a finished assistant message, or undefined if it has no error.
 function assistantError(message: Message): string | undefined {
   if (message.stopReason === "error") {

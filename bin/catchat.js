@@ -9,6 +9,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { printVersion, update } from "./update.js";
 import { migrate } from "./migrate.js";
+import { catchatSettings } from "./settings.js";
 import { agentCommand, appFolder, osSandboxSupported, SANDBOX_EXEC, unsafeProject } from "./os-sandbox.js";
 
 const root = (p) => fileURLToPath(new URL(`../${p}`, import.meta.url));
@@ -76,17 +77,11 @@ if (!args.includes("--use-theme")) extra.push("--use-theme", "msu-light/msu");
 // Import after the env is set, because pi reads PI_CODING_AGENT_DIR when it loads.
 const { main, InteractiveMode, VERSION } = await import("@earendil-works/pi-coding-agent");
 
-// Change pi defaults in settings.json. pi has no options for these. pi reads the file in main(), after this.
-// - Hide the thinking blocks. Ctrl+T shows them. pi writes this key only when the student presses Ctrl+T,
-//   so if the key is there, keep the student's choice.
-// - Do not show the pi changelog after a CatChat CLI update changes the pi version. It is about pi, not CatChat CLI.
-//   If the key is not there, this is a new install. pi does not show the changelog then, so do not add the key.
+// Change pi defaults in settings.json (bin/settings.js). pi reads the file in main(), after this.
 const settingsFile = join(process.env.PI_CODING_AGENT_DIR, "settings.json");
 try {
   const settings = existsSync(settingsFile) ? JSON.parse(readFileSync(settingsFile, "utf8")) : {};
-  const changed = { ...settings };
-  if (!("hideThinkingBlock" in changed)) changed.hideThinkingBlock = true;
-  if ("lastChangelogVersion" in changed) changed.lastChangelogVersion = VERSION;
+  const changed = catchatSettings(settings, VERSION);
   if (JSON.stringify(changed) !== JSON.stringify(settings)) {
     mkdirSync(dirname(settingsFile), { recursive: true });
     writeFileSync(settingsFile, JSON.stringify(changed, null, 2));

@@ -5,7 +5,7 @@ import logo from "./logo.png";
 import { FileIcon, FolderIcon } from "./icons.tsx";
 import { PlanCard, Widget } from "./widgets.tsx";
 import { isLocalUrl } from "../webapp.ts";
-import { closeDialog, EDITOR_PREFIX, explainError, initialState, KEY_ERROR, keyRejected, itemsFromMessages, notice, plain, reduce, resultText, toolSummary, WIDGET_PREFIX, widgetAnswer, type ChatState, type Compacting, type Item as ChatItem } from "./chat.ts";
+import { closeDialog, EDITOR_PREFIX, explainError, initialState, KEY_ERROR, keyRejected, networkFailed, itemsFromMessages, notice, plain, reduce, resultText, toolSummary, WIDGET_PREFIX, widgetAnswer, type ChatState, type Compacting, type Item as ChatItem } from "./chat.ts";
 import { editors, isEditable, TextEditor, type EditSpec } from "./editor.tsx";
 import type { PlanSpec, WidgetSpec } from "./widgets.tsx";
 import { announce, ErrorText, fieldError, tabKeys, useModal } from "./a11y.tsx";
@@ -325,6 +325,23 @@ export function App() {
   const [phase, setPhase] = useState("loading");
   // CatChat refused the key (401) in this window. The banner asks the student to sign in again.
   const [keyFailed, setKeyFailed] = useState(false);
+  // The network state of the computer (online and offline events). netBack: the network came back after a network
+  // error, so the banner offers "Try Again".
+  const [online, setOnline] = useState(navigator.onLine);
+  const [netBack, setNetBack] = useState(false);
+  const lastItem = useRef<ChatItem | undefined>(undefined);
+  lastItem.current = state.items[state.items.length - 1];
+  useEffect(() => {
+    const up = () => {
+      setOnline(true);
+      const it = lastItem.current;
+      if (it?.kind === "assistant" && networkFailed(it.error)) setNetBack(true);
+    };
+    const down = () => { setOnline(false); setNetBack(false); };
+    window.addEventListener("online", up);
+    window.addEventListener("offline", down);
+    return () => { window.removeEventListener("online", up); window.removeEventListener("offline", down); };
+  }, []);
   const [info, setInfo] = useState<AppInfo>({ project: "" });
   const [model, setModel] = useState<Model | undefined>(undefined);
   const [log, setLog] = useState("");
@@ -559,7 +576,8 @@ export function App() {
       for (let i = 0; i < 600 && (await api.command({ type: "get_state" })).data?.isCompacting; i++) await new Promise((ok) => setTimeout(ok, 500));
     }
     const r = await api.command(cmd);
-    if (!r.success) local((s) => notice({ ...s, queued: queue ? s.queued.filter((q) => q !== text) : s.queued }, "error", r.error ?? "The agent did not accept the message."));
+    // The message box is empty now. If the agent did not take the message, put the text back, so it is not lost.
+    if (!r.success) local((s) => ({ ...notice({ ...s, queued: queue ? s.queued.filter((q) => q !== text) : s.queued }, "error", r.error ?? "The agent did not accept the message."), editorText: text }));
     if (text.startsWith("/model")) refreshModel();
   }
 
@@ -834,7 +852,15 @@ export function App() {
         <ConversationMenu project={info.project} busy={state.busy} tick={state.items.length} onNew={newChat} onOpen={openSession} />
       </div>}
 
-      {keyFailed ? (
+      {!online ? (
+        <div className="banner" role="status">No network connection. CatChat Desktop waits for the network.</div>
+      ) : netBack && !state.busy ? (
+        <div className="banner" role="status">
+          The network is back.
+          <TryAgainButton onDone={() => setNetBack(false)} />
+          <button onClick={() => setNetBack(false)}>Close</button>
+        </div>
+      ) : keyFailed ? (
         <div className="banner" role="alert">
           {KEY_ERROR}
           <button onClick={() => { setKeyFailed(false); setPhase("signin"); }}>Sign In</button>
@@ -3520,6 +3546,7 @@ function assistantError(it: AssistantItem, onReport: OnReport | undefined, model
   return (
     <div className="notice-row">
       <ModelError text={it.error ?? ""} alert={last} />
+      {last && networkFailed(it.error) && <TryAgainButton />}
       <ReportButton onClick={() => onReport({ text: `Model or server error${modelText}:\n${it.error}` }, it.ts)} />
     </div>
   );
@@ -3890,8 +3917,22 @@ const clock = (ms: number) => { const s = Math.max(0, Math.round(ms / 1000)); re
 // The student can then use Stop, or Help > Diagnostics. A running tool sends no events, so then there is no warning.
 // After RETRY_MS with no data, "Stop and Retry" stops the request and asks the model to continue.
 const QUIET_MS = 20_000;
-const RETRY_MS = 120_000;
+// Before pi's 90 s idle timeout (bin/settings.js), so the student can act first.
+const RETRY_MS = 60_000;
 export const RETRY_PROMPT = "Continue. Your last answer stopped before it was complete.";
+// Stop the request, wait until pi stops (else pi queues the prompt), then ask the model to continue.
+async function sendContinue() {
+  await api.command({ type: "abort" });
+  for (let i = 0; i < 40 && (await api.command({ type: "get_state" })).data?.isStreaming; i++) await new Promise((ok) => setTimeout(ok, 250));
+  await api.command({ type: "prompt", message: RETRY_PROMPT });
+}
+
+// After a network error: ask the model to continue. The student does not type the message again.
+function TryAgainButton({ onDone }: { onDone?: () => void }) {
+  const [sending, setSending] = useState(false);
+  return <button className="btn small" disabled={sending} onClick={async () => { setSending(true); await sendContinue(); setSending(false); onDone?.(); }}>{sending ? "Sending..." : "Try Again"}</button>;
+}
+
 function Working({ toolRunning, compacting }: { toolRunning: boolean; compacting?: Compacting }) {
   useTick();
   const [retrying, setRetrying] = useState(false);
@@ -3899,10 +3940,7 @@ function Working({ toolRunning, compacting }: { toolRunning: boolean; compacting
   const quiet = activity.last ? now - activity.last : 0;
   const retry = async () => {
     setRetrying(true);
-    await api.command({ type: "abort" });
-    // Wait until pi stops, else pi queues the prompt.
-    for (let i = 0; i < 40 && (await api.command({ type: "get_state" })).data?.isStreaming; i++) await new Promise((ok) => setTimeout(ok, 250));
-    await api.command({ type: "prompt", message: RETRY_PROMPT });
+    await sendContinue();
     setRetrying(false);
   };
   // A compaction sends no events. It is not a stall, so no warning and no Stop and Retry.

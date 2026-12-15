@@ -137,3 +137,11 @@ test("endText: a refused key (401, LiteLLM or MindRouter) tells the student to s
   assert.equal(endText({ stopReason: "error", errorMessage: "401 Authentication Error, Invalid proxy server token passed." }), KEY_TEXT);
   assert.equal(endText({ stopReason: "error", errorMessage: "503 No healthy backends available for this model" }), undefined);
 });
+
+test("endText: no connection after the retries says to check the network and the VPN; a 503 does not", async () => {
+  const { endText, NETWORK_TEXT } = await import("../src/catchat/answer-room.ts");
+  for (const e of ["Connection error.", "fetch failed", "getaddrinfo ENOTFOUND catchat-api.msu.montana.edu", "Request timed out.", "terminated", "Body Timeout Error"]) {
+    assert.equal(endText({ stopReason: "error", errorMessage: e }), NETWORK_TEXT, e);
+  }
+  assert.equal(endText({ stopReason: "error", errorMessage: "503 Service Unavailable" }), undefined);
+});

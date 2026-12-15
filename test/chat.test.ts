@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 // @ts-ignore: plain JavaScript module of the desktop app
-import { closeDialog, explainError, initialState, itemsFromMessages, KEY_ERROR, keyRejected, plain, reduce, toolSummary, widgetAnswer } from "../desktop/src/chat.ts";
+import { closeDialog, explainError, initialState, itemsFromMessages, KEY_ERROR, keyRejected, networkFailed, plain, reduce, toolSummary, widgetAnswer } from "../desktop/src/chat.ts";
 
 const run = (records: any[], state: any = initialState) => records.reduce(reduce, state);
 
@@ -172,4 +172,11 @@ test("a refused key (401): the error says to sign in again, and App shows the Si
   assert.equal(item.error, KEY_ERROR);
   assert.equal(keyRejected("503 Service Unavailable"), false);
   assert.equal(explainError("401 Unauthorized"), KEY_ERROR);
+});
+
+test("networkFailed: connection errors and timeouts, not a 401 or a context error", () => {
+  assert.equal(networkFailed("Connection error."), true);
+  assert.equal(networkFailed("read ECONNRESET"), true);
+  assert.equal(networkFailed("401 Invalid API key"), false);
+  assert.equal(networkFailed("400 maximum context length is 262144 tokens"), false);
 });
