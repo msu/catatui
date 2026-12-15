@@ -15,6 +15,9 @@ import { isWithin, previewFileResponse, readSessionFile, replaceSessionFile, sam
 import { REMOVED, redactSession, type RedactTarget } from "./redact.ts";
 import { detectWebApp, isLocalUrl } from "./webapp.ts";
 
+import { UPDATE_FEED_URL, UPDATE_PUBLIC_KEY } from "./update-config.ts";
+import { checkDesktopUpdate, updateOffer, type VerifiedUpdate } from "./update.ts";
+
 // ---- types ----
 // A pi RPC record (pi docs/rpc.md): an event, a response, or an extension_ui_request. main.ts reads only some fields.
 interface RpcRecord { type: string; id?: string; [field: string]: any }
@@ -188,6 +191,60 @@ let signIn: AbortController | undefined;
 
 const toRenderer = (c: WindowCtx | undefined, channel: string, data?: unknown) => { if (c?.win && !c.win.isDestroyed()) c.win.webContents.send(channel, data); };
 const toAll = (channel: string, data?: unknown) => { for (const c of windows.values()) toRenderer(c, channel, data); };
+
+// Desktop update checks are app-wide, independent of the agent and its projects.
+const DAY = 24 * 60 * 60_000;
+let verifiedUpdate: VerifiedUpdate | undefined;
+let pendingUpdateCheck: Promise<boolean> | undefined;
+
+function checkForDesktopUpdate(): Promise<boolean> {
+  if (pendingUpdateCheck) return pendingUpdateCheck;
+  pendingUpdateCheck = (async () => {
+    try {
+      verifiedUpdate = await checkDesktopUpdate(
+        UPDATE_FEED_URL, UPDATE_PUBLIC_KEY, app.getVersion(), `${process.platform}-${process.arch}`,
+      );
+      return true;
+    } catch (error) {
+      verifiedUpdate = undefined;
+      console.error("CatChat Desktop update check failed", error instanceof Error ? error.message : error);
+      return false;
+    } finally {
+      toAll("desktop-update", updateOffer(verifiedUpdate));
+      pendingUpdateCheck = undefined;
+    }
+  })();
+  return pendingUpdateCheck;
+}
+
+async function openDesktopUpdate(version: string) {
+  if (!verifiedUpdate || verifiedUpdate.version !== version) return false;
+  try {
+    await shell.openExternal(verifiedUpdate.url);
+    return true;
+  } catch (error) {
+    console.error("CatChat Desktop could not open the update in the browser", error);
+    return false;
+  }
+}
+
+async function showDesktopUpdate() {
+  const ok = await checkForDesktopUpdate();
+  const available = updateOffer(verifiedUpdate);
+  const options: Electron.MessageBoxOptions = {
+    type: "info",
+    message: available ? `CatChat Desktop ${available.version} is available.`
+      : ok ? "CatChat Desktop is up to date." : "CatChat Desktop could not verify an update. Try again later.",
+    buttons: available ? [available.label, "Later"] : ["OK"],
+    cancelId: available ? 1 : 0,
+  };
+  const win = BrowserWindow.getFocusedWindow();
+  const answer = await (win ? dialog.showMessageBox(win, options) : dialog.showMessageBox(options));
+  if (available && answer.response === 0) await openDesktopUpdate(available.version);
+}
+
+ipcMain.handle("get-desktop-update", (event) => ctxOf(event) && updateOffer(verifiedUpdate));
+ipcMain.handle("open-desktop-update", (event, version: string) => ctxOf(event) ? openDesktopUpdate(version) : false);
 
 // ---- changed files ----
 
@@ -1761,6 +1818,7 @@ async function buildMenu() {
         { label: "What CatChat Desktop Can Do", click: act("help") },
         { label: "Send Feedback...", click: act("feedback") },
         { label: "Diagnostics", click: act("diagnostics") },
+        ...(UPDATE_FEED_URL && UPDATE_PUBLIC_KEY ? [{ label: "Check for Updates…", click: () => void showDesktopUpdate() }] : []),
         { label: "CatChat Desktop Website", click: () => shell.openExternal(SITE) },
       ],
     },
@@ -1964,6 +2022,10 @@ app.whenReady().then(async () => {
   const first = (await startWindows()).map((w) => createWindow(w.project, { bounds: w.bounds }))[0];
   buildMenu();
   if (SNAPSHOT) snapshot(first.win);
+  else if (UPDATE_FEED_URL && UPDATE_PUBLIC_KEY) {
+    void checkForDesktopUpdate();
+    setInterval(() => void checkForDesktopUpdate(), DAY).unref();
+  }
 });
 
 async function snapshot(win: BrowserWindow) {

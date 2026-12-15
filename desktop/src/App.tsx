@@ -345,6 +345,15 @@ export function App() {
     window.addEventListener("offline", down);
     return () => { window.removeEventListener("online", up); window.removeEventListener("offline", down); };
   }, []);
+  const [desktopUpdate, setDesktopUpdate] = useState<DesktopUpdateOffer>();
+  const [updateDismissed, setUpdateDismissed] = useState<string>();
+  useEffect(() => {
+    let current = true;
+    let changed = false;
+    const off = api.onDesktopUpdate((offer) => { changed = true; setDesktopUpdate(offer); });
+    void api.getDesktopUpdate().then((offer) => { if (current && !changed) setDesktopUpdate(offer); });
+    return () => { current = false; off(); };
+  }, []);
   const [info, setInfo] = useState<AppInfo>({ project: "" });
   const [model, setModel] = useState<Model | undefined>(undefined);
   const [log, setLog] = useState("");
@@ -875,6 +884,16 @@ export function App() {
         <span className="pathbar-label conversation-label">Conversation:</span>
         <ConversationMenu project={info.project} busy={state.busy} tick={state.items.length} onNew={newChat} onOpen={openSession} />
       </div>}
+
+      {desktopUpdate && desktopUpdate.version !== updateDismissed && (
+        <div className="banner">
+          <span role="status">CatChat Desktop {desktopUpdate.version} is available.</span>
+          <button onClick={async () => {
+            if (!await api.openDesktopUpdate(desktopUpdate.version)) local((s) => notice(s, "error", "CatChat Desktop could not open the download."));
+          }}>{desktopUpdate.label}</button>
+          <button onClick={() => setUpdateDismissed(desktopUpdate.version)}>Later</button>
+        </div>
+      )}
 
       {agentDown ? (
         <div className="banner" role="alert">

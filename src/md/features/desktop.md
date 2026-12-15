@@ -201,3 +201,7 @@ A desktop app (like Claude Desktop) for students who do not use the command line
 - App errors: `uncaughtException` and `unhandledRejection` in main.ts, and `error` and `unhandledrejection` in the window, show a notice with "Report this error". The same error again within 10 seconds gets no new notice. With the main.ts handlers, Electron does not show its own error dialog.
 - A render error shows the error screen with "Report this error" and "Reload".
 - Nothing opens and nothing is sent automatically.
+
+## Desktop updates
+
+When a release feed is configured, Desktop checks after startup and every 24 hours. **Help → Check for Updates** also checks on demand. Desktop verifies the release signature, size, and SHA-256 before showing an update notice. **Open download in browser** opens the release artifact for normal installation. **Later** dismisses the notice for that version in the current window. The update check runs independently of the chat.

@@ -91,4 +91,7 @@ contextBridge.exposeInMainWorld("catchat", {
   // The application menu: the renderer sends its state, and gets the menu actions.
   menuState: (st) => ipcRenderer.send("menu-state", st),
   onMenu: on("menu"),
+  getDesktopUpdate: () => ipcRenderer.invoke("get-desktop-update"),
+  openDesktopUpdate: (version) => ipcRenderer.invoke("open-desktop-update", version),
+  onDesktopUpdate: on("desktop-update"),
 });

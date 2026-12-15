@@ -14,7 +14,8 @@
     "typecheck": "tsc -p .",
     "build": "vite build",
     "dist:mac": "node build.ts mac",
-    "dist:win": "node build.ts win"
+    "dist:win": "node build.ts win",
+    "sign:update": "node sign-update.ts"
   },
   "build": {
     "appId": "edu.montana.catchat.desktop",
@@ -30,6 +31,8 @@
       "redact.ts",
       "project-files.ts",
       "webapp.ts",
+      "update.ts",
+      "update-config.ts",
       "dist/**",
       "build/icon.png",
       "package.json"

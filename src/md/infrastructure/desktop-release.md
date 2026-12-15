@@ -73,12 +73,38 @@ There is no release host yet. See src/md/plans/desktop-update.md.
 1. Put the installers in the agreed place.
 2. Record the version, the commit, and the date in `CHANGELOG.md`.
 
+## Publish a Desktop update feed
+
+1. Set the UIT-managed HTTPS feed URL and the Ed25519 public key (SPKI PEM) in `desktop/update-config.ts` before building a feed-enabled app. Leave both empty to ship without update checks.
+2. Use immutable, versioned artifact paths on the same HTTPS origin as `latest.json`. Serve each final URL directly with HTTP 200 and identity encoding. On macOS use the DMG for the browser install flow. On Windows use the per-user NSIS installer. Add only targets you built and tested.
+3. Write a release spec with `version`, `feedUrl`, and an `artifacts` object keyed by platform and architecture. Use paths relative to the release spec for local files.
+
+   ```json
+   {
+     "version": "1.2.0",
+     "feedUrl": "https://updates.example.org/catchat/latest.json",
+     "artifacts": {
+       "darwin-arm64": {
+         "file": "CatChat-1.2.0-arm64.dmg",
+         "url": "https://updates.example.org/catchat/1.2.0/CatChat-arm64.dmg"
+       },
+       "win32-x64": {
+         "file": "CatChat-Setup-1.2.0.exe",
+         "url": "https://updates.example.org/catchat/1.2.0/CatChat-Setup.exe"
+       }
+     }
+   }
+   ```
+
+4. Supply the Ed25519 private key as a PKCS#8 PEM through the CI secret `CATCHAT_UPDATE_SIGNING_KEY`. From `desktop/`, run `npm run sign:update -- /path/to/release-spec.json /path/to/latest.json`. The script creates a new manifest and refuses to overwrite an existing one.
+5. Publish the artifacts first and the generated manifest last. On a build with the pinned public key, verify that **Help → Check for Updates** offers the download only when it verifies. The browser download and operating-system install checks run through their normal paths.
+
 ## Signing
 
 Without signing:
 
 - macOS blocks the app until the user right-clicks the app and clicks Open.
 - Windows SmartScreen shows a warning.
-- Automatic updates cannot work.
+- CatChat’s custom feed can still announce a verified release. The browser and operating system handle installation.
 
 To sign, set the variables in the comment at the top of `desktop/build.ts` before the build. MSU must supply an Apple Developer ID certificate and a Windows signing method. See src/md/plans/desktop-update.md.
