@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 // @ts-ignore: plain JavaScript module of the desktop app
-import { closeDialog, explainError, initialState, itemsFromMessages, plain, reduce, toolSummary, widgetAnswer } from "../desktop/src/chat.ts";
+import { closeDialog, explainError, initialState, itemsFromMessages, KEY_ERROR, keyRejected, plain, reduce, toolSummary, widgetAnswer } from "../desktop/src/chat.ts";
 
 const run = (records: any[], state: any = initialState) => records.reduce(reduce, state);
 
@@ -164,4 +164,12 @@ test("a retried error is not final; Stop makes it final again", () => {
   const stopped = reduce(s, { type: "agent_settled", aborted: true });
   assert.equal(stopped.items[0].error, "503");
   assert.equal(stopped.items[0].retry, undefined);
+});
+
+test("a refused key (401): the error says to sign in again, and App shows the Sign In banner", () => {
+  const msg = { role: "assistant", content: [], stopReason: "error", errorMessage: '401 {"detail":"Missing or invalid API key"}', timestamp: 1 };
+  const [item] = itemsFromMessages([msg] as never) as { error?: string }[];
+  assert.equal(item.error, KEY_ERROR);
+  assert.equal(keyRejected("503 Service Unavailable"), false);
+  assert.equal(explainError("401 Unauthorized"), KEY_ERROR);
 });

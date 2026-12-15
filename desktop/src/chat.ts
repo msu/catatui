@@ -70,9 +70,15 @@ function replaceAt(items: Item[], i: number, item: Item): Item[] {
   return next;
 }
 
+// CatChat refused the key (HTTP 401): an old key after the move to MindRouter (2026-12-21), or a revoked key.
+// The same test as keyRejected in src/catchat/answer-room.ts. App.tsx then shows a "Sign In" banner.
+export const KEY_ERROR = "Your CatChat key does not work. Sign in again.";
+export const keyRejected = (error: string | undefined) => /\b401\b|Authentication Error|invalid api key|missing api key|token_not_found/i.test(error ?? "");
+
 // The error text of a finished assistant message, or undefined if it has no error.
 function assistantError(message: Message): string | undefined {
   if (message.stopReason === "error") {
+    if (keyRejected(message.errorMessage)) return KEY_ERROR;
     return message.errorMessage ?? "The model returned an error.";
   }
   if (message.stopReason === "aborted") {
@@ -382,8 +388,7 @@ const EXPLAIN: [RegExp, string][] = [
     "CatChat has too many requests now. Wait one minute, then try again."],
   [/\b(502|503|504)\b|bad gateway|service unavailable|gateway time-?out|overloaded/i,
     "The CatChat model server is busy or down. Wait one minute, then try again, or select a different model."],
-  [/\b401\b|Authentication Error|invalid api key|token_not_found/i,
-    "Your CatChat sign-in is not valid. Sign out, then sign in again."],
+  [/\b401\b|Authentication Error|invalid api key|missing api key|token_not_found/i, KEY_ERROR],
   [/fetch failed|ECONNRESET|ECONNREFUSED|ENOTFOUND|ETIMEDOUT|network|socket hang up/i,
     "CatChat Desktop cannot connect to CatChat. Check your internet connection (and the MSU VPN, if you use it), then try again."],
   [/idle timeout|timed out|timeout/i,

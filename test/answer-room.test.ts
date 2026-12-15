@@ -130,3 +130,10 @@ test("pickModelId: the first choice that CatChat has, else the first choice", as
   assert.equal(pickModelId(["Qwen3.8-27B", "gemma4-31B-it"], FAST_MODELS), "gemma4-31B-it");
   assert.equal(pickModelId([], FAST_MODELS), "gemma-newest");
 });
+
+test("endText: a refused key (401, LiteLLM or MindRouter) tells the student to sign in again", async () => {
+  const { endText, KEY_TEXT } = await import("../src/catchat/answer-room.ts");
+  assert.equal(endText({ stopReason: "error", errorMessage: '401 {"detail":"Invalid API key"}' }), KEY_TEXT);
+  assert.equal(endText({ stopReason: "error", errorMessage: "401 Authentication Error, Invalid proxy server token passed." }), KEY_TEXT);
+  assert.equal(endText({ stopReason: "error", errorMessage: "503 No healthy backends available for this model" }), undefined);
+});

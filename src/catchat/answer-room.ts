@@ -30,11 +30,17 @@ export function lengthStopText(outputTokens: number | undefined): string {
 
 export const NO_ANSWER_TEXT = "The model gave no answer. Send your message again, or select a different model.";
 
-interface Last { stopReason?: string; usage?: { output?: number }; content?: { type: string; text?: string }[] }
+interface Last { stopReason?: string; errorMessage?: string; usage?: { output?: number }; content?: { type: string; text?: string }[] }
+
+// CatChat refused the key (HTTP 401): an old key after the move to MindRouter (2026-12-21), or a revoked key.
+// The OpenAI client puts the status first ("401 ..."). desktop/src/chat.ts has the same test.
+export const KEY_TEXT = "Your CatChat key does not work. Sign in again: press Enter to run /catchat login.";
+export const keyRejected = (error: string | undefined) => /\b401\b|Authentication Error|invalid api key|missing api key|token_not_found/i.test(error ?? "");
 
 // The error for the last answer of a run that is done. undefined: no error.
 export function endText(m: Last | undefined): string | undefined {
   if (!m) return undefined;
+  if (m.stopReason === "error" && keyRejected(m.errorMessage)) return KEY_TEXT;
   if (m.stopReason === "length") return lengthStopText(m.usage?.output);
   const content = m.content ?? [];
   const answered = content.some((c) => (c.type === "text" && (c.text ?? "").trim()) || c.type === "toolCall");
@@ -54,5 +60,6 @@ export function registerAnswerRoom(pi: ExtensionAPI) {
     const text = event.aborted ? undefined : endText(last);
     last = undefined;
     if (text) ctx.ui.notify(text, "error");
+    if (text === KEY_TEXT && ctx.hasUI) ctx.ui.setEditorText("/catchat login");
   });
 }

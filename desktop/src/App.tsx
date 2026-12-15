@@ -5,7 +5,7 @@ import logo from "./logo.png";
 import { FileIcon, FolderIcon } from "./icons.tsx";
 import { PlanCard, Widget } from "./widgets.tsx";
 import { isLocalUrl } from "../webapp.ts";
-import { closeDialog, EDITOR_PREFIX, explainError, initialState, itemsFromMessages, notice, plain, reduce, resultText, toolSummary, WIDGET_PREFIX, widgetAnswer, type ChatState, type Compacting, type Item as ChatItem } from "./chat.ts";
+import { closeDialog, EDITOR_PREFIX, explainError, initialState, KEY_ERROR, keyRejected, itemsFromMessages, notice, plain, reduce, resultText, toolSummary, WIDGET_PREFIX, widgetAnswer, type ChatState, type Compacting, type Item as ChatItem } from "./chat.ts";
 import { editors, isEditable, TextEditor, type EditSpec } from "./editor.tsx";
 import type { PlanSpec, WidgetSpec } from "./widgets.tsx";
 import { announce, ErrorText, fieldError, tabKeys, useModal } from "./a11y.tsx";
@@ -323,6 +323,8 @@ export function App() {
   const [state, dispatch] = useReducer(reducer, initialState);
   // "loading", "signin", or "chat"
   const [phase, setPhase] = useState("loading");
+  // CatChat refused the key (401) in this window. The banner asks the student to sign in again.
+  const [keyFailed, setKeyFailed] = useState(false);
   const [info, setInfo] = useState<AppInfo>({ project: "" });
   const [model, setModel] = useState<Model | undefined>(undefined);
   const [log, setLog] = useState("");
@@ -342,7 +344,10 @@ export function App() {
         const now = Date.now();
         if (rec.type === "agent_start") activity.since = now;
         activity.last = now;
-        if (rec.type === "message_end" && rec.message?.stopReason === "error") noteError(`Model error: ${rec.message.errorMessage ?? "(no text)"}`);
+        if (rec.type === "message_end" && rec.message?.stopReason === "error") {
+          noteError(`Model error: ${rec.message.errorMessage ?? "(no text)"}`);
+          if (keyRejected(rec.message.errorMessage)) setKeyFailed(true);
+        }
         if (rec.type === "extension_error") noteError(`Extension error (${rec.event}): ${rec.error}`);
         sayEvent(rec);
         dispatch({ type: "event", rec });
@@ -829,7 +834,12 @@ export function App() {
         <ConversationMenu project={info.project} busy={state.busy} tick={state.items.length} onNew={newChat} onOpen={openSession} />
       </div>}
 
-      {info.expiryDays !== undefined && (
+      {keyFailed ? (
+        <div className="banner" role="alert">
+          {KEY_ERROR}
+          <button onClick={() => { setKeyFailed(false); setPhase("signin"); }}>Sign In</button>
+        </div>
+      ) : info.expiryDays !== undefined && (
         <div className="banner">
           Your CatChat key expires in {info.expiryDays} day{info.expiryDays === 1 ? "" : "s"}.
           <button onClick={() => setPhase("signin")}>Get a new key</button>
