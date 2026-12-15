@@ -9,8 +9,8 @@ Line numbers in the findings are from before the fixes.
 
 | Status | Count |
 |--------|-------|
-| Fixed | 43 |
-| Partly fixed (the rest needs a decision) | 3 (m10, m19, m23) |
+| Fixed | 46 |
+| Partly fixed (the rest needs a decision) | 0 |
 | Not fixed | 0 |
 
 ## Visible changes for the human to confirm
@@ -26,12 +26,13 @@ Line numbers in the findings are from before the fixes.
 9. Suggestion text and queued messages are a little darker; a new file on the current row is a little darker green (m2).
 10. Diagnostics: "Error:", "Check:", "Slow:" before the result (m17). The audit card Fix button is beside the row (m18).
 11. While the agent works, Conversation, Session, and Undo look disabled but keep the focus (m10).
+12. Tree: a "..." on the hovered, focused, or selected row opens the tree menu (M15). The tree menu has "Move to..." with a folder dialog (m19).
+13. The .65rem to .72rem labels are .75rem (m23).
+14. While the agent works, the advising and class task buttons look disabled, keep the focus, and a note at the top of the panel says why (m10).
 
 ## Decisions that are open
 
-- M15: a visible "..." menu button on the focused tree row (Shift+F10 and the Menu key work now).
-- m19: "Move to..." in the tree menu, with a folder dialog.
-- m23: larger text for the .65rem to .7rem labels.
+None. The human approved M15, m19, m23, and the rest of m10 (2026-12-14, card-28).
 
 Target: WCAG 2.1 AA. Source: desktop/src/App.tsx, widgets.tsx, editor.tsx, icons.tsx, main.tsx, styles.css, index.html, and the window, menu, and dialog parts of main.ts.
 Method: code reading only. No runtime test. Items that need a runtime test are in "Needs a manual test" at the end.
@@ -161,7 +162,7 @@ Paths below are relative to desktop/. "App" = src/App.tsx, "css" = src/styles.cs
 - Where: App:1029-1046, 1129-1146, 1185
 - What: "Add to Chat", "New", "Launch", "Audit accessibility", "Roll Back", "Open in Terminal", and "Copy path" are only in the native context menu, opened by `onContextMenu`. The tree key handler (App:1093-1120) has no ContextMenu or Shift+F10 key. On macOS there is no keyboard key that fires `contextmenu` without VoiceOver.
 - Fix: In `onTreeKeys`, open the menu on "ContextMenu" and Shift+F10, and add a visible "..." button on the focused row. Pass the row position to `Menu.popup` so the menu opens at the row.
-- Status: Fixed (keyboard). Shift+F10 and the Menu key open the tree menu at the row (main.ts multiplies the row position by the zoom). A guard stops a second menu from the native `contextmenu` event. Not added: a visible "..." button on the focused row; it is a visible design change. Decide if it is necessary.
+- Status: Fixed (keyboard). Shift+F10 and the Menu key open the tree menu at the row (main.ts multiplies the row position by the zoom). A guard stops a second menu from the native `contextmenu` event. A "..." on the hovered, focused, or selected row opens the same menu under the dots (card-28). It is a span in the row button (a button cannot contain a button), so it is mouse only; the rows have `aria-keyshortcuts="Shift+F10"`.
 
 ### M16. Many text fields have only a placeholder as a label
 - WCAG: 3.3.2 Labels or Instructions, 1.3.1 Info and Relationships
@@ -281,7 +282,7 @@ Paths below are relative to desktop/. "App" = src/App.tsx, "css" = src/styles.cs
 - Where: css:706-707 (`[data-tip]:hover::after`); App:1468, 2137, 3641-3642 (titles on buttons that are disabled)
 - What: The `data-tip` tooltip shows on `:hover` only, not on `:focus-visible`. Disabled buttons cannot get focus, so "Wait until the agent is done" and "Nothing to undo yet" are mouse-only.
 - Fix: Add `[data-tip]:focus-visible::after`. Put the reason for a disabled state in visible text or use `aria-disabled` so the button stays focusable.
-- Status: Partly fixed. `[data-tip]` tooltips show on `:focus-visible`. Conversation, Session, and Undo use `aria-disabled` (not `disabled`) while busy, so they keep the focus and a screen reader says the reason (title). The advising and class task buttons still use `disabled` with a title.
+- Status: Fixed. `[data-tip]` tooltips show on `:focus-visible`. Conversation, Session, and Undo use `aria-disabled` (not `disabled`) while busy, so they keep the focus and a screen reader says the reason (title). The advising and class task buttons (and "All classes") use `aria-disabled` while busy, and `aria-describedby` points to a visible note at the top of the panel ("Wait until the agent is done.", `BusyNote`) (card-28).
 
 ### m11. Dropdown menus close when the pointer leaves them
 - WCAG: related to 1.4.13 (best practice for magnifier users)
@@ -341,7 +342,7 @@ Paths below are relative to desktop/. "App" = src/App.tsx, "css" = src/styles.cs
 - Where: App:967-992 and 1144 (move a file to a folder by drag), 1185 (import from Finder by drop), 3025-3031 (remove selected text from the chat by right click)
 - What: There is no keyboard way to move a file to another folder or to remove a selected text. The student can ask the agent, but the UI has no keyboard path.
 - Fix: Add "Move to..." in the tree menu, and a keyboard command for "Remove selected text".
-- Status: Partly fixed. Shift+F10 and the Menu key open the chat selection menu (Copy, Remove). Not fixed: "Move to..." in the tree menu. It is a new visible menu item and a folder dialog, so it needs a decision.
+- Status: Fixed. Shift+F10 and the Menu key open the chat selection menu (Copy, Remove). The tree menu has "Move to..." (card-28): a native folder dialog (main.ts `pick-move-folder`) that starts in the folder of the item. A folder outside the project gives an error. The move uses the same code as drag and drop (`moveItem`), so the agent gets a note.
 
 ### m20. Excel view: cell selection by click only; scroll region has no name
 - WCAG: 2.1.1 Keyboard, 4.1.2
@@ -365,7 +366,7 @@ Paths below are relative to desktop/. "App" = src/App.tsx, "css" = src/styles.cs
 - WCAG: no AA failure (readability note)
 - Where: css:366 (file card preview .55rem = 8.8 px), 1090 (.65rem), 673 and 800 (.65rem to .7rem)
 - Fix: Keep labels at .75rem or more. The file card preview is a thumbnail; mark it `aria-hidden` if it is only decoration.
-- Status: Partly fixed. The file card preview text is `aria-hidden` (a thumbnail). Not fixed: the .65rem to .7rem labels; a larger size is a visible design change, and it is not an AA failure.
+- Status: Fixed. The file card preview text is `aria-hidden` (a thumbnail). The .65rem, .7rem, and .72rem labels (badges, menu heads, key hints, tooltips) are .75rem (card-28).
 
 ## Things that pass in the code (no finding)
 

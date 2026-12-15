@@ -53,6 +53,7 @@ interface CatChatBridge {
   makeFolder(parent: string, name: string): Promise<any>;
   newFile(dir: string, name: string, kind: string): Promise<any>;
   moveFile(from: string, toDir: string): Promise<any>;
+  pickMoveFolder(from: string): Promise<{ dir?: string; cancelled?: boolean; error?: string }>;
   // changed files
   changedFiles(): Promise<any>;
   fileTree(): Promise<any>;

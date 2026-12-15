@@ -56,6 +56,7 @@ contextBridge.exposeInMainWorld("catchat", {
   makeFolder: (parent, name) => ipcRenderer.invoke("make-folder", parent, name),
   newFile: (dir, name, kind) => ipcRenderer.invoke("file-new", dir, name, kind),
   moveFile: (from, toDir) => ipcRenderer.invoke("file-move", from, toDir),
+  pickMoveFolder: (from) => ipcRenderer.invoke("pick-move-folder", from),
   // changed files
   changedFiles: () => ipcRenderer.invoke("changed-files"),
   fileTree: () => ipcRenderer.invoke("file-tree"),

@@ -362,7 +362,12 @@ ipcMain.handle("file-menu", (e, path: string, opts?: FileMenuOptions) => new Pro
       ...(opts?.canRollback ? [{ label: "Roll Back to Last Commit...", click: async () => { if (await rollBack(c, rel)) toRenderer(c, "files-changed"); } }] : []),
       { type: "separator" as const },
     ]),
-    ...(rel ? [{ label: `Move to ${process.platform === "win32" ? "Recycle Bin" : "Trash"}...`, click: () => { picked = "trash"; } }, { type: "separator" as const }] : []),
+    ...(rel ? [
+      // The keyboard way to move an item to another folder (drag and drop in the tree is the mouse way).
+      { label: "Move to...", click: () => { picked = "move"; } },
+      { label: `Move to ${process.platform === "win32" ? "Recycle Bin" : "Trash"}...`, click: () => { picked = "trash"; } },
+      { type: "separator" as const },
+    ] : []),
     { label: reveal, click: () => shell.showItemInFolder(full) },
     { label: "Open in Terminal", click: () => openTerminal(dir) },
     { type: "separator" as const },
@@ -428,6 +433,22 @@ ipcMain.handle("file-new", async (e, dirPath: string | undefined, name: string, 
 
 // Drag and drop in the tree: move a file or a folder into a folder of the project ("" is the project folder).
 // It does not replace an item, and it does not move a folder into itself.
+// "Move to..." in the tree menu: a folder dialog in the project. The folder relative to the project ("" is the
+// project folder), or undefined if the student cancels. A folder outside the project gives an error.
+ipcMain.handle("pick-move-folder", async (e, from: string) => {
+  const c = ctxOf(e);
+  if (!c?.project) return { error: "No project is open." };
+  const r = await dialog.showOpenDialog(c.win, {
+    title: `Move ${basename(String(from ?? ""))} to`, message: `Pick the folder for ${basename(String(from ?? ""))}.`, buttonLabel: "Move Here",
+    defaultPath: dirname(resolve(c.project, String(from ?? ""))), properties: ["openDirectory", "createDirectory"],
+  });
+  if (r.canceled || !r.filePaths[0]) return { cancelled: true };
+  const realOf = (p: string) => { try { return realpathSync(p); } catch { return p; } };
+  const rel = relative(realOf(c.project), realOf(r.filePaths[0]));
+  if (rel.startsWith("..") || isAbsolute(rel)) return { error: "Pick a folder in the project." };
+  return { dir: rel.split(sep).join("/") };
+});
+
 ipcMain.handle("file-move", (e, from: string | undefined, toDir: string | undefined) => {
   const project = ctxOf(e)?.project;
   if (!project) return { error: "No project is open." };

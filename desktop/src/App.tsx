@@ -843,7 +843,7 @@ export function App() {
         )}
         {info.chat ? null : showTree
           ? <FileTree tree={tree} selected={selectedFile} onEscape={focusComposer} onSelect={selectFile} onOpen={(p) => openSide({ type: "file", path: p })} onAdd={askAboutFile} onTrash={trashItem} onDiff={showChanges} onRefresh={() => setTreeTick((t) => t + 1)} onCollapse={() => setShowTree(false)}
-            onPin={(p) => openSide({ type: "file", path: p })} onPreview={previewFile} onMove={moveItem} onImport={importItems} reveal={reveal} />
+            onPin={(p) => openSide({ type: "file", path: p })} onPreview={previewFile} onMove={moveItem} onImport={importItems} onError={(m) => local((s) => notice(s, "error", m))} reveal={reveal} />
           : <button className="tree-strip" onClick={() => setShowTree(true)} title="Show the files" aria-label="Show the files">»</button>}
         <div className={`main-col ${dropping ? "dropping" : ""}`}
           onDragOver={(e) => { e.preventDefault(); if (!dropping) setDropping(true); }}
@@ -1038,8 +1038,9 @@ interface FileTreeProps {
   onSelect: (p: string) => void; onOpen: (p: string) => void; onAdd: (p: string) => void; onTrash: (p: string) => unknown;
   onDiff: (p: string) => void; onRefresh: () => void; onCollapse: () => void; onEscape: () => void; onPin: (p: string) => void;
   onPreview: (p: string) => unknown; onMove: (from: string, toDir: string) => unknown; onImport: (paths: string[], toDir: string) => unknown;
+  onError: (message: string) => unknown;
 }
-function FileTree({ tree, selected, onSelect, onOpen, onAdd, onTrash, onDiff, onRefresh, onCollapse, onEscape, onPin, onPreview, onMove, onImport, reveal }: FileTreeProps) {
+function FileTree({ tree, selected, onSelect, onOpen, onAdd, onTrash, onDiff, onRefresh, onCollapse, onEscape, onPin, onPreview, onMove, onImport, onError, reveal }: FileTreeProps) {
   const [changedOnly, setChangedOnly] = useState(false);
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(() => new Set<string>());
@@ -1065,6 +1066,11 @@ function FileTree({ tree, selected, onSelect, onOpen, onAdd, onTrash, onDiff, on
     const picked = await api.fileMenu(p, { folder, git: !!tree.git, hasChanges, canAudit: canAudit && p !== "", canDiff: !folder && isText && (m === "M" || m === "R"), canRollback: !folder && !!m, canLaunch: !folder && !!actions?.canLaunch(p), ...at });
     if (picked === "add") onAdd(p);
     if (picked === "trash") onTrash(p);
+    if (picked === "move") {
+      const r = await api.pickMoveFolder(p);
+      if (r.error) onError(r.error);
+      else if (r.dir !== undefined) onMove(p, r.dir);
+    }
     if (picked === "git-init") initGit();
     if (picked === "commit") setCommitting(true);
     if (picked === "diff") onDiff(p);
@@ -1170,6 +1176,15 @@ function FileTree({ tree, selected, onSelect, onOpen, onAdd, onTrash, onDiff, on
     e.preventDefault();
     if (!fromKey()) menu(p, folder);
   };
+  // The "..." on the hovered or focused row (M15): the same menu, under the dots. Not a separate button (the row is a
+  // button). The keyboard uses Shift+F10 or the Menu key (aria-keyshortcuts on the row).
+  const moreDots = (p: string, folder: boolean) => (
+    <span className="tree-more" aria-hidden="true" title="More actions (Shift+F10)"
+      onClick={(e) => { e.stopPropagation(); e.preventDefault(); const r = e.currentTarget.getBoundingClientRect(); menu(p, folder, { x: Math.round(r.left), y: Math.round(r.bottom) }); }}
+      onDoubleClick={(e) => e.stopPropagation()}>
+      <svg viewBox="0 0 20 20"><circle cx="4.5" cy="10" r="1.6" /><circle cx="10" cy="10" r="1.6" /><circle cx="15.5" cy="10" r="1.6" /></svg>
+    </span>
+  );
 
   // The rows are tree items (role="treeitem") with a level and a position, so a screen reader knows the tree.
   // The git status is a letter after the name (M, A, D, R, U) and words for the screen reader, not only a color.
@@ -1186,12 +1201,13 @@ function FileTree({ tree, selected, onSelect, onOpen, onAdd, onTrash, onDiff, on
           return (
             <div key={dir} role="none">
               <button className={`tree-row dir ${dropDir === dir.slice(0, -1) ? "drop" : ""}`} data-dir={dir} style={{ paddingLeft: `${0.4 + depth * 1.1}rem` }} onClick={() => toggle(dir)}
-                role="treeitem" aria-expanded={isOpen} aria-level={depth + 1} aria-setsize={size} aria-posinset={i + 1} tabIndex={dir === tabKey ? 0 : -1}
+                role="treeitem" aria-keyshortcuts="Shift+F10" aria-expanded={isOpen} aria-level={depth + 1} aria-setsize={size} aria-posinset={i + 1} tabIndex={dir === tabKey ? 0 : -1}
                 onContextMenu={(e) => onRowMenu(e, dir.slice(0, -1), true)} {...dragProps(dir.slice(0, -1))} {...dropProps(dir.slice(0, -1))}>
                 <span className="tree-caret" aria-hidden="true">{isOpen ? "▾" : "▸"}</span>
                 <FolderIcon open={isOpen} />
                 <span className={`tree-name ${changed ? "git-M" : ""}`}>{name}</span>
                 {changed && <><span className="tree-status git-M" aria-hidden="true">&bull;</span><span className="sr-only">, has changes</span></>}
+                {moreDots(dir.slice(0, -1), true)}
               </button>
               {isOpen && <div role="group">{renderNode(node.dirs.get(name)!, dir, depth + 1)}</div>}
             </div>
@@ -1201,7 +1217,7 @@ function FileTree({ tree, selected, onSelect, onOpen, onAdd, onTrash, onDiff, on
           const m = mark(p);
           return (
             <button key={p} data-path={p} className={`tree-row ${p === selected ? "current" : ""} ${p === flash ? "flash" : ""}`} style={{ paddingLeft: `${1.4 + depth * 1.1}rem` }}
-              role="treeitem" aria-selected={p === selected} aria-level={depth + 1} aria-setsize={size} aria-posinset={dirNames.length + j + 1} tabIndex={p === tabKey ? 0 : -1}
+              role="treeitem" aria-keyshortcuts="Shift+F10" aria-selected={p === selected} aria-level={depth + 1} aria-setsize={size} aria-posinset={dirNames.length + j + 1} tabIndex={p === tabKey ? 0 : -1}
               title={`${p}\nDouble-click to open the file in CatChat Desktop. Drag it into the chat to add it to the chat.`}
               draggable onDragStart={(e) => { e.dataTransfer.setData("text/x-catchat-path", p); e.dataTransfer.setData(TREE_MOVE_TYPE, p); e.dataTransfer.effectAllowed = "copyMove"; }}
               {...dropProps(prefix.replace(/\/$/, ""))}
@@ -1209,6 +1225,7 @@ function FileTree({ tree, selected, onSelect, onOpen, onAdd, onTrash, onDiff, on
               <FileIcon name={p.slice(prefix.length)} />
               <span className={`tree-name ${m ? gitClass(m) : ""}`} title={m ? STATUS_NAMES[m] ?? m : undefined}>{p.slice(prefix.length)}</span>
               {m && <><span className={`tree-status ${gitClass(m)}`} aria-hidden="true">{STATUS_LETTERS[m] ?? m}</span><span className="sr-only">, {(STATUS_NAMES[m] ?? m).split(",")[0].toLowerCase()}</span></>}
+              {moreDots(p, false)}
             </button>
           );
         })}
@@ -2048,9 +2065,10 @@ function ClassesPanel({ kind, busy, onAsk, onClass, onOpenProject, onLink, tick 
   const tasks = kind === "class" ? CLASS_TASKS : CLASSES_TASKS;
   return (
     <aside className="tree advising-tasks classes-panel" aria-label="Classes">
+      <BusyNote id="classes-busy" busy={busy} text="Wait until the agent is done." />
       {kind === "class" && me ? (
         <div className="class-card current">
-          <button className="link-btn" onClick={() => onClass()} disabled={busy}>&larr; All classes</button>
+          <button className="link-btn" onClick={() => { if (!busy) onClass(); }} {...busyProps(busy, "classes-busy")}>&larr; All classes</button>
           <div className="class-code">{me.code}</div>
           <div className="class-title">{me.title}</div>
           <div className="class-meta">{me.instructor}<br />{me.meets} {"\u00b7"} {me.room}</div>
@@ -2061,7 +2079,7 @@ function ClassesPanel({ kind, busy, onAsk, onClass, onOpenProject, onLink, tick 
           <div className="tree-head"><span className="small muted">My classes {"\u00b7"} {data.term.name}</span></div>
           <div className="class-list">
             {data.classes.map((c) => (
-              <button key={c.code} className="class-card" disabled={busy} onClick={() => onClass(c.code)} title={`Open the ${c.code} chat`}>
+              <button key={c.code} className="class-card" {...busyProps(busy, "classes-busy")} onClick={() => { if (!busy) onClass(c.code); }} title={`Open the ${c.code} chat`}>
                 <span className="class-row"><span className="class-code">{c.code}</span><span className="class-letter">{c.letter}</span></span>
                 <span className="class-title">{c.title}</span>
                 {c.next && <span className={`class-next ${c.next.in_days < 0 ? "late" : c.next.in_days <= 2 ? "soon" : ""}`}>{c.next.name} {"\u00b7"} {dueText(c.next.in_days)}</span>}
@@ -2073,7 +2091,7 @@ function ClassesPanel({ kind, busy, onAsk, onClass, onOpenProject, onLink, tick 
       <div className="tree-head"><span className="small muted">Tasks</span></div>
       <div className="tree-body">
         {tasks.map(([title, q]) => (
-          <button key={title} className="advising-task" disabled={busy} onClick={() => onAsk(q)} title={busy ? "Wait until the agent is done" : q}>
+          <button key={title} className="advising-task" {...busyProps(busy, "classes-busy")} onClick={() => { if (!busy) onAsk(q); }} title={q}>
             <strong>{title}</strong>
             <span>{q}</span>
           </button>
@@ -2144,14 +2162,22 @@ const ADVISING_EXAMPLES = [
   ["Send my plan", "Send my plan for next semester to my advisor for approval."],
 ];
 
+// A button that waits for the agent: aria-disabled (not disabled), so it keeps the focus, and the visible reason
+// (BusyNote) is its description for a screen reader.
+const busyProps = (busy: boolean, noteId: string) => ({ "aria-disabled": busy, "aria-describedby": busy ? noteId : undefined });
+function BusyNote({ id, busy, text }: { id: string; busy: boolean; text: string }) {
+  return busy ? <p id={id} className="busy-note">{text}</p> : null;
+}
+
 // The left panel of the advising view: the advising tasks. A click sends the task. It is always there.
 function AdvisingTasks({ busy, onAsk }: { busy: boolean; onAsk: (q: string) => unknown }) {
   return (
     <aside className="tree advising-tasks" aria-label="Advising tasks">
       <div className="tree-head"><span className="small muted">Advising tasks</span></div>
+      <BusyNote id="advising-busy" busy={busy} text="Wait until the advisor is done." />
       <div className="tree-body">
         {ADVISING_EXAMPLES.map(([title, q]) => (
-          <button key={title} className="advising-task" disabled={busy} onClick={() => onAsk(q)} title={busy ? "Wait until the advisor is done" : q}>
+          <button key={title} className="advising-task" {...busyProps(busy, "advising-busy")} onClick={() => { if (!busy) onAsk(q); }} title={q}>
             <strong>{title}</strong>
             <span>{q}</span>
           </button>
