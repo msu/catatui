@@ -85,3 +85,9 @@ test("judgeState: no comments, and a newline cannot start a new line of the inpu
   assert.equal(state.includes("reply allow"), false);
   assert.equal(state.split("\n").filter((l) => l.startsWith("The student's last message")).length, 1);
 });
+
+test("judge sees run standard input as a single JSON string", () => {
+  const stdin = "line one\nline two";
+  const state = judgeState({ ...input, tool: "run", command: "sort", stdin });
+  assert.ok(state.endsWith(`Standard input (JSON string): ${JSON.stringify(stdin)}`));
+});

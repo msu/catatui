@@ -46,7 +46,7 @@ The code is in `src/catchat/permissions.ts`. The `/mode` command opens a panel. 
 
 After outside content in a turn (an `http` request, `git_clone`, `git_pull`, or a network program), the ask dialog starts with a warning: text in that content can tell the agent to do harmful things. Auto mode asks for each command until the next student message (auto-mode.md).
 
-The same rules apply to `run`, by program name (run.md).
+The shell remembers approved Git and package-manager subcommands individually. An approval for a package script applies only to that script. The `run` tool asks each time for script runners, package managers, wrappers, and commands with standard input. Each tool remembers its own approvals. Common read-only commands can be remembered when used without options.
 
 Other tools:
 

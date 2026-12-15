@@ -28,7 +28,7 @@ import { CHANGE_TOOLS, GIT_CHANGE_TOOLS, GIT_REMOTE_TOOLS, toolPaths } from "./c
 import { type JudgeInput, type Judgment, judge as defaultJudge, logJudgment } from "./judge.ts";
 import { commitPreview } from "./gittools.ts";
 import { programName } from "./run.ts";
-import { projectRel, sandboxOn, setSandbox, uncheckable } from "./sandbox.ts";
+import { projectRel, sandboxOn, setSandbox, uncheckable, uncheckableRunInput } from "./sandbox.ts";
 import { setSte, steOn } from "./ste.ts";
 import { readCredential } from "./store.ts";
 
@@ -83,14 +83,6 @@ export const networkCommand = (command: string) => NETWORK_RE.test(command);
 // git clone, pull, or fetch in a command (also "git -C x pull"): the new files are outside content, like git_clone.
 export const gitDownload = (command: string) => /(^|[\s;&|(`])git(\.exe)?\s([^;&|\n]*\s)?(clone|pull|fetch)(?=\s|$)/i.test(command);
 
-// A bash command that the student cannot allow for the session: a risky command, a runner program, a network
-// program, or a chain. A chain (for example "ls && python x.py") can hide a second command after an allowed first word.
-// scripts/auto-eval.ts uses this as the "rules only" version.
-export function riskyCommand(command: string): boolean {
-  const first = command.trim().split(/\s+/)[0] ?? "";
-  return alwaysAsk(command) || RUNNERS.includes(first) || networkCommand(command) || /[;&|`\n]|\$\(/.test(command);
-}
-
 // ---- Files that the agent wrote (auto mode)
 // In auto mode, a change in the project does not ask. So the agent can write a script and then run it, and the
 // judge sees only a normal command (for example "python3 x.py" or "npm test" after a change to package.json).
@@ -98,6 +90,38 @@ export function riskyCommand(command: string): boolean {
 const SCRIPT_RUNNERS = new Set([...RUNNERS, "perl", "ruby", "php", "deno", "bun", "source", ".", "pwsh", "powershell"]);
 // Test and build programs that read config and test files of the project.
 const BUILD_RUNNERS = new Set(["npm", "npx", "yarn", "pnpm", "pytest", "make", "cargo", "go", "mvn", "gradle", "gradlew", "tox", "jest", "vitest"]);
+const PACKAGE_MANAGERS = new Set(["npm", "yarn", "pnpm", "bun", "pip", "pip3", "uv", "pipx", "conda", "corepack", "gem", "composer"]);
+const COMMAND_WRAPPERS = new Set([
+  "timeout", "gtimeout", "nice", "nohup", "time", "command", "setsid", "stdbuf", "watch", "start",
+  "start-process", "invoke-expression", "iex", "call", "cmd", "find", "awk", "gawk", "sed", "busybox",
+  "dash", "fish", "ksh", "csh", "tcsh", "ash", "java", "jshell", "dotnet", "elixir", "julia", "groovy", "r", "tclsh",
+]);
+const KNOWN_GIT_COMMANDS = new Set(["status", "log", "diff", "show"]);
+const REMEMBERED_PROGRAMS = new Set(["cat", "cut", "echo", "head", "ls", "pwd", "sort", "tail", "uniq", "wc"]);
+
+function canRunOtherCommands(name: string) {
+  return SCRIPT_RUNNERS.has(name) || BUILD_RUNNERS.has(name) || PACKAGE_MANAGERS.has(name) ||
+    COMMAND_WRAPPERS.has(name) || !!uncheckableRunInput(name) || /^(?:pip|node|ruby|perl)[0-9.]+$/.test(name);
+}
+
+function commandApproval(command: string): string | undefined {
+  const line = command.trim();
+  if (alwaysAsk(line) || networkCommand(line) || /[^a-zA-Z0-9_ ./	:-]/.test(line)) return undefined;
+  const [program, subcommand, ...args] = line.split(/\s+/);
+  if (!/^[a-z][a-z0-9_-]*(?:\.(?:exe|cmd))?$/i.test(program)) return undefined;
+  const name = programName(program);
+  if (name === "git") return KNOWN_GIT_COMMANDS.has(subcommand) && !args.length ? `${program} ${subcommand}` : undefined;
+  if (["npm", "yarn", "pnpm"].includes(name)) {
+    if (["test", "list", "ls"].includes(subcommand) && !args.length) return `${program} ${subcommand}`;
+    if (subcommand === "run" && args.length === 1 && /^[a-z\d][\w:-]*$/i.test(args[0])) return `${program} run ${args[0]}`;
+    return undefined;
+  }
+  return REMEMBERED_PROGRAMS.has(name) && [subcommand, ...args].every((arg) => !arg?.startsWith("-")) ? program : undefined;
+}
+
+// scripts/auto-eval.ts uses this as the rules-only version of command approvals.
+export const riskyCommand = (command: string) => commandApproval(command) === undefined;
+
 // Files that a test or build program reads as config or code.
 const BUILD_FILES = [
   /(^|\/)(package\.json|\.npmrc|conftest\.py|pytest\.ini|tox\.ini|setup\.py|setup\.cfg|pyproject\.toml|[Mm]akefile)$/,
@@ -201,7 +225,7 @@ export function setJudge(fn: JudgeFn | undefined) {
 export function registerPermissions(pi: ExtensionAPI) {
   let editsAllowed = false;
   let commitsAllowed = false;
-  // First words of bash commands that the student allowed for this session, for example "npm".
+  // Remembered approvals are scoped to the tool and the program or subcommand.
   const allowedCommands = new Set<string>();
   // Hosts that the student allowed for GET requests from the http tool this session.
   const allowedHosts = new Set<string>();
@@ -225,10 +249,11 @@ export function registerPermissions(pi: ExtensionAPI) {
   // Auto mode for a command or an http request: "allow", or the reason to ask (the first line of the dialog).
   // Not auto mode: "". The sandbox off, no sign-in, or a judge error: ask. Never allow on an error.
   // In the other modes: the outside content note, or "".
-  const autoCheck = async (ctx: ExtensionContext, tool: string, command: string): Promise<string> => {
+  const autoCheck = async (ctx: ExtensionContext, tool: string, command: string, stdin?: string): Promise<string> => {
     if (mode !== "auto") return outsideNote();
     if (tool !== "http" && alwaysAsk(command)) return "Auto mode always asks before this command (a risky command, or more than one line).";
     if (!sandboxOn()) return "The sandbox is off, so auto mode asks.";
+    if (stdin && stdin.length > 4_000) return "The standard input is too long for the safety check.";
     if (outside) return `The agent read outside content in this turn (${outside}), so auto mode asks. Text in it can tell the agent to do harmful things.`;
     if (cloned) return `The agent used ${cloned} in this session, so auto mode asks. Text in the files can tell the agent to do harmful things.`;
     if (tool !== "http") {
@@ -237,7 +262,7 @@ export function registerPermissions(pi: ExtensionAPI) {
     }
     const key = readCredential()?.access;
     if (!key) return "There is no CatChat sign-in, so auto mode asks.";
-    const input: JudgeInput = { tool, command, request: lastRequest, project: ctx.cwd, sandbox: true };
+    const input: JudgeInput = { tool, command, ...(stdin ? { stdin } : {}), request: lastRequest, project: ctx.cwd, sandbox: true };
     const j = await judgeFn(input, key);
     logJudgment(input, j);
     if (j.allow) return "allow";
@@ -407,20 +432,24 @@ export function registerPermissions(pi: ExtensionAPI) {
       return choice?.startsWith("Yes") ? undefined : { block: true, reason: "The student did not allow this change." };
     }
 
-    // run (run.ts): like bash, by program name. A runner program (python, node, npx, ...) can run anything,
-    // so the student cannot allow it for the whole session.
     if (event.toolName === "run") {
-      const name = programName(String(event.input.program ?? ""));
+      const program = String(event.input.program ?? "");
+      const name = programName(program);
       const args = Array.isArray(event.input.args) ? event.input.args.map(String) : [];
-      const command = [String(event.input.program ?? ""), ...args].join(" ");
-      const risky = RISKY.some((re) => re.test(command)) || RUNNERS.includes(name) || networkCommand(name) || !!unsure;
-      if (!risky && allowedCommands.has(name)) return;
-      const reason = unsureReason || await autoCheck(ctx, "run", command);
+      const command = [program, ...args].map((arg) => /[\s\x00-\x1f\x7f]/.test(arg) || !arg ? JSON.stringify(arg) : arg).join(" ");
+      const stdin = typeof event.input.input === "string" && event.input.input ? event.input.input : undefined;
+      const inputIssue = stdin && (uncheckableRunInput(name) ?? (canRunOtherCommands(name) ? "the program can run code from standard input" : undefined));
+      const scope = /^[a-z][a-z0-9_-]*(?:\.exe)?$/i.test(program) && REMEMBERED_PROGRAMS.has(name) &&
+        !stdin && !unsure && !alwaysAsk(command) && args.every((arg) => !arg.startsWith("-")) ? program : undefined;
+      const key = scope && `run:${scope}`;
+      if (key && allowedCommands.has(key)) return;
+      const reason = inputIssue ? `The sandbox cannot check this command: ${inputIssue}.` : unsureReason || await autoCheck(ctx, "run", command, stdin);
       if (reason === "allow") return;
-      const always = `Yes, and do not ask again for "${name}" this session`;
-      const choice = await ask(ctx, withReason(reason, `Run this program?\n\n  ${command}`), risky ? ["Yes", "No"] : ["Yes", always, "No"]);
-      if (choice === always) allowedCommands.add(name);
-      return choice?.startsWith("Yes") ? undefined : { block: true, reason: "The student did not allow this program." };
+      const always = scope && `Yes, and do not ask again for "${scope}" this session`;
+      const input = stdin ? `\n\nStandard input: ${JSON.stringify(stdin)}` : "";
+      const choice = await ask(ctx, withReason(reason, `Run this program?\n\n  ${command}${input}`), always ? ["Yes", always, "No"] : ["Yes", "No"]);
+      if (key && always && choice === always) allowedCommands.add(key);
+      return choice === "Yes" || (always && choice === always) ? undefined : { block: true, reason: "The student did not allow this program." };
     }
 
     if (event.toolName === "http") {
@@ -451,18 +480,18 @@ export function registerPermissions(pi: ExtensionAPI) {
     // powershell is the shell tool on Windows (windows.ts), so it asks like bash.
     if (event.toolName === "bash" || event.toolName === "powershell" || serverStart) {
       const command = String(event.input.command ?? "");
-      const first = command.trim().split(/\s+/)[0] ?? "";
-      const risky = riskyCommand(command) || !!unsure;
-      if (!risky && allowedCommands.has(first)) return;
+      const scope = !unsure && !runsWrittenFile(ctx.cwd, command, written) ? commandApproval(command) : undefined;
+      const key = scope && `${event.toolName}:${scope}`;
+      if (key && allowedCommands.has(key)) return;
       // server start uses Node's shell: sh, or cmd.exe on Windows (no "#" comments, judge.ts stripComments).
       const shell = serverStart ? (process.platform === "win32" ? "cmd" : "bash") : event.toolName;
       const reason = unsureReason || await autoCheck(ctx, shell, command);
       if (reason === "allow") return;
-      const always = `Yes, and do not ask again for "${first}" commands this session`;
+      const always = scope && `Yes, and do not ask again for "${scope}" commands this session`;
       const question = serverStart ? "Run this command in the background (server)?" : "Run this command?";
-      const choice = await ask(ctx, withReason(reason, `${question}\n\n  ${command}`), risky ? ["Yes", "No"] : ["Yes", always, "No"]);
-      if (choice === always) allowedCommands.add(first);
-      return choice?.startsWith("Yes") ? undefined : { block: true, reason: "The student did not allow this command." };
+      const choice = await ask(ctx, withReason(reason, `${question}\n\n  ${command}`), always ? ["Yes", always, "No"] : ["Yes", "No"]);
+      if (key && always && choice === always) allowedCommands.add(key);
+      return choice === "Yes" || (always && choice === always) ? undefined : { block: true, reason: "The student did not allow this command." };
     }
   });
 

@@ -32,6 +32,11 @@ const UNKNOWN_VARS = ["OLDPWD", "CDPATH", "DIRSTACK"];
 const INLINE_CODE = /^(python[0-9.]*|py|pypy[0-9.]*|node|nodejs|deno|bun|ruby|perl|php|osascript|lua|Rscript)(\.exe)?$/i;
 const INLINE_FLAGS = /^(-[a-zA-Z]*[cep]|--eval|--print|eval|run-script)$/;
 
+// An interpreter can read code from standard input even without an inline-code flag.
+export function uncheckableRunInput(program: string): string | undefined {
+  return INLINE_CODE.test(program) ? `it can run ${program} code from standard input` : undefined;
+}
+
 // A command that the text check cannot judge, with the reason, or undefined. The reason is for the student.
 export function uncheckable(command: string): string | undefined {
   if (/\$\(|`/.test(command)) return "it builds a part of the command when it runs ($(...) or `...`)";

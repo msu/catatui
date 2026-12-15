@@ -1,6 +1,6 @@
 // "run" tool: start a program with a list of arguments, with no shell. For example python main.py, npm test, javac Main.java.
 // - It works the same on Windows, macOS, and Linux. On Windows, cross-spawn starts .cmd files (npm, npx) correctly.
-// - The sandbox checks the program and each argument. permissions.ts asks by program name. There is no shell,
+// - The sandbox checks the program and each argument. permissions.ts checks whether the program may be remembered and shows standard input. There is no shell,
 //   so a second command cannot hide in a chain ("a && b").
 // - Blocked: ssh, scp, sftp (the student's keys), git (use the git tools), and shells (use bash or powershell).
 // See src/md/features/run.md.

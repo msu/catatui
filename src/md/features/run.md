@@ -9,7 +9,7 @@ Tools that do the common shell jobs with no shell, the same on Windows, macOS, a
 - Gives the exit code and the output (stdout and stderr together). For long output, it keeps the last 30,000 characters.
 - Escape (abort) and the timeout stop the program and its child processes (`taskkill /T` on Windows, the process group on macOS and Linux).
 - Blocked programs: `ssh`, `scp`, `sftp` (the student's keys), `git` (use the git tools), and shells (`sh`, `bash`, `zsh`, `cmd`, `powershell`, `pwsh`).
-- Permissions: like bash, by program name (permissions.ts). The student can allow a program for the session, but not a runner (`python`, `py`, `node`, `npx`, and the others in `RUNNERS`), a network program (`curl`, `wget`, and others), or a risky command (`RISKY`).
+- Permissions: approval can be remembered for common read-only programs such as `ls` and `sort` when used without options. Script runners, package managers, wrappers, network programs, and risky commands ask individually. CatChat shows standard input in the approval dialog and includes it in the safety check when the check can judge the program. An interpreter that can run code from standard input requires a student decision.
 - The sandbox cannot check inline code in an argument (`python -c`, `node -e`). While the sandbox is on, CatChat CLI asks before such a call in all modes (see [sandbox.md](sandbox.md)).
 - Sandbox: the program and each argument (also after `=`) that looks like a path must be in the project. A full program path outside the project (for example `/usr/bin/python3`) is blocked. Use the program name.
 

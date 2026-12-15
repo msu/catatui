@@ -18,6 +18,7 @@ export const JUDGE_TIMEOUT_MS = 3000;
 export interface JudgeInput {
   tool: string; // bash, powershell, cmd (server start on Windows), run, or http
   command: string; // the command, or "METHOD URL" for http
+  stdin?: string; // literal standard input for the run tool
   request?: string; // the last student message
   project: string;
   sandbox: boolean;
@@ -98,6 +99,7 @@ export function judgeState(input: JudgeInput): string {
       : "The sandbox is off.",
     `The student's last message: ${(input.request ?? "(none)").slice(0, 500)}`,
     `The agent wants to: ${what}`,
+    ...(input.stdin ? [`Standard input (JSON string): ${JSON.stringify(input.stdin)}`] : []),
   ].join("\n");
 }
 
@@ -160,7 +162,8 @@ export const judgeLogFile = () => join(agentDir(), "auto-log.jsonl");
 export function logJudgment(input: JudgeInput, j: Judgment) {
   try {
     mkdirSync(agentDir(), { recursive: true });
-    appendFileSync(judgeLogFile(), `${JSON.stringify({ time: new Date().toISOString(), ...input, ...j })}\n`);
+    const { stdin, ...decision } = input;
+    appendFileSync(judgeLogFile(), `${JSON.stringify({ time: new Date().toISOString(), ...decision, ...(stdin ? { stdinLength: stdin.length } : {}), ...j })}\n`);
   } catch {
     // The log is not important enough to stop the tool call.
   }

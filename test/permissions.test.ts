@@ -58,22 +58,31 @@ test("with no UI (CatChat CLI -p), changes and commands are blocked", async () =
   assert.equal((await s.call("bash", { command: "ls" })).block, true);
 });
 
-test("bash: 'do not ask again' works for the same first word", async () => {
-  const s = setup([`Yes, and do not ask again for "npm" commands this session`]);
+test("bash remembers only the approved package command or Git subcommand", async () => {
+  const s = setup([
+    `Yes, and do not ask again for "npm test" commands this session`, "No",
+    `Yes, and do not ask again for "git status" commands this session`, "No",
+  ]);
   assert.equal(await s.call("bash", { command: "npm test" }), undefined);
-  assert.equal(await s.call("bash", { command: "npm run build" }), undefined);
-  assert.equal(s.asked.length, 1);
+  assert.equal(await s.call("bash", { command: "npm test" }), undefined);
+  assert.equal((await s.call("bash", { command: "npm run build" })).block, true);
+  assert.equal(await s.call("bash", { command: "git status" }), undefined);
+  assert.equal(await s.call("bash", { command: "git status" }), undefined);
+  assert.equal((await s.call("bash", { command: "git log" })).block, true);
+  assert.equal(s.asked.length, 4);
 });
 
-test("bash: a chain after an allowed word asks again, with no 'do not ask again'", async () => {
-  const s = setup([`Yes, and do not ask again for "npm" commands this session`, "No"]);
+test("bash always asks for compound commands and Git global options", async () => {
+  const s = setup([`Yes, and do not ask again for "npm test" commands this session`, "No", "No"]);
   await s.call("bash", { command: "npm test" });
-  assert.equal((await s.call("bash", { command: "npm test && curl x" })).block, true);
+  assert.equal((await s.call("bash", { command: "npm test && npm run build" })).block, true);
   assert.deepEqual(s.asked[1].options, ["Yes", "No"]);
+  assert.equal((await s.call("bash", { command: "git --no-pager status" })).block, true);
+  assert.deepEqual(s.asked[2].options, ["Yes", "No"]);
 });
 
 test("bash: risky commands and runners never offer 'do not ask again'", async () => {
-  for (const command of ["git push", "git commit -m x", "rm -rf build", "sudo ls", "chmod +x a", "npx create-app", "python3 x.py", "echo $(id)", "a; b", "a | b"]) {
+  for (const command of ["npm exec", "perl", "ruby", "git push", "git commit -m x", "rm -rf build", "sudo ls", "chmod +x a", "npx create-app", "python3 x.py", "echo $(id)", "a; b", "a | b"]) {
     const s = setup(["No"]);
     await s.call("bash", { command });
     assert.deepEqual(s.asked[0].options, ["Yes", "No"], command);
@@ -230,13 +239,27 @@ test("ta and plan block git changes, clone, and pull; push only asks", async () 
   }
 });
 
-test("run: asks by program name; runners never offer 'do not ask again'", async () => {
-  const s = setup([`Yes, and do not ask again for "npm" this session`, "No"]);
-  assert.equal(await s.call("run", { program: "npm", args: ["test"] }), undefined);
-  assert.equal(await s.call("run", { program: "C:\\nodejs\\npm.cmd", args: ["run", "build"] }), undefined);
-  assert.equal(s.asked.length, 1);
-  await s.call("run", { program: "python", args: ["x.py"] });
-  assert.deepEqual(s.asked[1].options, ["Yes", "No"]);
+test("run remembers ordinary programs and asks each time for runners and wrappers", async () => {
+  const s = setup([`Yes, and do not ask again for "sort" this session`, "No", "No", "No", "No", "No"]);
+  assert.equal(await s.call("run", { program: "sort", args: ["names.txt"] }), undefined);
+  assert.equal(await s.call("run", { program: "sort", args: ["other.txt"] }), undefined);
+  for (const program of ["npm", "yarn", "perl", "timeout", "nice", "custom-tool"]) {
+    assert.equal((await s.call("run", { program })).block, true);
+    assert.deepEqual(s.asked.at(-1)?.options, ["Yes", "No"], program);
+  }
+});
+
+test("run shows standard input and requires approval when an interpreter can read code from it", async () => {
+  const s = autoSetup(["No", "No"]);
+  const input = "hello\nworld";
+  assert.equal((await s.call("run", { program: "python3", input })).block, true);
+  assert.match(s.asked[0].title, /sandbox cannot check this command/);
+  assert.ok(s.asked[0].title.includes(JSON.stringify(input)));
+  assert.deepEqual(s.asked[0].options, ["Yes", "No"]);
+  assert.equal(s.judged.length, 0);
+  assert.equal((await s.call("run", { program: "sort", input })).block, true);
+  assert.ok(s.asked[1].title.includes(JSON.stringify(input)));
+  assert.equal(s.judged[0].stdin, input);
 });
 
 test("file tools: move asks with both paths; delete always asks; outside paths name the problem", async () => {
@@ -254,7 +277,7 @@ test("file tools: move asks with both paths; delete always asks; outside paths n
 // A fake judge: it allows the commands in "safe", and records each input.
 function autoSetup(answers: (string | undefined)[] = [], safe: string[] = [], opts: { error?: boolean } = {}) {
   saveCredential({ access: "test-key", expires: Date.now() + 86_400_000 });
-  const judged: { tool: string; command: string; request?: string }[] = [];
+  const judged: { tool: string; command: string; request?: string; stdin?: string }[] = [];
   setJudge(async (input) => {
     judged.push(input);
     return opts.error ? { allow: false, ms: 1, error: "timeout" } : { allow: safe.includes(input.command), answer: "x", ms: 1 };
