@@ -1,8 +1,18 @@
 # Feature: Sign-in
 
-The sign-in menu has two options. The code is in `src/catchat/auth.ts`.
+The code is in `src/catchat/auth.ts`. The student makes a key on the key page and pastes it.
 
-1. MSU SSO in a browser (CatChat App Connect). This is the default. CatChat CLI gets the key with no copy and paste.
+## The move to MindRouter (2026-12-21)
+
+- On the evening of 2026-12-21 the CatChat API moves to MindRouter (UIT). The `/v1` API stays at `catchat-api.msu.montana.edu`. All keys stop. catchat-access (its keys and App Connect) goes away.
+- The key page (`keyPage` in config.ts): catchat access before `MINDROUTER_SWITCH` (17:00 Mountain time), then `https://catchat-api.msu.montana.edu/dashboard`. The key steps change at the same time (`keySteps`). UIT did not confirm the dashboard address; the MindRouter docs name `/dashboard` for API keys.
+- MSU SSO (App Connect) is off (`ssoOn`). MindRouter has no app sign-in yet; UIT must build it, and it needs a server for the app credential. `CATCHAT_SSO=1` turns the old flow on (CLI menu with two options, desktop SSO button). It works only until the switch.
+- A 401 from CatChat in a chat (an old key after the switch, or a revoked key): CatChat CLI says "Your CatChat key does not work. Sign in again" and types `/catchat login`. The desktop app shows the same text and a "Sign In" banner.
+- Not known: how long a MindRouter key is valid. CatChat CLI still treats a pasted key as valid for 180 days, so the expiry warning can be wrong after the switch.
+
+The old sign-in menu (with `CATCHAT_SSO=1`) has two options:
+
+1. MSU SSO in a browser (CatChat App Connect). CatChat CLI gets the key with no copy and paste.
 2. The student makes a key at catchat access and pastes it. CatChat CLI shows the key steps only for this option.
 
 ## Decisions
