@@ -332,6 +332,8 @@ export function App() {
   // The agent process: the time of its last stop, and agentDown when it stopped twice in a minute (a "Restart Agent" banner).
   const lastExit = useRef<number | undefined>(undefined);
   const [agentDown, setAgentDown] = useState(false);
+  // A new value after each agent restart: the Conversation menu loads the open chat again (it showed the new, empty one).
+  const [agentRun, setAgentRun] = useState(0);
   const lastItem = useRef<ChatItem | undefined>(undefined);
   lastItem.current = state.items[state.items.length - 1];
   useEffect(() => {
@@ -504,6 +506,7 @@ export function App() {
     // Keep the notices of this window (the stop notice) after the chat.
     local((s) => ({ ...s, items: [...itemsFromMessages(m.data?.messages), ...s.items.filter((it) => it.kind === "notice")], busy: false, dialogs: [] }));
     refreshModel();
+    setAgentRun((n) => n + 1);
   }
 
   // "New chat in this project" (Project menu): a new chat in the same project folder.
@@ -882,7 +885,7 @@ export function App() {
         <FolderIcon open />
         <button className="project" title={`${info.project}\nClick to open a different project`} onClick={() => setPhase("projects")}><bdi>{info.project}</bdi></button>
         <span className="pathbar-label conversation-label">Conversation:</span>
-        <ConversationMenu project={info.project} busy={state.busy} tick={state.items.length} onNew={newChat} onOpen={openSession} />
+        <ConversationMenu key={agentRun} project={info.project} busy={state.busy} tick={state.items.length} onNew={newChat} onOpen={openSession} />
       </div>}
 
       {desktopUpdate && desktopUpdate.version !== updateDismissed && (
@@ -898,7 +901,7 @@ export function App() {
       {agentDown ? (
         <div className="banner" role="alert">
           The agent stopped.
-          <button onClick={() => { setAgentDown(false); restartAgent(); }}>Restart Agent</button>
+          <button onClick={async () => { setAgentDown(false); await restartAgent(); focusComposer(); }}>Restart Agent</button>
         </div>
       ) : !online ? (
         <div className="banner" role="status">No network connection. CatChat Desktop waits for the network.</div>
@@ -3986,6 +3989,9 @@ function Working({ toolRunning, compacting }: { toolRunning: boolean; compacting
   const [retrying, setRetrying] = useState(false);
   const now = Date.now();
   const quiet = activity.last ? now - activity.last : 0;
+  // A screen reader does not see the stall text appear. Say it one time when "Stop and Retry" shows.
+  const stalled = quiet >= RETRY_MS && !toolRunning && !compacting;
+  useEffect(() => { if (stalled) announce("The model stopped sending. Use Stop and Retry."); }, [stalled]);
   const retry = async () => {
     setRetrying(true);
     await sendContinue();
