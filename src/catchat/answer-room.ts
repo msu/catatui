@@ -68,6 +68,9 @@ export function registerAnswerRoom(pi: ExtensionAPI) {
   pi.on("agent_settled", (event, ctx) => {
     const text = event.aborted ? undefined : endText(last);
     last = undefined;
+    // The desktop app (RPC mode) shows its own text and buttons for these two: "Sign In" and "Try Again" on the error.
+    // A notice after the error hides them, because the app shows them only on the last item.
+    if (ctx.mode === "rpc" && (text === KEY_TEXT || text === NETWORK_TEXT)) return;
     if (text) ctx.ui.notify(text, "error");
     if (text === KEY_TEXT && ctx.hasUI) ctx.ui.setEditorText("/catchat login");
     if (text === NETWORK_TEXT && ctx.hasUI && !ctx.ui.getEditorText().trim()) ctx.ui.setEditorText(CONTINUE_PROMPT);

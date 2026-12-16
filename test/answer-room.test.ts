@@ -145,3 +145,26 @@ test("endText: no connection after the retries says to check the network and the
   }
   assert.equal(endText({ stopReason: "error", errorMessage: "503 Service Unavailable" }), undefined);
 });
+
+test("agent_settled: a network error in RPC mode (Desktop) adds no notice and no editor text, so Try Again stays on the last item", async () => {
+  const { registerAnswerRoom, NETWORK_TEXT, NO_ANSWER_TEXT } = await import("../src/catchat/answer-room.ts");
+  const { fakeCtx, fakePi } = await import("./fake-pi.ts");
+  for (const mode of ["rpc", "tui"]) {
+    const { pi, fire } = fakePi();
+    registerAnswerRoom(pi);
+    const f = fakeCtx("/tmp", { mode });
+    let editor = "";
+    Object.assign(f.ctx.ui, { getEditorText: () => editor, setEditorText: (t: string) => { editor = t; } });
+    const settle = async (message: object) => {
+      await fire("agent_start", {}, f.ctx);
+      await fire("message_end", { message: { role: "assistant", ...message } }, f.ctx);
+      await fire("agent_settled", { aborted: false }, f.ctx);
+    };
+    await settle({ stopReason: "error", errorMessage: "Connection error." });
+    assert.deepEqual(f.notices.map((n) => n.text), mode === "rpc" ? [] : [NETWORK_TEXT], mode);
+    assert.equal(editor === "", mode === "rpc", mode);
+    // Other end texts still show in RPC mode.
+    await settle({ stopReason: "stop", content: [] });
+    assert.equal(f.notices.at(-1)?.text, NO_ANSWER_TEXT);
+  }
+});

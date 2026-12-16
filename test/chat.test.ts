@@ -186,3 +186,15 @@ test("shouldRestart: the first stop restarts the agent; a second stop in 60 s do
   assert.equal(shouldRestart(1000, 1000 + RESTART_WINDOW_MS - 1), false);
   assert.equal(shouldRestart(1000, 1000 + RESTART_WINDOW_MS), true);
 });
+
+test("5 failed tries of one message show one error row, not one row for each try", () => {
+  const fail = (s) => reduce(reduce(s, { type: "message_start", message: { role: "assistant", timestamp: 1 } }),
+    { type: "message_end", message: { role: "assistant", content: [], stopReason: "error", errorMessage: "Connection error.", timestamp: 1 } });
+  let s = reduce(initialState, { type: "agent_start" });
+  for (let n = 1; n <= 5; n++) s = reduce(fail(s), { type: "auto_retry_start", attempt: n, maxAttempts: 5, delayMs: 0, errorMessage: "Connection error." });
+  s = reduce(fail(s), { type: "auto_retry_end", success: false, attempt: 5 });
+  s = reduce(s, { type: "agent_settled", aborted: false });
+  const errors = s.items.filter((it) => it.kind === "assistant" && it.error);
+  assert.equal(errors.length, 1);
+  assert.equal(s.items.at(-1).error, "Connection error.");
+});
