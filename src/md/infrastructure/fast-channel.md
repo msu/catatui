@@ -43,4 +43,4 @@ The scripts are `docs/desktop/install.ps1`, `docs/desktop/install.sh`, and `docs
 - Windows: the script stops only the programs from `~\.catchat-desktop` before the update. The UIT app keeps running.
 - macOS: tested end to end on 2026-12-17 with a temp HOME: the CLI starts (`--version`), dugite git, the build, root.json, and the PATH line. An update with a build that fails keeps the old version; the next good update replaces it. Electron was not started (no window in the test), so the relaunch is not tested.
 - Linux and Windows: not tested. PowerShell was not available to check the syntax of `install.ps1`. `sh -n` checked `install-linux.sh`.
-- `catchat --version` reports "GitHub answered 404": `bin/update.js` reads the deleted `catchat` branch.
+- `catchat --update` in the fast channel shows the fast-channel install command (`updateCommand` in bin/update.js), because that installer updates the CLI and the app together.

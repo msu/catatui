@@ -86,10 +86,13 @@ CatChat CLI is a terminal coding agent for MSU students. It is an extension to t
 - [infrastructure/distribution.md](infrastructure/distribution.md): install scripts and updates
 - [infrastructure/catai-install.md](infrastructure/catai-install.md): the hidden catai installers (Windows, macOS, Linux) for internal tests of CatChat Desktop
 - [infrastructure/desktop-release.md](infrastructure/desktop-release.md): the release build of the CatChat Desktop installers (macOS and Windows)
+- [infrastructure/fast-channel.md](infrastructure/fast-channel.md): the hidden CatChat Desktop fast channel (install from GitHub into `~/.catchat-desktop`)
 - [infrastructure/feedback.md](infrastructure/feedback.md): the feedback Worker (Cloudflare, D1, R2), the request timings, and the dashboard
 
 ## Plans
 
 - [plans/auto-mode.md](plans/auto-mode.md): the auto mode plan and the evaluation results (built, see features/auto-mode.md)
-- [plans/desktop-update.md](plans/desktop-update.md): check for updates and update in CatChat Desktop (partly done)
+- [plans/desktop-update.md](plans/desktop-update.md): check for updates and update in CatChat Desktop (the earlier proposal; replaced by desktop-updater.md)
+- [plans/desktop-updater.md](plans/desktop-updater.md): the custom Desktop updater with a signed feed (built, card-36; off until UIT gives the feed)
+- [plans/network-hardening.md](plans/network-hardening.md): network failures in CLI and Desktop (built, card-35 and card-38)
 - [plans/feedback-screenshot.md](plans/feedback-screenshot.md): feedback with a screenshot, and error collection in CatChat Desktop (not started)

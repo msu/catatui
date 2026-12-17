@@ -42,9 +42,9 @@ Help > Diagnostics. It reads the files once a second (`diag-read` in `desktop/ma
 ## Working timer and Stop and Retry
 
 - While the agent works, the chat shows "Working 0:42". If no event comes for 20 seconds and no tool runs, it shows "No data from the model for 0:20".
-- After 2 minutes with no data, the "Stop and Retry" button shows. It stops the request, waits until pi stops, then sends "Continue. Your last answer stopped before it was complete."
+- After 60 seconds with no data, the "Stop and Retry" button shows (before pi's 90-second idle timeout, `bin/settings.js`). A screen reader hears "The model stopped sending. Use Stop and Retry." one time. It stops the request, waits until pi stops, then sends "Continue. Your last answer stopped before it was complete."
 - While a pi compaction runs, the line shows "Compacting the chat" with a timer, and no stall note and no "Stop and Retry".
-- pi retries a failed request 3 times (after 2, 4, and 8 seconds). The answer shows "The model had an error. Retrying (1 of 3)...". If the retry works, it says so. If the run ends first, the error shows again.
+- pi retries a failed request 5 times (after 2, 4, 8, 16, and 32 seconds; `bin/settings.js`). The answer shows "The model had an error. Retrying (1 of 5)...". All tries share one row. If a retry works, it says so. If all tries fail or the run ends first, the error shows again. See [../plans/network-hardening.md](../plans/network-hardening.md).
 
 ## Model errors in plain words
 
