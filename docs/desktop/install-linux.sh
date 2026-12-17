@@ -3,7 +3,9 @@
 #
 #   curl -fsSL https://catatui.cs.montana.edu/desktop/install-linux.sh | sh
 #
-# To update, run the same command again. Quit CatChat Desktop first.
+# To update, run the same command again. Quit CatChat Desktop first. The app's update button (card-40) runs this script with
+# CATCHAT_DESKTOP_RELAUNCH=1: then the script starts the app again at the end.
+# The script builds the new version next to the old one, and swaps them at the end. If a step fails, the old version stays.
 #
 # The fast channel is not the signed CatChat Desktop app from UIT. It gets newer versions sooner.
 # The installer puts all files in ~/.catchat-desktop (not in ~/.catchat: the agent can write there):
@@ -26,6 +28,9 @@ NODE_LINE="latest-v24.x" # Node.js LTS line
 REPO="${CATCHAT_REPO:-https://codeload.github.com/msu/catatui/tar.gz/$COMMIT}"
 APP="${CATCHAT_DESKTOP_APP:-$HOME/.catchat-desktop}"
 DESKTOP="$APP/desktop"
+# The new version builds in these folders. The swap at the end moves them to npm/ and desktop/.
+NEW_NPM="$APP/npm.new"
+NEW_DESKTOP="$APP/desktop.new"
 
 say() { printf '%s\n' "$*"; }
 fail() { say "Install failed: $*" >&2; exit 1; }
@@ -72,26 +77,27 @@ node="$APP/node/bin"
 say "Downloading CatChat..."
 curl -fsSL "$REPO" -o "$tmp/catchat.tgz" || fail "cannot download CatChat from GitHub. Check your network connection."
 say "Installing CatChat CLI..."
-PATH="$node:$PATH" npm install --global --prefix "$APP/npm" --cache "$APP/npm-cache" --no-fund --no-audit --loglevel=error "$tmp/catchat.tgz" \
+rm -rf "$NEW_NPM" "$NEW_DESKTOP" "$APP/npm.old" "$APP/desktop.old"
+PATH="$node:$PATH" npm install --global --prefix "$NEW_NPM" --cache "$APP/npm-cache" --no-fund --no-audit --loglevel=error "$tmp/catchat.tgz" \
   || fail "npm cannot install CatChat CLI. Read the npm error above, then run this script again."
+# pkg: the place of the package after the swap. root.json names it.
 pkg="$APP/npm/lib/node_modules/catchat-cli"
-[ -f "$pkg/bin/catchat.js" ] || fail "CatChat CLI is not in $pkg after the install."
+[ -f "$NEW_NPM/lib/node_modules/catchat-cli/bin/catchat.js" ] || fail "CatChat CLI is not in $NEW_NPM after the install."
 
 # 3. The app files: the desktop folder of the same download.
 mkdir "$tmp/src"
 tar -xzf "$tmp/catchat.tgz" -C "$tmp/src" --strip-components 1 || fail "cannot unpack the CatChat download."
 [ -f "$tmp/src/desktop/main.ts" ] || fail "the CatChat download has no desktop folder."
-rm -rf "$DESKTOP" || fail "cannot replace the old CatChat Desktop files. Quit CatChat Desktop, then run this script again."
-mv "$tmp/src/desktop" "$DESKTOP"
+mv "$tmp/src/desktop" "$NEW_DESKTOP"
 
 # 4. The packages and the build. npm and Vite need node on the PATH. Electron (about 100 MB) comes from GitHub.
-cd "$DESKTOP"
+cd "$NEW_DESKTOP"
 say "Installing the CatChat Desktop packages (Electron). This can take some minutes..."
 PATH="$node:$PATH" npm install --cache "$APP/npm-cache" --no-fund --no-audit --loglevel=error \
   || fail "npm cannot install the CatChat Desktop packages. Read the npm error above, then run this script again."
 # Electron has no postinstall script: it downloads its program on first use. So download and unpack Electron
 # here, with the checksum from the Electron package. This makes the same files as the Electron install.js: dist/ and path.txt.
-epkg="$DESKTOP/node_modules/electron"
+epkg="$NEW_DESKTOP/node_modules/electron"
 ever="$(PATH="$node:$PATH" node -p 'require("./node_modules/electron/package.json").version')"
 ename="electron-v$ever-linux-$arch.zip"
 esum="$(PATH="$node:$PATH" node -p "require('./node_modules/electron/checksums.json')['$ename'] || ''")"
@@ -109,7 +115,19 @@ PATH="$node:$PATH" npm run build --silent || fail "the CatChat Desktop build fai
 
 # root.json: the app uses the installed CatChat CLI package (bin, src, node_modules), so both have the same version.
 # channel and commit: which build this is (for bug reports).
-printf '{ "root": "%s", "channel": "fast", "commit": "%s" }\n' "$pkg" "$COMMIT" >"$DESKTOP/root.json"
+printf '{ "root": "%s", "channel": "fast", "commit": "%s" }\n' "$pkg" "$COMMIT" >"$NEW_DESKTOP/root.json"
+
+# The swap. The old version stays in npm.old and desktop.old until both new folders are in place.
+cd "$APP"
+for d in npm desktop; do
+  if [ -e "$APP/$d" ]; then mv "$APP/$d" "$APP/$d.old" || fail "cannot move the old $d folder. Quit CatChat Desktop, then run this script again."; fi
+done
+mv "$NEW_NPM" "$APP/npm" && mv "$NEW_DESKTOP" "$DESKTOP" || {
+  for d in npm desktop; do [ -e "$APP/$d" ] || mv "$APP/$d.old" "$APP/$d" 2>/dev/null; done
+  fail "cannot move the new version in place. The old version stays."
+}
+rm -rf "$APP/npm.old" "$APP/desktop.old"
+epkg="$DESKTOP/node_modules/electron"
 
 # 5. The catchat-desktop command. It starts Electron with the app folder, and gives it the folder to open, if any.
 # Electron runs in the background, so the terminal is free. Its output goes to catchat-desktop.log.
@@ -170,6 +188,11 @@ case ":$PATH:" in
   *) say "If the terminal cannot find catchat-desktop, open a new terminal, or run: $(printf '%s' "$APP/bin/catchat-desktop" | sed "s|^$HOME|~|")" ;;
 esac
 say "To open a project folder, run: catchat-desktop <folder>"
+# The update button of the app: start the new version.
+if [ "${CATCHAT_DESKTOP_RELAUNCH:-}" = 1 ]; then
+  say "Starting CatChat Desktop..."
+  "$APP/bin/catchat-desktop"
+fi
 say "If CatChat Desktop does not start, read $(printf '%s' "$APP/catchat-desktop.log" | sed "s|^$HOME|~|")."
 say "Optional: to turn on the Chromium sandbox, run:"
 say "  sudo chown root:root $sandbox && sudo chmod 4755 $sandbox"

@@ -2,7 +2,9 @@
 #
 #   irm https://catatui.cs.montana.edu/desktop/install.ps1 | iex
 #
-# To update, run the same command again. The installer closes CatChat Desktop (fast channel) first.
+# To update, run the same command again. The installer closes CatChat Desktop (fast channel) first. The app's update
+# button (card-40) runs this script with CATCHAT_DESKTOP_RELAUNCH=1: then the script starts the app again at the end.
+# The script builds the new version next to the old one, and swaps them at the end. If a step fails, the old version stays.
 #
 # The fast channel is not the signed CatChat Desktop app from UIT. It gets newer versions sooner.
 # The installer puts all files in ~\.catchat-desktop (not in ~\.catchat: the agent can write there):
@@ -28,6 +30,19 @@
   $Repo = if ($env:CATCHAT_REPO) { $env:CATCHAT_REPO } else { "https://codeload.github.com/msu/catatui/tar.gz/$Commit" }
   $App = if ($env:CATCHAT_DESKTOP_APP) { $env:CATCHAT_DESKTOP_APP } else { Join-Path $HOME ".catchat-desktop" }
   $Desktop = Join-Path $App "desktop"
+  # The new version builds in these folders. The swap at the end moves them to npm\ and desktop\.
+  $NewNpm = Join-Path $App "npm.new"
+  $NewDesktop = Join-Path $App "desktop.new"
+  # Antivirus or Explorer can hold a file for some seconds, so try 5 times.
+  function Remove-Retry($path) {
+    for ($i = 1; (Test-Path $path) -and $i -le 5; $i++) {
+      try { Remove-Item -Recurse -Force $path }
+      catch {
+        if ($i -eq 5) { Fail "cannot remove $path ($($_.Exception.Message)). Close CatChat Desktop and all File Explorer windows in $App, then run this script again." }
+        Start-Sleep -Seconds 2
+      }
+    }
+  }
 
   function Fail($message) {
     Write-Host "Install failed: $message" -ForegroundColor Red
@@ -89,11 +104,14 @@
     try { Invoke-WebRequest $Repo -OutFile $tgz -UseBasicParsing }
     catch { Fail "cannot download CatChat from GitHub. Check your network connection." }
     Write-Host "Installing CatChat CLI..."
-    & $npm install --global --prefix (Join-Path $App "npm") --cache (Join-Path $App "npm-cache") --no-fund --no-audit --loglevel=error $tgz
+    foreach ($old in @($NewNpm, $NewDesktop, (Join-Path $App "npm.old"), (Join-Path $App "desktop.old"))) { Remove-Retry $old }
+    & $npm install --global --prefix $NewNpm --cache (Join-Path $App "npm-cache") --no-fund --no-audit --loglevel=error $tgz
     if ($LASTEXITCODE -ne 0) { Fail "npm cannot install CatChat CLI. Read the npm error above, then run this script again." }
+    # $pkg: the place of the package after the swap. root.json names it.
     $pkg = Join-Path $App "npm\node_modules\catchat-cli"
-    if (-not (Test-Path (Join-Path $pkg "bin\catchat.js"))) { Fail "CatChat CLI is not in $pkg after the install." }
-    if (-not (Test-Path (Join-Path $pkg "node_modules\dugite\git\cmd\git.exe"))) { Fail "the git download of CatChat CLI (dugite) failed. Check that this computer can download from github.com, then run this script again." }
+    $newPkg = Join-Path $NewNpm "node_modules\catchat-cli"
+    if (-not (Test-Path (Join-Path $newPkg "bin\catchat.js"))) { Fail "CatChat CLI is not in $NewNpm after the install." }
+    if (-not (Test-Path (Join-Path $newPkg "node_modules\dugite\git\cmd\git.exe"))) { Fail "the git download of CatChat CLI (dugite) failed. Check that this computer can download from github.com, then run this script again." }
 
     # 3. The app files: the desktop folder of the same download.
     # The tar.exe of Windows (bsdtar), not a GNU tar from another program on the PATH.
@@ -103,18 +121,10 @@
     if ($LASTEXITCODE -ne 0) { Fail "cannot unpack the CatChat download." }
     $top = Get-ChildItem $src -Directory | Where-Object { Test-Path (Join-Path $_.FullName "desktop\main.ts") } | Select-Object -First 1
     if (-not $top) { Fail "the CatChat download has no desktop folder." }
-    # Antivirus or Explorer can hold a file for some seconds, so try 5 times.
-    for ($i = 1; (Test-Path $Desktop) -and $i -le 5; $i++) {
-      try { Remove-Item -Recurse -Force $Desktop }
-      catch {
-        if ($i -eq 5) { Fail "cannot replace the old CatChat Desktop files ($($_.Exception.Message)). Close CatChat Desktop and all File Explorer windows in $Desktop, then run this script again." }
-        Start-Sleep -Seconds 2
-      }
-    }
-    Move-Item (Join-Path $top.FullName "desktop") $Desktop
+    Move-Item (Join-Path $top.FullName "desktop") $NewDesktop
 
     # 4. The packages and the build. Electron (about 100 MB) comes from GitHub.
-    Push-Location $Desktop
+    Push-Location $NewDesktop
     try {
       Write-Host "Installing the CatChat Desktop packages (Electron). This can take some minutes..."
       & $npm install --cache (Join-Path $App "npm-cache") --no-fund --no-audit --loglevel=error
@@ -122,7 +132,7 @@
       # Electron has no postinstall script: it downloads its program on first use, and it unzips with a native
       # module that Windows can refuse to load. So download and unpack Electron here, with the checksum from the
       # Electron package. This makes the same files as the Electron install.js: dist\ and path.txt.
-      $epkg = Join-Path $Desktop "node_modules\electron"
+      $epkg = Join-Path $NewDesktop "node_modules\electron"
       $ever = (Get-Content (Join-Path $epkg "package.json") -Raw | ConvertFrom-Json).version
       $ename = "electron-v$ever-win32-$arch.zip"
       $esum = (Get-Content (Join-Path $epkg "checksums.json") -Raw | ConvertFrom-Json).$ename
@@ -146,7 +156,22 @@
 
     # root.json: the app uses the installed CatChat CLI package (bin, src, node_modules), so both have the same version.
     # channel and commit: which build this is (for bug reports).
-    Set-Content -Path (Join-Path $Desktop "root.json") -Encoding ASCII -Value ('{ "root": ' + (ConvertTo-Json $pkg) + ', "channel": "fast", "commit": "' + $Commit + '" }')
+    Set-Content -Path (Join-Path $NewDesktop "root.json") -Encoding ASCII -Value ('{ "root": ' + (ConvertTo-Json $pkg) + ', "channel": "fast", "commit": "' + $Commit + '" }')
+
+    # The swap. The old version stays in npm.old and desktop.old until both new folders are in place.
+    $moved = @()
+    try {
+      foreach ($d in @("npm", "desktop")) {
+        $path = Join-Path $App $d
+        if (Test-Path $path) { Rename-Item $path "$d.old"; $moved += $d }
+      }
+      Rename-Item $NewNpm "npm"
+      Rename-Item $NewDesktop "desktop"
+    } catch {
+      foreach ($d in $moved) { if (-not (Test-Path (Join-Path $App $d))) { Rename-Item (Join-Path $App "$d.old") $d -ErrorAction SilentlyContinue } }
+      Fail "cannot move the new version in place ($($_.Exception.Message)). Close CatChat Desktop and all File Explorer windows in $App, then run this script again. The old version stays."
+    }
+    Remove-Item -Recurse -Force (Join-Path $App "npm.old"), (Join-Path $App "desktop.old") -ErrorAction SilentlyContinue
 
     # 5. The Start menu item. It starts Electron with the app folder.
     $electron = Join-Path $Desktop "node_modules\electron\dist\electron.exe"
@@ -163,6 +188,11 @@
 
     Write-Host ""
     Write-Host "CatChat Desktop (fast channel, $($Commit.Substring(0, 7))) is installed. Open it from the Start menu: CatChat Desktop (fast)."
+    # The update button of the app: start the new version.
+    if ($env:CATCHAT_DESKTOP_RELAUNCH -eq "1") {
+      Write-Host "Starting CatChat Desktop..."
+      Start-Process -FilePath $electron -ArgumentList ('"' + $Desktop + '"') -WorkingDirectory $Desktop
+    }
   } finally {
     $env:Path = $oldPath
     Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue

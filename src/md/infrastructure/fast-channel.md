@@ -13,11 +13,18 @@ The scripts are `docs/desktop/install.ps1`, `docs/desktop/install.sh`, and `docs
 1. Install a private Node.js 24 LTS in `~/.catchat-desktop/node` (SHA-256 check against nodejs.org). The same steps as `docs/install.sh`.
 2. Download the repository tarball of the pinned commit. `npm install --global` it into `~/.catchat-desktop/npm`: the `catchat-cli` package, with git from dugite.
 3. Take `desktop/` from the same tarball into `~/.catchat-desktop/desktop`. `npm install`, then download Electron with the checksum from the Electron package, then `npm run build`.
-4. Write `desktop/root.json`: `{ "root": <the catchat-cli package>, "channel": "fast", "commit": <the pinned commit> }`. main.ts loads `bin/catchat.js`, `src/catchat`, and `node_modules` from `root`.
-5. Start the app:
+4. The CLI installs into `npm.new` and the app builds in `desktop.new`. Write `desktop.new/root.json`: `{ "root": <the catchat-cli package>, "channel": "fast", "commit": <the pinned commit> }`. main.ts loads `bin/catchat.js`, `src/catchat`, and `node_modules` from `root`.
+5. Swap: move `npm` and `desktop` to `.old`, move the new folders in place, then delete the `.old` folders. If a step before the swap fails, the old version stays and works. The next run deletes the left `.new` folders.
+6. Start the app:
    - macOS: the command `~/.catchat-desktop/bin/catchat-desktop [folder]`, and a PATH line in the shell profile.
    - Linux: the same command, and a menu item `~/.local/share/applications/catchat-desktop.desktop`.
    - Windows: a Start menu item "CatChat Desktop (fast)".
+
+## The update button (card-40)
+
+- `docs/desktop/version.json`: `{ "commit": <the pinned commit>, "date": <the release date> }`. The app compares `commit` with `commit` in its `root.json`. Each release changes the 3 scripts and version.json together.
+- The app starts the script detached, with `CATCHAT_DESKTOP_RELAUNCH=1`, then quits. At the end, the script starts the app again (macOS and Linux: `bin/catchat-desktop`; Windows: `electron.exe` with the desktop folder).
+- On Windows the script stops all programs from `~\.catchat-desktop` before the install.
 
 ## Decisions
 
@@ -34,6 +41,6 @@ The scripts are `docs/desktop/install.ps1`, `docs/desktop/install.sh`, and `docs
 - `CATCHAT_REPO` sets a different tarball, and `CATCHAT_DESKTOP_APP` a different install folder. They are for tests.
 - The install is about 1.3 GB (Electron, electron-builder, the Vite packages, and the npm cache).
 - Windows: the script stops only the programs from `~\.catchat-desktop` before the update. The UIT app keeps running.
-- macOS: tested end to end on 2026-12-17 with a temp HOME: the CLI starts (`--version`), dugite git, the build, root.json, and the PATH line. Electron was not started (no window in the test).
+- macOS: tested end to end on 2026-12-17 with a temp HOME: the CLI starts (`--version`), dugite git, the build, root.json, and the PATH line. An update with a build that fails keeps the old version; the next good update replaces it. Electron was not started (no window in the test), so the relaunch is not tested.
 - Linux and Windows: not tested. PowerShell was not available to check the syntax of `install.ps1`. `sh -n` checked `install-linux.sh`.
 - `catchat --version` reports "GitHub answered 404": `bin/update.js` reads the deleted `catchat` branch.
