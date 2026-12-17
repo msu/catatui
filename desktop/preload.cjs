@@ -93,5 +93,6 @@ contextBridge.exposeInMainWorld("catchat", {
   onMenu: on("menu"),
   getDesktopUpdate: () => ipcRenderer.invoke("get-desktop-update"),
   openDesktopUpdate: (version) => ipcRenderer.invoke("open-desktop-update", version),
+  installFastUpdate: (id) => ipcRenderer.invoke("install-fast-update", id),
   onDesktopUpdate: on("desktop-update"),
 });

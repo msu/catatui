@@ -11,12 +11,14 @@ import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, re
 import { homedir, userInfo } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { setTimeout as sleep } from "node:timers/promises";
 import { isWithin, previewFileResponse, readSessionFile, replaceSessionFile, sameDirectory } from "./project-files.ts";
 import { REMOVED, redactSession, type RedactTarget } from "./redact.ts";
 import { detectWebApp, isLocalUrl } from "./webapp.ts";
 
 import { UPDATE_FEED_URL, UPDATE_PUBLIC_KEY } from "./update-config.ts";
 import { checkDesktopUpdate, updateOffer, type VerifiedUpdate } from "./update.ts";
+import { checkFastUpdate, fastInstall, fastUpdateLogFolder, FAST_UPDATE_SITE, startFastInstaller, type FastRelease } from "./fast-update.ts";
 
 // ---- types ----
 // A pi RPC record (pi docs/rpc.md): an event, a response, or an extension_ui_request. main.ts reads only some fields.
@@ -25,7 +27,7 @@ interface RpcRecord { type: string; id?: string; [field: string]: any }
 interface RpcResponse { type: "response"; success: boolean; error?: string; data?: any }
 // The renderer state for the application menu ("menu-state"). The options (ta, sandbox, ste) are booleans.
 interface MenuState {
-  mode?: string; busy?: boolean; chat?: boolean; tree?: boolean; webApp?: unknown; canUndo?: boolean;
+  mode?: string; busy?: boolean; queued?: boolean; chat?: boolean; tree?: boolean; webApp?: unknown; canUndo?: boolean;
   thinkingLevels?: string[]; thinking?: string; [option: string]: unknown;
 }
 // The data of an open feedback form. Only the ticked parts go out (feedback-send).
@@ -70,11 +72,15 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 // - The old installers (docs/catai/install.ps1, install.sh) write root.json with the installed package.
 // - A packaged app (build.ts) has the package in its resources folder: <resources>/cli.
 // - In development it is the repository.
-const ROOT = (() => {
-  try { return JSON.parse(readFileSync(join(HERE, "root.json"), "utf8")).root; } catch {}
-  if (app.isPackaged) return join(process.resourcesPath, "cli");
-  return join(HERE, "..");
+const installMetadata = (() => {
+  try { return JSON.parse(readFileSync(join(HERE, "root.json"), "utf8")); }
+  catch { return undefined; }
 })();
+const ROOT = typeof installMetadata?.root === "string" && installMetadata.root
+  ? installMetadata.root : app.isPackaged ? join(process.resourcesPath, "cli") : join(HERE, "..");
+const fastChannel = installMetadata?.channel === "fast";
+const fastInstallation = fastInstall(installMetadata);
+const checkUpdates = fastChannel ? !!fastInstallation : !!(UPDATE_FEED_URL && UPDATE_PUBLIC_KEY);
 // The CatChat CLI program.
 const CATCHAT_BIN = join(ROOT, "bin", "catchat.js");
 
@@ -195,32 +201,46 @@ const toAll = (channel: string, data?: unknown) => { for (const c of windows.val
 // Desktop update checks are app-wide, independent of the agent and its projects.
 const DAY = 24 * 60 * 60_000;
 let verifiedUpdate: VerifiedUpdate | undefined;
+let fastRelease: FastRelease | undefined;
+let fastInstalling = false;
+
+function desktopUpdateOffer() {
+  if (!fastChannel) return updateOffer(verifiedUpdate);
+  return fastRelease ? { id: fastRelease.commit, version: fastRelease.date, label: "Update", channel: "fast" as const } : undefined;
+}
 let pendingUpdateCheck: Promise<boolean> | undefined;
 
 function checkForDesktopUpdate(): Promise<boolean> {
   if (pendingUpdateCheck) return pendingUpdateCheck;
   pendingUpdateCheck = (async () => {
     try {
-      verifiedUpdate = await checkDesktopUpdate(
-        UPDATE_FEED_URL, UPDATE_PUBLIC_KEY, app.getVersion(), `${process.platform}-${process.arch}`,
-      );
+      if (fastChannel) {
+        fastRelease = fastInstallation && await checkFastUpdate(fastInstallation);
+      } else {
+        verifiedUpdate = await checkDesktopUpdate(
+          UPDATE_FEED_URL, UPDATE_PUBLIC_KEY, app.getVersion(), `${process.platform}-${process.arch}`,
+        );
+      }
       return true;
     } catch (error) {
       verifiedUpdate = undefined;
       console.error("CatChat Desktop update check failed", error instanceof Error ? error.message : error);
       return false;
     } finally {
-      toAll("desktop-update", updateOffer(verifiedUpdate));
+      toAll("desktop-update", desktopUpdateOffer());
       pendingUpdateCheck = undefined;
     }
   })();
   return pendingUpdateCheck;
 }
 
-async function openDesktopUpdate(version: string) {
-  if (!verifiedUpdate || verifiedUpdate.version !== version) return false;
+async function openDesktopUpdate(id: string) {
+  const url = fastChannel
+    ? fastRelease?.commit === id && new URL("update.html", FAST_UPDATE_SITE).href
+    : verifiedUpdate?.version === id && verifiedUpdate.url;
+  if (!url) return false;
   try {
-    await shell.openExternal(verifiedUpdate.url);
+    await shell.openExternal(url);
     return true;
   } catch (error) {
     console.error("CatChat Desktop could not open the update in the browser", error);
@@ -228,23 +248,65 @@ async function openDesktopUpdate(version: string) {
   }
 }
 
+async function installFastUpdate(id: string): Promise<{ error?: string }> {
+  if (!fastChannel || !fastRelease || fastRelease.commit !== id) return { error: "Check for the latest update again." };
+  if (fastInstalling) return { error: "CatChat Desktop is already preparing an update." };
+  const busy = "Finish the answer and queued messages before updating.";
+  const allWindows = [...windows.values()];
+  if (allWindows.some((c) => c.menuState?.busy || c.menuState?.queued)) return { error: busy };
+
+  fastInstalling = true;
+  let launched = false;
+  const timeout = new AbortController();
+  try {
+    // Ask the agent as well. Its state can change before the renderer updates the menu.
+    const states = await Promise.race([
+      Promise.all(allWindows.filter((c) => c.child).map((c) => command(c, { type: "get_state" }))),
+      sleep(2_000, undefined, { signal: timeout.signal }).catch(() => undefined),
+    ]);
+    if (!states || states.some((state) => !state.success || state.data?.isStreaming || state.data?.pendingMessageCount > 0)) {
+      return { error: busy };
+    }
+
+    const logs = fastUpdateLogFolder(app.getPath("userData"));
+    launched = await startFastInstaller(realpathSync(HERE), id, logs);
+    if (!launched) {
+      return await openDesktopUpdate(id) ? {} : { error: "CatChat Desktop could not open the installer instructions." };
+    }
+    app.quit();
+    return {};
+  } catch (error) {
+    console.error("CatChat Desktop could not start the fast-channel installer", error);
+    return await openDesktopUpdate(id) ? {} : { error: "CatChat Desktop could not start the update or open the installer instructions." };
+  } finally {
+    timeout.abort();
+    if (!launched) fastInstalling = false;
+  }
+}
+
 async function showDesktopUpdate() {
   const ok = await checkForDesktopUpdate();
-  const available = updateOffer(verifiedUpdate);
+  const available = desktopUpdateOffer();
   const options: Electron.MessageBoxOptions = {
     type: "info",
-    message: available ? `CatChat Desktop ${available.version} is available.`
+    message: available ? (fastChannel ? `Update ready · ${available.version}` : `CatChat Desktop ${available.version} is available.`)
       : ok ? "CatChat Desktop is up to date." : "CatChat Desktop could not verify an update. Try again later.",
     buttons: available ? [available.label, "Later"] : ["OK"],
     cancelId: available ? 1 : 0,
   };
   const win = BrowserWindow.getFocusedWindow();
   const answer = await (win ? dialog.showMessageBox(win, options) : dialog.showMessageBox(options));
-  if (available && answer.response === 0) await openDesktopUpdate(available.version);
+  if (!available || answer.response !== 0) return;
+  if ("id" in available) {
+    const result = await installFastUpdate(available.id);
+    if (result.error) await dialog.showMessageBox({ type: "info", message: result.error });
+  } else await openDesktopUpdate(available.version);
 }
 
-ipcMain.handle("get-desktop-update", (event) => ctxOf(event) && updateOffer(verifiedUpdate));
-ipcMain.handle("open-desktop-update", (event, version: string) => ctxOf(event) ? openDesktopUpdate(version) : false);
+ipcMain.handle("get-desktop-update", (event) => ctxOf(event) && desktopUpdateOffer());
+ipcMain.handle("open-desktop-update", (event, id: string) => ctxOf(event) && !fastChannel ? openDesktopUpdate(id) : false);
+ipcMain.handle("install-fast-update", (event, id: string) =>
+  ctxOf(event) ? installFastUpdate(id) : { error: "Open CatChat Desktop to start the update." });
 
 // ---- changed files ----
 
@@ -970,6 +1032,7 @@ const command = (c: WindowCtx | undefined, cmd: RpcRecord) => commandTo(c?.child
 // ---- IPC from the renderer ----
 
 ipcMain.handle("rpc-command", async (e, cmd: RpcRecord) => {
+  if (fastInstalling) return { type: "response", success: false, error: "CatChat Desktop is preparing an update." };
   const c = ctxOf(e);
   // The thinking level: keep it in state.json, so each CatChat CLI start gets it (restoreMode).
   if (cmd?.type === "set_thinking_level" || cmd?.type === "cycle_thinking_level") {
@@ -1132,6 +1195,7 @@ ipcMain.handle("info", (e) => {
 
 // Start CatChat CLI, or start it again so that pi reads a new sign-in. Resolves when CatChat CLI answers.
 ipcMain.handle("start", async (e) => {
+  if (fastInstalling) return { type: "response", success: false, error: "CatChat Desktop is preparing an update." };
   const c = ctxOf(e);
   if (!c?.project) return { type: "response", success: false, error: "Open a project folder first." };
   c.modeRestored = false;
@@ -1818,7 +1882,15 @@ async function buildMenu() {
         { label: "What CatChat Desktop Can Do", click: act("help") },
         { label: "Send Feedback...", click: act("feedback") },
         { label: "Diagnostics", click: act("diagnostics") },
-        ...(UPDATE_FEED_URL && UPDATE_PUBLIC_KEY ? [{ label: "Check for Updates…", click: () => void showDesktopUpdate() }] : []),
+        ...(checkUpdates ? [{ label: "Check for Updates…", click: () => void showDesktopUpdate() }] : []),
+        ...(fastChannel ? [{
+          label: "Show Update Logs",
+          click: () => {
+            const logs = fastUpdateLogFolder(app.getPath("userData"));
+            mkdirSync(logs, { recursive: true });
+            void shell.openPath(logs);
+          },
+        }] : []),
         { label: "CatChat Desktop Website", click: () => shell.openExternal(SITE) },
       ],
     },
@@ -2022,7 +2094,7 @@ app.whenReady().then(async () => {
   const first = (await startWindows()).map((w) => createWindow(w.project, { bounds: w.bounds }))[0];
   buildMenu();
   if (SNAPSHOT) snapshot(first.win);
-  else if (UPDATE_FEED_URL && UPDATE_PUBLIC_KEY) {
+  else if (checkUpdates) {
     void checkForDesktopUpdate();
     setInterval(() => void checkForDesktopUpdate(), DAY).unref();
   }

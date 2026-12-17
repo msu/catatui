@@ -211,3 +211,7 @@ A desktop app (like Claude Desktop) for students who do not use the command line
 ## Desktop updates
 
 When a release feed is configured, Desktop checks after startup and every 24 hours. **Help > Check for Updates** also checks on demand. Desktop verifies the release signature, size, and SHA-256 before showing an update notice. **Open download in browser** opens the release artifact for normal installation. **Later** dismisses the notice for that version in the current window. The update check runs independently of the chat.
+
+Fast-channel builds check the [fast-channel version file](../../../docs/desktop/version.json) on startup and every 24 hours. A different published commit shows **Update ready** with the release date. **Update** waits until answers and queued messages finish in every window. It starts the installer shipped with the current build, quits Desktop, and reopens it after a successful install. Help > **Show Update Logs** opens the log folder. Older installations without a local installer open the [fast-channel installer instructions](../../../docs/desktop/update.html).
+
+When publishing a fast-channel release, update the commit in all three installer scripts and in `docs/desktop/version.json` together. The version file contains the pinned commit and release date.

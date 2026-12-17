@@ -777,8 +777,8 @@ export function App() {
   // The application menu (main.ts buildMenu). Send the state, so the menu shows the permissions and options.
   const agentState = parseState(state.status.catchat);
   useEffect(() => {
-    api.menuState({ ...agentState, busy: state.busy, chat: !!info.chat, tree: showTree, webApp: !!tree.webApp, canUndo: undoSteps > 0, thinking: thinking.level, thinkingLevels: thinking.levels });
-  }, [state.status.catchat, state.busy, info.chat, showTree, undoSteps, thinking]);
+    api.menuState({ ...agentState, busy: state.busy, queued: state.queued.length > 0, chat: !!info.chat, tree: showTree, webApp: !!tree.webApp, canUndo: undoSteps > 0, thinking: thinking.level, thinkingLevels: thinking.levels });
+  }, [state.status.catchat, state.busy, state.queued.length, info.chat, showTree, undoSteps, thinking]);
   // The menu actions do the same thing as the buttons. The ref has the newest functions.
   const menuActions = useRef<(a: string) => unknown>(undefined);
   menuActions.current = (action) => {
@@ -888,13 +888,19 @@ export function App() {
         <ConversationMenu key={agentRun} project={info.project} busy={state.busy} tick={state.items.length} onNew={newChat} onOpen={openSession} />
       </div>}
 
-      {desktopUpdate && desktopUpdate.version !== updateDismissed && (
+      {desktopUpdate && (desktopUpdate.id ?? desktopUpdate.version) !== updateDismissed && (
         <div className="banner">
-          <span role="status">CatChat Desktop {desktopUpdate.version} is available.</span>
-          <button onClick={async () => {
-            if (!await api.openDesktopUpdate(desktopUpdate.version)) local((s) => notice(s, "error", "CatChat Desktop could not open the download."));
+          <span role="status">
+            {desktopUpdate.channel === "fast" ? `Update ready · ${desktopUpdate.version}` : `CatChat Desktop ${desktopUpdate.version} is available.`}
+            {desktopUpdate.channel === "fast" && (state.busy || state.queued.length > 0) && " You can update when the answer finishes."}
+          </span>
+          <button disabled={desktopUpdate.channel === "fast" && (state.busy || state.queued.length > 0)} onClick={async () => {
+            const error = desktopUpdate.id
+              ? (await api.installFastUpdate(desktopUpdate.id)).error
+              : await api.openDesktopUpdate(desktopUpdate.version) ? undefined : "CatChat Desktop could not open the download.";
+            if (error) local((s) => notice(s, "error", error));
           }}>{desktopUpdate.label}</button>
-          <button onClick={() => setUpdateDismissed(desktopUpdate.version)}>Later</button>
+          <button onClick={() => setUpdateDismissed(desktopUpdate.id ?? desktopUpdate.version)}>Later</button>
         </div>
       )}
 

@@ -27,7 +27,6 @@
   # Keep it the same as in install.sh and install-linux.sh.
   $Commit = "960f54c42cc4b1df1dfc08e81b2a792a3367cc4d"
   $NodeLine = "latest-v24.x" # Node.js LTS line
-  $Repo = if ($env:CATCHAT_REPO) { $env:CATCHAT_REPO } else { "https://codeload.github.com/msu/catatui/tar.gz/$Commit" }
   $App = if ($env:CATCHAT_DESKTOP_APP) { $env:CATCHAT_DESKTOP_APP } else { Join-Path $HOME ".catchat-desktop" }
   $Desktop = Join-Path $App "desktop"
   # The new version builds in these folders. The swap at the end moves them to npm\ and desktop\.
@@ -49,25 +48,46 @@
     throw "Install failed"
   }
 
+  if ($env:CATCHAT_DESKTOP_COMMIT) {
+    if ($env:CATCHAT_DESKTOP_COMMIT -cnotmatch '\A[0-9a-f]{40}\z') { Fail "the update commit must be a full Git commit SHA." }
+    $Commit = $env:CATCHAT_DESKTOP_COMMIT
+  }
+  $Repo = if ($env:CATCHAT_REPO) { $env:CATCHAT_REPO } else { "https://codeload.github.com/msu/catatui/tar.gz/$Commit" }
+
   $arch = switch ($env:PROCESSOR_ARCHITECTURE) {
     "AMD64" { "x64" }
     "ARM64" { "arm64" }
     default { Fail "CatChat Desktop does not support the CPU type $env:PROCESSOR_ARCHITECTURE." }
   }
 
-  # 0. Stop the programs from the fast-channel folder (CatChat Desktop, the agent, its git). Windows does not let
-  # the install replace files that a program uses. The UIT app is in a different folder, so it keeps running.
-  $running = @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($App, [StringComparison]::OrdinalIgnoreCase) })
-  if ($running.Count -gt 0) {
-    Write-Host "Closing CatChat Desktop (fast channel)..."
-    foreach ($p in $running) { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue }
-    Start-Sleep -Seconds 2
-  }
-
   $tmp = Join-Path ([IO.Path]::GetTempPath()) ("catchat-desktop-" + [Guid]::NewGuid())
-  New-Item -ItemType Directory -Path $tmp | Out-Null
   $oldPath = $env:Path
+  New-Item -ItemType Directory -Path $App -Force | Out-Null
+  $lock = Join-Path $App ".installing"
+  try { New-Item -ItemType Directory -Path $lock | Out-Null }
+  catch { Fail "another CatChat Desktop install is running." }
   try {
+    New-Item -ItemType Directory -Path $tmp | Out-Null
+    # 0. Wait for the app and its child processes to release the files before updating.
+    function Get-FastProcesses {
+      $prefix = [IO.Path]::GetFullPath($App).TrimEnd('\') + '\'
+      Get-CimInstance Win32_Process | Where-Object {
+        $_.ExecutablePath -and $_.ExecutablePath.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)
+      }
+    }
+    $running = @(Get-FastProcesses)
+    if ($env:CATCHAT_DESKTOP_RELAUNCH -eq "1") {
+      for ($i = 0; $running.Count -gt 0 -and $i -lt 5; $i++) {
+        Start-Sleep -Seconds 2
+        $running = @(Get-FastProcesses)
+      }
+      if ($running.Count -gt 0) { Fail "close the other CatChat Desktop fast-channel windows before updating." }
+    } elseif ($running.Count -gt 0) {
+      Write-Host "Closing CatChat Desktop (fast channel)..."
+      foreach ($p in $running) { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue }
+      Start-Sleep -Seconds 2
+    }
+
     # 1. Node.js. Download it only if the version changed.
     Write-Host "Looking for the newest Node.js ($NodeLine)..."
     $dist = "https://nodejs.org/dist/$NodeLine"
@@ -104,6 +124,11 @@
     try { Invoke-WebRequest $Repo -OutFile $tgz -UseBasicParsing }
     catch { Fail "cannot download CatChat from GitHub. Check your network connection." }
     Write-Host "Installing CatChat CLI..."
+    foreach ($d in @("npm", "desktop")) {
+      if (-not (Test-Path (Join-Path $App $d)) -and (Test-Path (Join-Path $App "$d.old"))) {
+        Rename-Item (Join-Path $App "$d.old") $d
+      }
+    }
     foreach ($old in @($NewNpm, $NewDesktop, (Join-Path $App "npm.old"), (Join-Path $App "desktop.old"))) { Remove-Retry $old }
     & $npm install --global --prefix $NewNpm --cache (Join-Path $App "npm-cache") --no-fund --no-audit --loglevel=error $tgz
     if ($LASTEXITCODE -ne 0) { Fail "npm cannot install CatChat CLI. Read the npm error above, then run this script again." }
@@ -122,6 +147,12 @@
     $top = Get-ChildItem $src -Directory | Where-Object { Test-Path (Join-Path $_.FullName "desktop\main.ts") } | Select-Object -First 1
     if (-not $top) { Fail "the CatChat download has no desktop folder." }
     Move-Item (Join-Path $top.FullName "desktop") $NewDesktop
+    $installer = Get-Item (Join-Path $top.FullName "docs\desktop\install.ps1") -ErrorAction SilentlyContinue
+    if ($installer -and -not $installer.PSIsContainer -and -not ($installer.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+      $helpers = Join-Path $NewDesktop "fast-installers"
+      New-Item -ItemType Directory -Path $helpers -Force | Out-Null
+      Copy-Item -LiteralPath $installer.FullName -Destination (Join-Path $helpers "install.ps1")
+    }
 
     # 4. The packages and the build. Electron (about 100 MB) comes from GitHub.
     Push-Location $NewDesktop
@@ -160,14 +191,17 @@
 
     # The swap. The old version stays in npm.old and desktop.old until both new folders are in place.
     $moved = @()
+    $installedNpm = $false
     try {
       foreach ($d in @("npm", "desktop")) {
         $path = Join-Path $App $d
         if (Test-Path $path) { Rename-Item $path "$d.old"; $moved += $d }
       }
       Rename-Item $NewNpm "npm"
+      $installedNpm = $true
       Rename-Item $NewDesktop "desktop"
     } catch {
+      if ($installedNpm) { Rename-Item (Join-Path $App "npm") "npm.new" -ErrorAction SilentlyContinue }
       foreach ($d in $moved) { if (-not (Test-Path (Join-Path $App $d))) { Rename-Item (Join-Path $App "$d.old") $d -ErrorAction SilentlyContinue } }
       Fail "cannot move the new version in place ($($_.Exception.Message)). Close CatChat Desktop and all File Explorer windows in $App, then run this script again. The old version stays."
     }
@@ -196,5 +230,6 @@
   } finally {
     $env:Path = $oldPath
     Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $lock -Force -ErrorAction SilentlyContinue
   }
 }

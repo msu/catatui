@@ -33,6 +33,7 @@
       "webapp.ts",
       "update.ts",
       "update-config.ts",
+      "fast-update.ts",
       "dist/**",
       "build/icon.png",
       "package.json"

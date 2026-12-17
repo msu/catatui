@@ -3,7 +3,7 @@
 // The IPC payloads are `any` for now. main.ts has the handlers.
 
 type Unsubscribe = () => void;
-type DesktopUpdateOffer = { version: string; label: string };
+type DesktopUpdateOffer = { version: string; label: string; id?: string; channel?: "fast" };
 type On = (fn: (data: any) => void) => Unsubscribe;
 
 interface CatChatBridge {
@@ -86,7 +86,8 @@ interface CatChatBridge {
   menuState(st: object): void;
   onMenu: On;
   getDesktopUpdate(): Promise<DesktopUpdateOffer | undefined>;
-  openDesktopUpdate(version: string): Promise<boolean>;
+  openDesktopUpdate(id: string): Promise<boolean>;
+  installFastUpdate(id: string): Promise<{ error?: string }>;
   onDesktopUpdate(fn: (offer: DesktopUpdateOffer | undefined) => void): Unsubscribe;
 }
 

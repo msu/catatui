@@ -24,7 +24,6 @@ set -eu
 # Keep it the same as in install-linux.sh and install.ps1.
 COMMIT="960f54c42cc4b1df1dfc08e81b2a792a3367cc4d"
 NODE_LINE="latest-v24.x" # Node.js LTS line
-REPO="${CATCHAT_REPO:-https://codeload.github.com/msu/catatui/tar.gz/$COMMIT}"
 APP="${CATCHAT_DESKTOP_APP:-$HOME/.catchat-desktop}"
 DESKTOP="$APP/desktop"
 # The new version builds in these folders. The swap at the end moves them to npm/ and desktop/.
@@ -33,6 +32,14 @@ NEW_DESKTOP="$APP/desktop.new"
 
 say() { printf '%s\n' "$*"; }
 fail() { say "Install failed: $*" >&2; exit 1; }
+if [ -n "${CATCHAT_DESKTOP_COMMIT:-}" ]; then
+  COMMIT="$CATCHAT_DESKTOP_COMMIT"
+  case "$COMMIT" in
+    *[!0123456789abcdef]*) fail "the update commit must be a full Git commit SHA." ;;
+  esac
+  [ "${#COMMIT}" -eq 40 ] || fail "the update commit must be a full Git commit SHA."
+fi
+REPO="${CATCHAT_REPO:-https://codeload.github.com/msu/catatui/tar.gz/$COMMIT}"
 
 [ "$(uname -s)" = Darwin ] || fail "this script works only on macOS. On Linux, use install-linux.sh. On Windows, use install.ps1."
 case "$(uname -m)" in
@@ -44,7 +51,13 @@ command -v curl >/dev/null || fail "curl is not installed. Install curl, then ru
 sha() { shasum -a 256 "$1" | cut -d' ' -f1; }
 
 tmp="$(mktemp -d)"
-trap 'rm -rf "$tmp"' EXIT
+lock="$APP/.installing"
+mkdir -p "$APP"
+if ! mkdir "$lock" 2>/dev/null; then
+  rm -rf "$tmp"
+  fail "another CatChat Desktop install is running."
+fi
+trap 'rm -rf "$tmp"; rmdir "$lock"' EXIT
 
 # 1. Node.js. Download it only if the version changed.
 say "Looking for the newest Node.js ($NODE_LINE)..."
@@ -74,6 +87,11 @@ node="$APP/node/bin"
 say "Downloading CatChat..."
 curl -fsSL "$REPO" -o "$tmp/catchat.tgz" || fail "cannot download CatChat from GitHub. Check your network connection."
 say "Installing CatChat CLI..."
+for d in npm desktop; do
+  if [ ! -e "$APP/$d" ] && [ -e "$APP/$d.old" ]; then
+    mv "$APP/$d.old" "$APP/$d" || fail "cannot restore the previous $d folder."
+  fi
+done
 rm -rf "$NEW_NPM" "$NEW_DESKTOP" "$APP/npm.old" "$APP/desktop.old"
 PATH="$node:$PATH" npm install --global --prefix "$NEW_NPM" --cache "$APP/npm-cache" --no-fund --no-audit --loglevel=error "$tmp/catchat.tgz" \
   || fail "npm cannot install CatChat CLI. Read the npm error above, then run this script again."
@@ -86,6 +104,11 @@ mkdir "$tmp/src"
 tar -xzf "$tmp/catchat.tgz" -C "$tmp/src" --strip-components 1 || fail "cannot unpack the CatChat download."
 [ -f "$tmp/src/desktop/main.ts" ] || fail "the CatChat download has no desktop folder."
 mv "$tmp/src/desktop" "$NEW_DESKTOP"
+installer="$tmp/src/docs/desktop/install.sh"
+if [ -f "$installer" ] && [ ! -L "$installer" ]; then
+  mkdir -p "$NEW_DESKTOP/fast-installers"
+  cp "$installer" "$NEW_DESKTOP/fast-installers/install.sh"
+fi
 
 # 4. The packages and the build. npm and Vite need node on the PATH. Electron (about 100 MB) comes from GitHub.
 cd "$NEW_DESKTOP"
@@ -117,13 +140,29 @@ printf '{ "root": "%s", "channel": "fast", "commit": "%s" }\n' "$pkg" "$COMMIT" 
 
 # The swap. The old version stays in npm.old and desktop.old until both new folders are in place.
 cd "$APP"
-for d in npm desktop; do
-  if [ -e "$APP/$d" ]; then mv "$APP/$d" "$APP/$d.old" || fail "cannot move the old $d folder. Quit CatChat Desktop, then run this script again."; fi
-done
-mv "$NEW_NPM" "$APP/npm" && mv "$NEW_DESKTOP" "$DESKTOP" || {
-  for d in npm desktop; do [ -e "$APP/$d" ] || mv "$APP/$d.old" "$APP/$d" 2>/dev/null; done
-  fail "cannot move the new version in place. The old version stays."
+restore_old() {
+  for d in desktop npm; do
+    if [ -e "$APP/$d.old" ]; then
+      mv "$APP/$d.old" "$APP/$d" || say "Backup remains at $APP/$d.old."
+    fi
+  done
 }
+
+for d in npm desktop; do
+  if [ -e "$APP/$d" ] && ! mv "$APP/$d" "$APP/$d.old"; then
+    restore_old
+    fail "cannot move the old $d folder. Quit CatChat Desktop, then run this script again."
+  fi
+done
+if ! mv "$NEW_NPM" "$APP/npm"; then
+  restore_old
+  fail "cannot move the new CLI in place."
+fi
+if ! mv "$NEW_DESKTOP" "$DESKTOP"; then
+  mv "$APP/npm" "$NEW_NPM" || fail "cannot roll back the CLI. Backup remains at $APP/npm.old."
+  restore_old
+  fail "cannot move the new Desktop in place."
+fi
 rm -rf "$APP/npm.old" "$APP/desktop.old"
 epkg="$DESKTOP/node_modules/electron"
 

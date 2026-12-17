@@ -23,17 +23,16 @@ The scripts are `docs/desktop/install.ps1`, `docs/desktop/install.sh`, and `docs
 ## The update button (card-40)
 
 - `docs/desktop/version.json`: `{ "commit": <the pinned commit>, "date": <the release date> }`. The app compares `commit` with `commit` in its `root.json`. Each release changes the 3 scripts and version.json together.
-- The app starts the script detached, with `CATCHAT_DESKTOP_RELAUNCH=1`, then quits. At the end, the script starts the app again (macOS and Linux: `bin/catchat-desktop`; Windows: `electron.exe` with the desktop folder).
-- On Windows the script stops all programs from `~\.catchat-desktop` before the install.
+- The installer bundles the matching script from the pinned source in `desktop/fast-installers/`. Desktop hands the local script the published `CATCHAT_DESKTOP_COMMIT` and `CATCHAT_DESKTOP_RELAUNCH=1`. The script waits for Desktop to quit, stages the build, then restarts the app after a successful swap. Help → **Show Update Logs** opens the installation logs. Installations without the bundled helper open the installer instructions in the browser.
+- On Windows an update started in Desktop waits for the fast-channel processes to release their files. The manual installer can close the fast-channel processes.
 
 ## Decisions
 
 - The app files are in `~/.catchat-desktop`, not in `~/.catchat`. On macOS, the agent sandbox (`bin/catchat.sb`) lets the agent write all of `~/.catchat`. The app files have the CLI code and the sandbox profile, so the agent must not write them. The UIT app and the old catai also keep the app outside `~/.catchat` (the boss, 2026-12-17). Do not widen `catchat.sb` for this.
 - The fast channel and the UIT app use the same data folder (`~/.catchat`: the sign-in, the settings, the chats). They are separate from catatui and catai (`~/.catatui`).
-- Pin one commit (`COMMIT`, `$Commit`) for the CLI and the app, so a push does not change the installs. To release, change the commit in the 3 scripts. The commit must be on GitHub. A script cannot pin its own commit, so pin the commit before the release commit.
+- Pin one commit (`COMMIT`, `$Commit`) for the CLI and the app, so a push does not change the installs. To release, change the commit in the three scripts and in `docs/desktop/version.json` together. The commit must be on GitHub. A script cannot pin its own commit, so pin the commit before the release commit.
 - The scripts do not use the catatui installer (`docs/install.sh`): it installs the `catatui` package name from `fall-2026`. On `master` the package is `catchat-cli`.
 - No code signing, the same as catai. Downloads by `curl` and `Invoke-WebRequest` do not get the internet download mark.
-- No in-app update. The update menu (`desktop/update-config.ts`) is off while `UPDATE_FEED_URL` is empty. An update button for the fast channel is a separate decision.
 
 ## Subtleties
 
