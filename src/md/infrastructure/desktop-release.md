@@ -11,7 +11,7 @@ The builds are not signed. On a Mac with no certificate, the build gives the app
 
 ## 1. Set the Version
 
-1. On a Mac, check out the `catchat` branch.
+1. On a Mac, check out the `master` branch.
 2. Set `version` in `desktop/package.json`. The installer file names use this version.
 3. If the CLI changed, also set `version` in the root `package.json`.
 4. Add an entry to `CHANGELOG.md`.
@@ -39,7 +39,7 @@ Requirements:
 Steps:
 
 1. Open PowerShell.
-2. Clone the repository and check out the `catchat` branch, at the same commit as the Mac build.
+2. Clone the repository and check out the `master` branch, at the same commit as the Mac build.
 3. In the repository root, run `npm install`.
 4. Make sure that the git program is present: `Test-Path node_modules\dugite\git\cmd\git.exe` must print `True`.
    If it prints `False`, npm did not run the install script of dugite. Run `npm rebuild dugite`, then do this check again.

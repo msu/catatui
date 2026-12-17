@@ -2,7 +2,7 @@
 
 Hidden command-line installers for internal tests of the desktop app (catai). The site does not link to them.
 
-catai is the old name of CatChat Desktop. The scripts install a commit from `fall-2026`, so the old names (catai, catatui, `~/.catatui`) are the real installed names. The new CatChat Desktop installers are in [desktop-release.md](desktop-release.md).
+catai is the old name of CatChat Desktop. The scripts install a commit from `fall-2026`, so the old names (catai, catatui, `~/.catatui`) are the real installed names. The new CatChat Desktop installers are in [desktop-release.md](desktop-release.md), and the CatChat version of these scripts is the fast channel ([fast-channel.md](fast-channel.md)).
 
     irm https://catatui.cs.montana.edu/catai/install.ps1 | iex           # Windows
     curl -fsSL https://catatui.cs.montana.edu/catai/install.sh | sh     # macOS
@@ -25,7 +25,7 @@ The scripts are `docs/catai/install.ps1`, `docs/catai/install.sh`, and `docs/cat
 - Build on the target computer, not on a Mac. Reasons: dugite and Electron download the files for the system where npm runs, and there is no code signing yet.
 - Pin one commit (`$Commit`, `COMMIT`) for catatui and catai, so a push does not change the installs. To release, change the commit in the 3 scripts.
 - No code signing. Downloads by `Invoke-WebRequest` and `curl` do not get the internet download mark, so SmartScreen and Gatekeeper do not check the app. The Electron.app from the Electron release has an ad hoc signature.
-- These scripts do not use the electron-builder installers. The `catchat` branch builds them (`npm run dist:mac`, `npm run dist:win`), but they are not signed and have no release host yet.
+- These scripts do not use the electron-builder installers. `master` builds them (`npm run dist:mac`, `npm run dist:win`), but they are not signed and have no release host yet.
 
 ## Subtleties
 
