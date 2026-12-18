@@ -49,7 +49,7 @@ interface AppInfo {
   project: string; chat?: boolean; kind?: string; resumeProject?: string; lastProject?: string; openSession?: string;
   signedIn?: boolean; user?: string; expiryDays?: number; demo?: boolean; profile?: Profile;
   // The sign-in screen (config.ts ssoOn and keyPage, auth.ts keySteps).
-  sso?: boolean; keyPage?: string; keyPageName?: string; keySteps?: string[];
+  sso?: boolean; link?: boolean; keyPage?: string; keyPageName?: string; keySteps?: string[];
 }
 // The model of the agent (pi get_state, get_available_models).
 interface Model { id: string; provider: string; name?: string }
@@ -3019,16 +3019,28 @@ function SignIn({ info, onDone }: { info: AppInfo; onDone: () => void }) {
   const [url, setUrl] = useState("");
   const [key, setKey] = useState("");
   const [checking, setChecking] = useState(false);
+  // A state change from the device link (for example "No connection"), shown while the app waits.
+  const [progress, setProgress] = useState("");
 
   useEffect(() => api.onSignInUrl(setUrl), []);
+  useEffect(() => api.onSignInProgress((m: string) => { setProgress(m); announce(m); }), []);
 
   async function sso() {
     setError("");
+    setProgress("");
     setStep("waiting");
     const r = await api.signInSso();
     if (r.ok) return success(r.user);
-    setStep("start");
+    // A cancel from "Paste a key instead" already moved to the key step.
+    setStep((s) => (s === "key" ? s : "start"));
     if (!/cancelled/.test(r.error)) setError(r.error);
+  }
+
+  // Stop the browser sign-in and show the key step.
+  function pasteInstead() {
+    api.signInCancel();
+    setError("");
+    setStep("key");
   }
 
   // Show the "signed in" animation, then go on.
@@ -3058,9 +3070,9 @@ function SignIn({ info, onDone }: { info: AppInfo; onDone: () => void }) {
 
         {step === "start" && (
           <>
-            <p className="muted">CatChat Desktop uses the free MSU CatChat models. Sign in with your MSU account, then click "Create key" in the browser.</p>
+            <p className="muted">CatChat Desktop uses the free MSU CatChat models. Sign in with your MSU account, then click {info.link ? "Approve" : "\"Create key\""} in the browser.</p>
             <button className="big" onClick={sso}>Sign in with your MSU account</button>
-            <button className="link" onClick={() => setStep("key")}>Use a key from {info.keyPageName ?? "catchat access"} instead</button>
+            <button className="link" onClick={() => setStep("key")}>{info.link ? "Paste a key instead" : `Use a key from ${info.keyPageName ?? "catchat access"} instead`}</button>
           </>
         )}
 
@@ -3077,9 +3089,11 @@ function SignIn({ info, onDone }: { info: AppInfo; onDone: () => void }) {
 
         {step === "waiting" && (
           <>
-            <p>Finish the sign-in in your browser.</p>
+            <p>{info.link ? "Sign in with your MSU account in your browser, then click Approve." : "Finish the sign-in in your browser."}</p>
             <p className="muted">If the browser did not open, <button className="link inline" onClick={() => api.openExternal(url)} disabled={!url}>open the page again</button>.</p>
+            {progress && <p className="muted" role="status">{progress}</p>}
             <button className="secondary" onClick={() => api.signInCancel()}>Cancel</button>
+            {info.link && <button className="link" onClick={pasteInstead}>Paste a key instead</button>}
           </>
         )}
 

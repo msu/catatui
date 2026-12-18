@@ -108,7 +108,7 @@ const { createJiti } = await import(pathToFileURL(JITI).href);
 const jiti = createJiti(import.meta.url);
 const auth = await jiti.import(join(ROOT, "src", "catchat", "auth.ts"));
 const store = await jiti.import(join(ROOT, "src", "catchat", "store.ts"));
-const { CHANGE_TOOLS, CATCHAT_API, MAIN_MODELS, keyPage, pickModelId, ssoOn, toolPaths } = await jiti.import(join(ROOT, "src", "catchat", "config.ts"));
+const { CHANGE_TOOLS, CATCHAT_API, DEVICE_LINK_APPS, MAIN_MODELS, deviceLinkApi, keyPage, pickModelId, ssoOn, toolPaths } = await jiti.import(join(ROOT, "src", "catchat", "config.ts"));
 // git from the dugite package (git.ts), with the safety settings. The student does not need to install git.
 const { gitSync, git: gitAsync } = await jiti.import(join(ROOT, "src", "catchat", "git.ts"));
 // The CatChat Desktop GitHub sign-in (a pasted token) for the git tools.
@@ -1187,8 +1187,9 @@ ipcMain.handle("info", (e) => {
   const resumeProject = st.lastKind === "project" ? lastProject : undefined;
   return {
     project, chat: isChat(project), kind: kindOf(project), resumeProject, lastProject, openSession, signedIn: !!cred, user: cred?.user, expiryDays: store.expiryDays(cred),
-    // The sign-in screen: SSO only with CATCHAT_SSO=1 (config.ts ssoOn), else a pasted key from the key page.
-    sso: ssoOn(), keyPage: keyPage(), keyPageName: auth.keyPageName(), keySteps: auth.keySteps(),
+    // The sign-in screen: the browser button for the device link (config.ts deviceLinkApi, from the MindRouter switch)
+    // or the old SSO (CATCHAT_SSO=1, config.ts ssoOn), else only a pasted key from the key page.
+    sso: !!deviceLinkApi() || ssoOn(), link: !!deviceLinkApi(), keyPage: keyPage(), keyPageName: auth.keyPageName(), keySteps: auth.keySteps(),
     demo: DEMO, profile: DEMO ? profileData.PROFILE : undefined,
   };
 });
@@ -1230,18 +1231,20 @@ async function restoreMode(c: WindowCtx) {
   c.modeRestored = true;
 }
 
-// MSU SSO (CatChat App Connect), the same flow as the CLI. The renderer shows the URL in case no browser opens.
+// The browser sign-in, the same flow as the CLI: the MindRouter device link (from the switch), else MSU SSO
+// (CatChat App Connect). The renderer shows the URL in case no browser opens.
 ipcMain.handle("sign-in-sso", async (e) => {
   const c = ctxOf(e);
   const win = c?.win;
   signIn?.abort();
   signIn = new AbortController();
   try {
-    const cred = await auth.ssoLogin({
-      onAuth: ({ url }: { url: string }) => { shell.openExternal(url); toRenderer(c, "sign-in-url", url); },
-      onProgress: (m: string) => toRenderer(c, "sign-in-progress", m),
-      signal: signIn.signal,
-    });
+    const open = (url: string) => { shell.openExternal(url); toRenderer(c, "sign-in-url", url); };
+    const progress = (m: string) => toRenderer(c, "sign-in-progress", m);
+    const api = deviceLinkApi();
+    const cred = api
+      ? await auth.linkLogin({ onUrl: open, onProgress: progress, signal: signIn.signal }, { api, app: DEVICE_LINK_APPS.desktop, version: app.getVersion() })
+      : await auth.ssoLogin({ onAuth: ({ url }: { url: string }) => open(url), onProgress: progress, signal: signIn.signal });
     store.saveCredential(cred);
     // The student was in the browser. Bring the app to the front for the "signed in" animation.
     if (win) {
@@ -1263,7 +1266,7 @@ ipcMain.on("sign-in-cancel", () => signIn?.abort());
 // A key that the student made at catchat access and pasted.
 ipcMain.handle("sign-in-key", async (_e, raw: unknown) => {
   try {
-    const cred = await auth.pastedKey(String(raw ?? ""));
+    const cred = await auth.pastedKey(String(raw ?? ""), deviceLinkApi() ?? CATCHAT_API);
     // A pasted key has no name. LiteLLM knows the key alias (<NetID>_<name>) and the user id (the NetID).
     // MindRouter (from 2026-12-21) has no key info for users, so the app shows "MSU account".
     try {

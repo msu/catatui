@@ -1,14 +1,32 @@
 # Feature: Sign-in
 
-The code is in `src/catchat/auth.ts`. The student makes a key on the key page and pastes it.
+The code is in `src/catchat/auth.ts` and `src/catchat/device-link.ts`. From the MindRouter switch, the student approves the sign-in in the browser (the device link). Before the switch, the student makes a key on the key page and pastes it.
+
+## Device link (MindRouter, from 2026-12-21)
+
+The MindRouter device link is from UIT (Travis, 2026-12-17). The test server is `https://catchat-mindrouter.msu.montana.edu`.
+
+1. `POST /api/v1/device-link/request` with `device_name` (the host name), `platform` (`mac`, `windows`, or `linux`), `client_version`, and `app_slug`. The reply has `approval_url`, `approval_token`, `device_code`, and `expires_at`.
+2. The app opens `approval_url` in the browser and shows it. The student signs in with the MSU account and clicks Approve. After a sign-in, MindRouter sends the student back to the approval page (a cookie for 10 minutes).
+3. The app polls `GET /api/v1/device-link/{approval_token}/status` every 3 seconds. The reply is `pending`, `approved`, `denied`, or `expired`. It has no key.
+4. At `approved`, the app sends `POST /api/v1/device-link/{approval_token}/claim` with the `device_code`. The reply is `{apikey, expires_at}`. MindRouter makes the key at this time and gives it one time only. The key name is `Device: <device_name>`.
+5. The app tests the key at `/v1/models`, then saves it like a pasted key, with `expires_at` as the expiry.
+
+- App names (`DEVICE_LINK_APPS` in config.ts): `catchat-cli` and `catchat-desktop`. MindRouter refuses an app that is not on its allowlist (403).
+- The gate (`deviceLinkApi` in config.ts): the device link starts at `MINDROUTER_SWITCH`, at `CATCHAT_API`. Before it, the old sign-in stays. `CATCHAT_DEVICE_LINK=test` uses the test server for a test before the switch. The host is fixed in the code, so a key cannot go to a different server.
+- Limits: the link expires after 1 hour. The claim must come in 15 minutes after the approval. MindRouter refuses more than 10 requests in one minute from one address (429). The key uses the group expiry (45 days by default) and the group key limit.
+- No connection while the app polls: the app tells the student one time, then tries again, each time later (up to 30 seconds). The claim gets 5 tries.
+- The CLI shows the URL and a paste box at the same time. A pasted key stops the wait. The desktop app has "Paste a key instead".
+- Never log the approval token, the device code, or the key. The device code stays in the app.
+- 2026-12-17 test: the first version gave the key only in the browser. UIT then added the claim step.
 
 ## The move to MindRouter (2026-12-21)
 
 - On the evening of 2026-12-21 the CatChat API moves to MindRouter (UIT). The `/v1` API stays at `catchat-api.msu.montana.edu`. All keys stop. catchat-access (its keys and App Connect) goes away.
 - The key page (`keyPage` in config.ts): catchat access before `MINDROUTER_SWITCH` (17:00 Mountain time), then `https://catchat-api.msu.montana.edu/dashboard`. The key steps change at the same time (`keySteps`). UIT did not confirm the dashboard address; the MindRouter docs name `/dashboard` for API keys.
-- MSU SSO (App Connect) is off (`ssoOn`). MindRouter has no app sign-in yet; UIT must build it, and it needs a server for the app credential. `CATCHAT_SSO=1` turns the old flow on (CLI menu with two options, desktop SSO button). It works only until the switch.
+- MSU SSO (App Connect) is off (`ssoOn`). From the switch, the device link replaces it. `CATCHAT_SSO=1` turns the old flow on (CLI menu with two options, desktop SSO button). It works only until the switch.
 - A 401 from CatChat in a chat (an old key after the switch, or a revoked key): CatChat CLI says "Your CatChat key does not work. Sign in again" and types `/catchat login`. The desktop app shows the same text and a "Sign In" banner.
-- Not known: how long a MindRouter key is valid. CatChat CLI still treats a pasted key as valid for 180 days, so the expiry warning can be wrong after the switch.
+- A device link key has its expiry from MindRouter (45 days by default). CatChat CLI still treats a pasted key as valid for 180 days, so the expiry warning can be wrong for a pasted MindRouter key.
 
 The old sign-in menu (with `CATCHAT_SSO=1`) has two options:
 

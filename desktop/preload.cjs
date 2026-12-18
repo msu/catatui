@@ -22,6 +22,7 @@ contextBridge.exposeInMainWorld("catchat", {
   signInKey: (key) => ipcRenderer.invoke("sign-in-key", key),
   signOut: () => ipcRenderer.invoke("sign-out"),
   onSignInUrl: on("sign-in-url"),
+  onSignInProgress: on("sign-in-progress"),
   openExternal: (url) => ipcRenderer.send("open-external", url),
   gitHubState: () => ipcRenderer.invoke("github-state"),
   gitHubTokenPage: () => ipcRenderer.send("github-token-page"),

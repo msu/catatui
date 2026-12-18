@@ -21,6 +21,7 @@ interface CatChatBridge {
   signInKey(key: string): Promise<any>;
   signOut(): Promise<any>;
   onSignInUrl: On;
+  onSignInProgress: On;
   openExternal(url: string): void;
   gitHubState(): Promise<any>;
   gitHubTokenPage(): void;

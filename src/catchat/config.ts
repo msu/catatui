@@ -13,6 +13,17 @@ export const keyPage = (now = Date.now()) => (now < MINDROUTER_SWITCH ? CATCHAT_
 // The MSU SSO sign-in (App Connect at catchat-access) is off: MindRouter has no app sign-in yet. UIT must build it,
 // and it needs a server for the app credential. CATCHAT_SSO=1 turns the old SSO on (it works until the switch).
 export const ssoOn = (env: Record<string, string | undefined> = process.env) => env.CATCHAT_SSO === "1";
+// MindRouter device link (src/md/features/sign-in.md): the app asks for a link, the student approves it in the browser,
+// and the app gets a key. It works only on MindRouter, so from MINDROUTER_SWITCH. CATCHAT_DEVICE_LINK=test uses the
+// MindRouter test server for the sign-in only (a test before the switch). The host is fixed, so a key cannot go elsewhere.
+export const MINDROUTER_TEST = "https://catchat-mindrouter.msu.montana.edu";
+// The app names on the MindRouter allowlist (UIT, 2026-12-17).
+export const DEVICE_LINK_APPS = { cli: "catchat-cli", desktop: "catchat-desktop" } as const;
+// The server for the device link, or undefined if it is off (before the switch).
+export function deviceLinkApi(now = Date.now(), env: Record<string, string | undefined> = process.env): string | undefined {
+  if (env.CATCHAT_DEVICE_LINK === "test") return MINDROUTER_TEST;
+  return now >= MINDROUTER_SWITCH ? CATCHAT_API : undefined;
+}
 // The key name for SSO sign-in. CatChat names the key <username>_catatui.
 // TODO: the old name stays until the CatChat team confirms that a new client name works.
 export const CLIENT_NAME = "catatui";
