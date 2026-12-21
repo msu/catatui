@@ -24,10 +24,12 @@ const feedbackEmail = '';
 // False lets iOS and Android send the sound to Apple or Google when the phone has no speech model of its own.
 const voiceOnDeviceOnly = true;
 
-const defaultModel = 'Qwen3.8-27B';
+// On 2026-12-21 the CatChat API moves to MindRouter. It has the -newest aliases: UIT points each one at the newest model
+// of a family. The old ids are for the API before the move (LiteLLM). Remove them after the move.
+const defaultModel = 'qwen-newest';
 
 // The first match in this list becomes the model, if the student did not select one.
-final preferredModels = [RegExp(r'^qwen3\.\d+-27b$', caseSensitive: false), RegExp(r'^gpt-oss:120b$'), RegExp(r'^gemma4-31b', caseSensitive: false)];
+final preferredModels = [RegExp(r'^qwen-newest$'), RegExp(r'^gpt-newest$'), RegExp(r'^gemma-newest$'), RegExp(r'^qwen3\.\d+-27b$', caseSensitive: false), RegExp(r'^gpt-oss:120b$'), RegExp(r'^gemma4-31b', caseSensitive: false)];
 
 // Notes shown under the model id in the model menu. Keys are CatChat model ids.
 const modelNotes = <String, String>{
@@ -45,6 +47,11 @@ const modelNotes = <String, String>{
 
 // Names for students in the model menu. Keys are CatChat model ids. A model with no name shows its id.
 const modelNames = <String, String>{
+  'qwen-newest': 'Qwen (newest)',
+  'gpt-newest': 'GPT-OSS (newest)',
+  'gemma-newest': 'Gemma (newest)',
+  'mistral-newest': 'Mistral (newest)',
+  'meta-newest': 'Meta (newest)',
   'Qwen3.8-27B': 'Qwen 3.8',
   'gpt-oss:120b': 'GPT-OSS 120B',
   'gemma4-31B-it': 'Gemma 4',

@@ -13,6 +13,8 @@ void main() {
     expect(pickModel(['llama3.1:8b', 'gpt-oss:120b'], null), 'gpt-oss:120b');
     expect(pickModel(['llama3.1:8b'], null), 'llama3.1:8b');
     expect(pickModel([], null), isNull);
+    // MindRouter (from 2026-12-21): the -newest alias comes first.
+    expect(pickModel(['Qwen3.8-27B', 'gpt-newest', 'qwen-newest'], null), 'qwen-newest');
   });
 
   test('menuOrder: preferred models, then the others, then the specialist models', () {
