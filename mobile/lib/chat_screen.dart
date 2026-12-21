@@ -260,7 +260,13 @@ class _ChatScreenState extends State<ChatScreen> {
     // The height for the error text and its buttons, over the message box. A phone on its side with the keyboard
     // up has almost none: the error waits until the keyboard closes, and the message box stays on the screen.
     final media = MediaQuery.of(context);
-    final errorRoom = media.size.height - media.viewInsets.bottom - media.padding.vertical - kToolbarHeight - 72;
+    // The message box has at most 6 lines, and fewer when the room is short (large text, the keyboard up, a phone
+    // on its side): Send is at the bottom of the box and must stay above the keyboard.
+    final room = media.size.height - media.viewInsets.bottom - media.padding.vertical - kToolbarHeight;
+    final scale = media.textScaler.scale(1);
+    final inputLines = inputLinesFor(room, scale);
+    // The room that is left above the message box, for the error, the banner and the "can be wrong" line.
+    final errorRoom = room - inputHeight(inputLines, scale);
     return Scaffold(
       key: _scaffold,
       onDrawerChanged: (open) {
@@ -291,7 +297,7 @@ class _ChatScreenState extends State<ChatScreen> {
             least: 64 * MediaQuery.textScalerOf(context).scale(1) + 12,
             child: Column(
               children: [
-                if (credential != null && credential.expiresSoon)
+                if (credential != null && credential.expiresSoon && errorRoom >= 200 * scale)
                   MaterialBanner(
                     content: Text('Your CatChat key expires ${credential.expiresIn}.'),
                     actions: [
@@ -403,7 +409,7 @@ class _ChatScreenState extends State<ChatScreen> {
                             controller: _input,
                             focusNode: _inputFocus,
                             minLines: 1,
-                            maxLines: 6,
+                            maxLines: inputLines,
                             textCapitalization: TextCapitalization.sentences,
                             decoration: InputDecoration(
                               hintText: 'Message CatChat',
@@ -445,7 +451,7 @@ class _ChatScreenState extends State<ChatScreen> {
                 // Always there, not only at the first start: a wrong answer with no warning is the first complaint
                 // about each assistant. Not on a phone on its side with the keyboard up: no room.
                 // More room at a large text size: the line has two lines there.
-                if (errorRoom >= 100 * MediaQuery.textScalerOf(context).scale(1))
+                if (errorRoom >= 150 * scale)
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
                     child: Text(
@@ -463,6 +469,17 @@ class _ChatScreenState extends State<ChatScreen> {
       ),
     );
   }
+}
+
+// The height of the message box with its padding, for [lines] lines of text at the text size [scale].
+double inputHeight(int lines, double scale) => lines * 24 * scale + 20 + 12;
+
+// The lines of the message box: 6, or as many as fit in about half of the [room] over the keyboard. Always 1.
+int inputLinesFor(double room, double scale) {
+  for (var lines = 6; lines > 1; lines--) {
+    if (inputHeight(lines, scale) <= room * 0.5) return lines;
+  }
+  return 1;
 }
 
 // Gives its child at least [least] of height. With less room, the bottom of the child is on the screen and its

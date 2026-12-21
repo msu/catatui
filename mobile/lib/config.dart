@@ -29,7 +29,14 @@ const voiceOnDeviceOnly = true;
 const defaultModel = 'qwen-newest';
 
 // The first match in this list becomes the model, if the student did not select one.
-final preferredModels = [RegExp(r'^qwen-newest$'), RegExp(r'^gpt-newest$'), RegExp(r'^gemma-newest$'), RegExp(r'^qwen3\.\d+-27b$', caseSensitive: false), RegExp(r'^gpt-oss:120b$'), RegExp(r'^gemma4-31b', caseSensitive: false)];
+final preferredModels = [
+  RegExp(r'^qwen-newest$'),
+  RegExp(r'^gpt-newest$'),
+  RegExp(r'^gemma-newest$'),
+  RegExp(r'^qwen3\.\d+-27b$', caseSensitive: false),
+  RegExp(r'^gpt-oss:120b$'),
+  RegExp(r'^gemma4-31b', caseSensitive: false),
+];
 
 // Notes shown under the model id in the model menu. Keys are CatChat model ids.
 const modelNotes = <String, String>{

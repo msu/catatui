@@ -258,7 +258,16 @@ class MathSyntax extends md.InlineSyntax {
   }
 }
 
-// Draws a math element. TeX that the package cannot read shows as its text.
+// A formula that defines a command (\newcommand, \def) can grow to millions of symbols from some hundred characters:
+// each use of the command copies its text. The package limits the count of uses, not the size.
+final _texDefinition = RegExp(r'\\(?:(?:re)?newcommand|providecommand|[egx]?def|let|futurelet|global)(?![A-Za-z])');
+// A long formula of a textbook is some hundred characters.
+const maxFormula = 2000;
+
+// True: the app shows this formula as its TeX text, and does not draw it.
+bool formulaAsText(String tex) => tex.length > maxFormula || _texDefinition.hasMatch(tex);
+
+// Draws a math element. TeX that the package cannot read, and a formula that is too much work, shows as its text.
 class MathBuilder extends MarkdownElementBuilder {
   @override
   Widget? visitElementAfterWithContext(BuildContext context, md.Element element, TextStyle? preferredStyle, TextStyle? parentStyle) {
@@ -266,6 +275,10 @@ class MathBuilder extends MarkdownElementBuilder {
     final tex = texForScreen(element.textContent).replaceAllMapped(_tag, (m) => '\\qquad\\text{(${m[1]})}');
     final display = element.attributes['display'] == 'true';
     final style = parentStyle ?? preferredStyle ?? Theme.of(context).textTheme.bodyLarge;
+    if (formulaAsText(tex)) {
+      final text = Text(display ? '\$\$$tex\$\$' : '\$$tex\$', style: style?.copyWith(fontFamily: monoFont));
+      return display ? text : inlineFormula(tex, text);
+    }
     final math = Math.tex(
       tex,
       mathStyle: display ? MathStyle.display : MathStyle.text,
@@ -419,9 +432,12 @@ const maxFormatted = 200000;
 const _maxWork = 3000000;
 // "<!x" with no ">" is an HTML declaration with no end for the package.
 final _bracket = RegExp(r'[\[\]]|\\\(|`+|<[!?]');
-// A "_" in a word (snake_case) is not a mark for markdown.
-final _emphasisMark = RegExp(r'\*+|(?<!\w)_+|_+(?!\w)|~+');
+// No look to the side in the pattern: on a long run of "_" in a word, each look costs the whole run.
+final _emphasisMark = RegExp(r'\*+|_+|~+');
+final _wordChar = RegExp(r'\w');
 final _longWord = RegExp(r'[\w.+@-]{100,}');
+final _longLetters = RegExp(r'[A-Za-z0-9]{100,}');
+final _space = RegExp(r'\s');
 final _addressMark = RegExp(r'[.+@-]');
 final _longSpace = RegExp(r' {100,}');
 // Thirty quotes or lists in each other: the markdown package calls itself for each one.
@@ -431,12 +447,23 @@ final _deep = RegExp(r'^(?:[ \t]*(?:>|[-*+][ \t]|\d{1,9}[.)][ \t])){30}', multiL
 // formula marks with no end (each one looks through the rest of the text), the marks of bold and italic text, long
 // words, and long runs of spaces.
 int _work(String text) {
-  final marks = _emphasisMark.allMatches(text).length;
+  var marks = 0;
+  for (final m in _emphasisMark.allMatches(text)) {
+    // A "_" in a word (snake_case) is not a mark for markdown.
+    final inWord = text[m.start] == '_' && m.start > 0 && m.end < text.length && _wordChar.hasMatch(text[m.start - 1]) && _wordChar.hasMatch(text[m.end]);
+    if (!inWord) marks++;
+  }
   var work = _bracket.allMatches(text).length * text.length + marks * marks;
   // The package looks for a web or mail address at each mark of an address in a long run, and each look goes to the
-  // end of the run. A long word of letters alone (a DNA sequence, a key) is quick.
+  // end of the run.
   for (final m in _longWord.allMatches(text)) {
     work += (m.end - m.start) * _addressMark.allMatches(m[0]!).length;
+  }
+  // A long run of letters and digits (a DNA sequence, the digits of pi, a key) is quick only with a space after it.
+  // Before a full stop, or at the end of the text while the answer comes, the package starts again at each letter.
+  for (final m in _longLetters.allMatches(text)) {
+    if (m.end < text.length && _space.hasMatch(text[m.end])) continue;
+    work += (m.end - m.start) * (m.end - m.start);
   }
   for (final m in _longSpace.allMatches(text)) {
     work += (m.end - m.start) * (m.end - m.start);

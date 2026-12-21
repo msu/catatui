@@ -18,6 +18,7 @@ import 'package:catai/voice.dart';
 import 'package:flutter/foundation.dart';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import 'package:flutter_math_fork/flutter_math.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -319,8 +320,52 @@ void main() {
       expect(find.textContaining('too large to format'), findsOneWidget);
     });
 
+    // Each of these stopped the app for seconds to minutes (review of 2026-12-20).
+    test('a long run of "_" in a word does not stop the estimate', () {
+      final watch = Stopwatch()..start();
+      expect(answerForScreen('a${'_' * 100000}a').format, isTrue);
+      expect(answerForScreen('snake_case and __init__ and a_____b').format, isTrue);
+      expect(watch.elapsed, lessThan(const Duration(seconds: 2)));
+    });
+
+    test('a long run of letters or digits with no space after it shows as plain text', () {
+      final watch = Stopwatch()..start();
+      // Before a full stop, at the end of the text (an answer that still comes), and after "3.".
+      expect(answerForScreen('The sequence: ${'ACGT' * 5000}.').format, isFalse);
+      expect(answerForScreen('The sequence: ${'ACGT' * 5000}').format, isFalse);
+      expect(answerForScreen('Pi is 3.${'1415926535' * 500}').format, isFalse);
+      // With a space after it the package is quick.
+      expect(answerForScreen('The sequence: ${'ACGT' * 5000} is long.').format, isTrue);
+      expect(watch.elapsed, lessThan(const Duration(seconds: 2)));
+    });
+
+    test('a formula that defines a command, or a very long one, shows as its text', () {
+      expect(formulaAsText(r'\newcommand{\a}[1]{#1#1#1#1}\a{\a{x}}'), isTrue);
+      for (final command in [r'\renewcommand', r'\providecommand', r'\def', r'\gdef', r'\edef', r'\xdef', r'\let', r'\global']) {
+        expect(formulaAsText('$command{x}{y}'), isTrue, reason: command);
+      }
+      expect(formulaAsText('x' * 2001), isTrue);
+      // Commands that only start with the same letters.
+      expect(formulaAsText(r'\left( \frac{a}{b} \right) \le \delta \leq \lett'), isFalse);
+      expect(formulaAsText(r'\int_0^1 x^2 \, dx = \frac{1}{3}'), isFalse);
+    });
+
+    testWidgets('a formula that defines a command is not drawn', (tester) async {
+      final body = List.filled(100, '#1').join();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(child: MessageView(message: Message('assistant', 'See:\n\n\$\$\\newcommand{\\a}[1]{$body}\\a{\\a{${'x' * 100}}}\$\$'))),
+          ),
+        ),
+      );
+      expect(find.byType(Math), findsNothing);
+      expect(find.textContaining(r'\newcommand'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
     test('a long word of letters is formatted', () {
-      expect(answerForScreen('The sequence: ${'ACGT' * 500}.').format, isTrue);
+      expect(answerForScreen('The sequence: ${'ACGT' * 300}.').format, isTrue);
       expect(answerForScreen(List.filled(1800, 'foo_bar').join(' ')).format, isTrue);
     });
 

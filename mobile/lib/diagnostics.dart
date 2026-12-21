@@ -115,9 +115,16 @@ Future<bool> phoneHasNetwork() async {
 
 class Diagnostics extends ChangeNotifier {
   Diagnostics(this.app, {HostLookup? lookup, Future<bool> Function()? hasNetwork, DateTime Function()? now})
-    : _lookup = lookup ?? InternetAddress.lookup,
-      _hasNetwork = hasNetwork ?? phoneHasNetwork,
+    : _lookup = lookup ?? defaultLookup,
+      _hasNetwork = hasNetwork ?? defaultHasNetwork,
       _now = now ?? DateTime.now;
+  // The lookups of a Diagnostics that gets none. A screen test sets fake ones: a real name lookup in a test takes
+  // real time, depends on the network of the computer, and left a timer behind in some runs.
+  @visibleForTesting
+  static HostLookup defaultLookup = InternetAddress.lookup;
+  @visibleForTesting
+  static Future<bool> Function() defaultHasNetwork = phoneHasNetwork;
+
   final AppState app;
   final HostLookup _lookup;
   final Future<bool> Function() _hasNetwork;

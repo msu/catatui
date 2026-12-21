@@ -6,6 +6,7 @@ import 'package:catai/auth.dart';
 import 'package:catai/chat_screen.dart';
 import 'package:catai/chats.dart';
 import 'package:catai/copy_text.dart';
+import 'package:catai/diagnostics.dart';
 import 'package:catai/main.dart';
 import 'package:catai/sign_in_screen.dart';
 // ignore: deprecated_member_use
@@ -85,6 +86,9 @@ void main() {
   });
 
   Future<void> start(WidgetTester tester, {Brightness brightness = Brightness.light, bool signedIn = true}) async {
+    // No real name lookup from the Diagnostics screen.
+    Diagnostics.defaultLookup = (_) async => [InternetAddress.loopbackIPv4];
+    Diagnostics.defaultHasNetwork = () async => true;
     tester.view.physicalSize = const Size(1179, 2556);
     tester.view.devicePixelRatio = 3;
     tester.platformDispatcher.platformBrightnessTestValue = brightness;
@@ -710,6 +714,32 @@ void main() {
   // Flutter's checks of the WCAG and platform rules: tap targets (48x48 on Android, 44x44 on iOS), a label on each
   // control, and text contrast (4.5:1, 3:1 for large text). See src/md/features/mobile.md, "Accessibility".
   group('accessibility', () {
+    // Large text with the keyboard up, and a phone on its side: the message box takes fewer lines, and Send stays
+    // over the keyboard.
+    for (final (name, size, keyboard, scale) in [
+      ('iPhone SE at the largest text', const Size(375, 667), 260.0, 3.1),
+      ('iPhone at the largest text', const Size(393, 852), 336.0, 3.1),
+      ('small phone at 200%', const Size(320, 568), 253.0, 2.0),
+      ('Android at 200%', const Size(360, 640), 280.0, 2.0),
+      ('phone on its side', const Size(667, 375), 200.0, 1.0),
+    ]) {
+      testWidgets('Send stays on the screen with a long draft: $name', (tester) async {
+        await start(tester);
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = size;
+        tester.view.viewInsets = FakeViewPadding(bottom: keyboard);
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        addTearDown(tester.platformDispatcher.clearAllTestValues);
+        await tester.pumpAndSettle();
+        await tester.enterText(find.byType(TextField), 'How do I find the limit of this function as x goes to zero? ' * 7);
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        final send = tester.getRect(find.byTooltip('Send'));
+        expect(send.bottom, lessThanOrEqualTo(size.height - keyboard), reason: 'Send is under the keyboard');
+        expect(send.top, greaterThanOrEqualTo(0));
+      });
+    }
+
     Future<void> check(WidgetTester tester, String screen) async {
       final handle = tester.ensureSemantics();
       final problems = <String>[];
@@ -778,8 +808,8 @@ void main() {
           await tester.pumpAndSettle();
           await check(tester, 'settings');
           await tester.tap(find.text('See why CatChat does not answer'));
-          await tester.pump();
-          await tester.pump(const Duration(seconds: 1));
+          // To the end of the connection check: the rows have their results, and no button changes its colour.
+          await tester.pumpAndSettle();
           await check(tester, 'diagnostics');
           // The section titles are headings: VoiceOver and TalkBack can jump from one to the next.
           final handle = tester.ensureSemantics();
