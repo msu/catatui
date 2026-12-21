@@ -14,9 +14,6 @@ const keyLifetime = Duration(days: 180);
 // The chat screen shows a warning when the key expires in this time or less.
 const expiryWarning = Duration(days: 14);
 
-// Demo mode: the demo with mock data. A build setting: --dart-define=CATAI_DEMO=true. See src/md/features/mobile.md.
-const demoBuild = bool.fromEnvironment('CATAI_DEMO');
-
 // The version in pubspec.yaml. A test checks that the two are the same.
 const appVersion = '1.0.0+1';
 

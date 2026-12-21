@@ -28,7 +28,6 @@ void main() {
   AppState newApp(Secrets secrets) => AppState(
     secrets: secrets,
     store: store(),
-    demo: false,
     client: MockClient.streaming((req, body) async {
       if (req.url.path == '/v1/models') return http.StreamedResponse(Stream.value(utf8.encode('{"data":[{"id":"Qwen3.8-27B"}]}')), 200);
       await body.drain<void>();

@@ -44,8 +44,8 @@ class _SignInScreenState extends State<SignInScreen> {
     try {
       final c = await signIn();
       if (c != null) {
-        await widget.app.signIn(c);
-        if (widget.renewing && mounted) Navigator.of(context).pop();
+        final done = await widget.app.signIn(c, confirmRemove: _confirmRemove);
+        if (done && widget.renewing && mounted) Navigator.of(context).pop();
       }
     } on SignInError catch (e) {
       _error = e.message;
@@ -56,6 +56,26 @@ class _SignInScreenState extends State<SignInScreen> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  // The app cannot tell if the chats on the phone are of this student.
+  Future<bool> _confirmRemove(bool ownerKnown) async {
+    if (!mounted) return false;
+    final yes = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Remove the saved chats?'),
+        content: Text(
+          'catai cannot tell if the chats on this phone are yours. To keep them private, this sign-in removes the saved chats and reports. '
+          'You cannot undo this.${ownerKnown ? '\n\nIf they are yours, tap Cancel and sign in with your MSU account to keep them.' : ''}',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.of(context).pop(true), child: const Text('Remove and Sign In')),
+        ],
+      ),
+    );
+    return yes ?? false;
   }
 
   // The system sheet is Safari (or Chrome), so Paste, password AutoFill and the MSU MFA prompts work as in the
@@ -145,7 +165,10 @@ class _SignInScreenState extends State<SignInScreen> {
                   const SizedBox(height: 8),
                   // The reasons that reviews and the IT help pages of universities name most for a sign-in page
                   // that stays empty or goes in a circle.
+                  // internalAddSemanticForOnTap: the row is a button for a screen reader. Without it VoiceOver read it as
+                  // text, and a student who cannot see the arrow did not know that it opens. Flutter plans this default.
                   const ExpansionTile(
+                    internalAddSemanticForOnTap: true,
                     title: Text('The sign-in page does not load?'),
                     tilePadding: EdgeInsets.zero,
                     childrenPadding: EdgeInsets.only(bottom: 8),

@@ -33,7 +33,7 @@ class SettingsScreen extends StatelessWidget {
         child: ListView(
           children: [
             head('About'),
-            ListTile(title: const Text('catai'), subtitle: Text('Version $appVersion${app.demo ? ', demo with mock data' : ''}')),
+            ListTile(title: const Text('catai'), subtitle: Text('Version $appVersion')),
             ListTile(title: const Text('Your CatChat key'), subtitle: Text(key == null ? 'Not signed in' : 'Expires ${key.expiresIn}')),
             const ListTile(
               title: Text('Privacy'),
@@ -279,6 +279,8 @@ class CheckRow extends StatelessWidget {
     // The title and the text under it are the name of the row for a screen reader, on the node that takes the
     // tap: one stop with the name, the state and "expand". Only the icon is left out: its word is in the text.
     return ExpansionTile(
+      // A button for a screen reader: see the sign-in screen.
+      internalAddSemanticForOnTap: true,
       leading: ExcludeSemantics(child: Icon(icon, color: colour)),
       title: Text(check.title),
       // A step that did not run has its reason as text on the screen; a screen reader gets the state word too.

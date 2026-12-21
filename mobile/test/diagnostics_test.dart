@@ -54,7 +54,6 @@ void main() {
     final app = AppState(
       secrets: MemorySecrets(),
       store: ChatStore(Directory('${dir.path}/chats')),
-      demo: false,
       requests: requests,
       client: MockClient.streaming((req, body) async {
         if (req.url.path == '/health/liveliness') return http.StreamedResponse(Stream.value(utf8.encode('"I am alive!"')), health);

@@ -115,11 +115,13 @@ class PhoneVoice implements Voice {
 }
 
 final _codeBlock = RegExp(r'```[\s\S]*?(```|$)');
-final _blockMath = RegExp(r'\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\]');
-final _lineMath = RegExp(r'\\\([\s\S]+?\\\)|\$(?![\s$])[^$\n]*?[^\s$\\]\$(?!\d)');
-final _tableLine = RegExp(r'^\s*\|.*\|\s*$\n?', multiLine: true);
-final _picture = RegExp(r'!\[([^\]]*)\]\([^)]*\)');
-final _link = RegExp(r'\[([^\]]+)\]\([^)]*\)');
+// A formula ends before the next start mark. Without that, each start mark with no end looks through the whole text.
+// "\\[4pt]" in a formula is the space between two lines, not a start mark.
+final _blockMath = RegExp(r'\$\$[\s\S]+?\$\$|\\\[(?:(?!(?<!\\)\\\[)[\s\S])+?\\\]');
+final _lineMath = RegExp(r'\\\((?:(?!\\\()[\s\S])+?\\\)|\$(?![\s$])[^$\n]*?[^\s$\\]\$(?!\d)');
+final _tableLine = RegExp(r'^[ \t]*\|.*\|[ \t]*$\n?', multiLine: true);
+final _picture = RegExp(r'!\[([^\[\]]*)\]\([^)]*\)');
+final _link = RegExp(r'\[([^\[\]]+)\]\([^)]*\)');
 final _marks = RegExp(r'^\s{0,3}(#{1,6}|>|[-*+]|\d+\.)\s+', multiLine: true);
 final _emphasis = RegExp(r'(\*\*|__|\*|_|`|~~)');
 
@@ -128,13 +130,27 @@ final _address = RegExp(r'(https?://|www\.)[^\s)>\]]+');
 // The tags that a model writes in an answer. A tag of one letter after a word is a type ("Box<B>"), not a tag.
 // The tags that a model writes in an answer. Not each "<...>": "a<b and c>d" and "List<String>" are text.
 final _tag = RegExp(
-  r'''(?:(?<![A-Za-z0-9])<(?:a|b|i|u|p)|</(?:a|b|i|u|p)|</?(?:br|div|span|em|strong|sub|sup|hr|li|ul|ol|code|pre|h[1-6]|table|tr|td|th|details|summary|img|mark|small))(\s+[A-Za-z-]+=("[^"\n]*"|'[^'\n]*'|[^\s<>]+))*\s*/?>''',
+  r'''(?:(?<![A-Za-z0-9])<(?:a|b|i|u|p)|</(?:a|b|i|u|p)|</?(?:br|div|span|em|strong|sub|sup|hr|li|ul|ol|code|pre|h[1-6]|table|tr|td|th|details|summary|img|mark|small))(\s+[A-Za-z-]+=("[^"\n]*"|'[^'\n]*'|[^\s<>"']+))*\s*/?>''',
   caseSensitive: false,
 );
 final _emoji = RegExp(r'[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}\u{200D}\u{20E3}]', unicode: true);
 
+// The longest text that the app reads aloud: about eight minutes. Some of the patterns below are slow on a long text.
+const maxSpoken = 8000;
+
 String speakable(String answer) {
-  var text = stripThinking(answer)
+  var start = stripThinking(answer);
+  final long = start.length > maxSpoken;
+  if (long) {
+    final space = start.lastIndexOf(RegExp(r'\s'), maxSpoken);
+    start = start.substring(0, space > maxSpoken - 200 ? space : maxSpoken);
+  }
+  final spoken = _speakable(start);
+  return long ? '$spoken\nThe rest of the answer is on the screen.'.trim() : spoken;
+}
+
+String _speakable(String answer) {
+  var text = answer
       .replaceAll(_codeBlock, ' The code is on the screen. ')
       .replaceAll(_blockMath, ' The formula is on the screen. ')
       .replaceAll(_lineMath, ' a formula ')

@@ -19,15 +19,12 @@ dependencies:
   markdown: 7.3.1
   flutter_math_fork: 0.7.4
   url_launcher: 6.3.3
-  video_player: 2.14.1
   speech_to_text: 7.5.0
   flutter_tts: 4.2.5
   wakelock_plus: 1.8.2
 
 dev_dependencies:
   flutter_test:
-    sdk: flutter
-  integration_test:
     sdk: flutter
 
   flutter_lints: 6.0.0
@@ -38,7 +35,6 @@ flutter:
   uses-material-design: true
   assets:
     - assets/logo.png
-    - assets/demo/
 
 # The app icon. After a change of the image, run: dart run flutter_launcher_icons
 flutter_launcher_icons:

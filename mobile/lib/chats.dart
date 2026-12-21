@@ -4,15 +4,9 @@ import 'dart:convert';
 import 'dart:io';
 
 class Message {
-  Message(this.role, this.text, {List<String>? lookups, this.plan, this.cut, this.model}) : lookups = lookups ?? [];
+  Message(this.role, this.text, {this.cut, this.model});
   final String role; // "user" or "assistant"
   String text;
-  // Demo mode: one line for each mock tool that the model called for this answer, for example "catalog (Spring 2027, CSCI)".
-  final List<String> lookups;
-
-  // Demo mode: the advising plan that the model asked to send (DemoTools.buildPlan). "status" is pending, sent, or declined.
-  Map<String, dynamic>? plan;
-
   // Not null: the answer stopped before its end, and why: "error", "timeout", "background" (the app was not on
   // the screen, or the phone ended it), or "length" (the model reached its limit). The chat screen offers Continue.
   String? cut;
@@ -24,7 +18,7 @@ class Message {
   Map<String, dynamic> toJson() => {'role': role, 'content': text};
 
   // The message in the chat file.
-  Map<String, dynamic> toFile() => {...toJson(), if (lookups.isNotEmpty) 'lookups': lookups, 'plan': ?plan, 'cut': ?cut, 'model': ?model};
+  Map<String, dynamic> toFile() => {...toJson(), 'cut': ?cut, 'model': ?model};
 }
 
 class Chat {
@@ -90,7 +84,7 @@ class Chat {
     if (pinned) 'pinned': true,
     'messages': [
       for (final m in messages)
-        if (m.role != 'assistant' || m.text.isNotEmpty || m.plan != null || m.lookups.isNotEmpty) m.toFile(),
+        if (m.role != 'assistant' || m.text.isNotEmpty) m.toFile(),
     ],
   });
 
@@ -105,14 +99,7 @@ class Chat {
       pinned: j['pinned'] == true,
       messages: [
         for (final m in j['messages'] as List<dynamic>)
-          Message(
-            m['role'] as String,
-            m['content'] as String,
-            lookups: (m['lookups'] as List<dynamic>?)?.cast<String>(),
-            plan: m['plan'] as Map<String, dynamic>?,
-            cut: m['cut'] as String?,
-            model: m['model'] as String?,
-          ),
+          Message(m['role'] as String, m['content'] as String, cut: m['cut'] as String?, model: m['model'] as String?),
       ],
     )..draft = j['draft'] as String?;
   }
@@ -198,6 +185,15 @@ class ChatStore {
     } catch (_) {
       return null;
     }
+  }
+
+  // True when a chat or a text that was not sent is on the phone, also one that the app cannot read.
+  Future<bool> hasSaved() async {
+    if (!await dir.exists()) return false;
+    await for (final f in dir.list()) {
+      if (f.path.endsWith('.json') || f.path.endsWith('/draft.txt')) return true;
+    }
+    return false;
   }
 
   Future<void> clear() => _inOrder(() async {

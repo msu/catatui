@@ -9,22 +9,18 @@ import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import 'answer_keep_alive.dart';
+import 'answer_link.dart';
 import 'app_state.dart';
 import 'auth.dart';
 import 'chats.dart';
-import 'classes_screen.dart';
 import 'config.dart';
 import 'copy_text.dart';
-import 'demo_tools.dart';
-import 'demo_widgets.dart';
 import 'feedback.dart';
 import 'markdown.dart';
 import 'settings_screen.dart';
 import 'sign_in_screen.dart';
-import 'today_card.dart';
 import 'voice.dart';
 
 import 'package:wakelock_plus/wakelock_plus.dart';
@@ -283,15 +279,12 @@ class _ChatScreenState extends State<ChatScreen> {
             semanticsLabel: 'Model: ${app.model == null ? 'none' : modelName(app.model!)}. Change model',
           ),
         ),
-        actions: [
-          if (app.demo) const Center(child: DemoBadge(playsVideo: true)),
-          IconButton(onPressed: app.newChat, tooltip: 'New Chat', icon: const Icon(Icons.add_comment_outlined)),
-        ],
+        actions: [IconButton(onPressed: app.newChat, tooltip: 'New Chat', icon: const Icon(Icons.add_comment_outlined))],
       ),
-      drawer: MediaQuery.sizeOf(context).width >= ChatLayout.wideAt ? null : ChatDrawer(app: app, onStart: _start),
+      drawer: MediaQuery.sizeOf(context).width >= ChatLayout.wideAt ? null : ChatDrawer(app: app),
       body: SafeArea(
         child: ChatLayout(
-          panel: ChatDrawer(app: app, onStart: _start, panel: true),
+          panel: ChatDrawer(app: app, panel: true),
           // ShortBody: a phone on its side with the keyboard up and large text has less height than the message
           // box needs. Then the body has the height of the message box and its top is off the screen.
           child: ShortBody(
@@ -318,17 +311,11 @@ class _ChatScreenState extends State<ChatScreen> {
                             child: Column(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                if (app.demo) ...[
-                                  TodayCard(tools: app.demoTools!, onAsk: _start, open: app.todayOpen, onOpen: app.setTodayOpen),
-                                  const SizedBox(height: 16),
-                                ],
-                                // With the Today card there is no logo: the first screen is for the chat, not for the brand.
-                                if (!app.demo) Image.asset('assets/logo.png', height: 96, semanticLabel: 'catai logo'),
-                                if (!app.demo) const SizedBox(height: 12),
+                                Image.asset('assets/logo.png', height: 96, semanticLabel: 'catai logo'),
+                                const SizedBox(height: 12),
                                 Text('Ask CatChat a question.', style: theme.textTheme.titleMedium),
-                                if (app.demo) ...[const SizedBox(height: 6), Text('Demo: the student data is mock data.', style: theme.textTheme.bodySmall)],
                                 const SizedBox(height: 16),
-                                StarterChips(questions: app.demo ? demoQuestions : _starters, onStart: _start),
+                                StarterChips(questions: _starters, onStart: _start),
                               ],
                             ),
                           ),
@@ -345,14 +332,12 @@ class _ChatScreenState extends State<ChatScreen> {
                             itemCount: messages.length,
                             itemBuilder: (_, i) {
                               final m = messages[messages.length - 1 - i];
-                              final waits = i == 0 && app.waitingForPlan;
                               return MessageView(
                                 key: i == 0 ? _lastMessage : null,
                                 message: m,
-                                thinking: app.busy && i == 0 && m.text.isEmpty && !waits,
+                                thinking: app.busy && i == 0 && m.text.isEmpty,
                                 continuing: app.continuing && i == 0,
                                 complete: !(app.busy && i == 0),
-                                onPlan: waits ? app.answerPlan : null,
                                 // The last question and the last answer only: a change there loses no later message.
                                 onEdit: app.canAskAgain && identical(m, app.lastQuestion) ? () => _edit(m) : null,
                                 // Also for a last question with no answer (the student went to another chat while
@@ -573,7 +558,6 @@ class MessageView extends StatelessWidget {
     this.thinking = false,
     this.continuing = false,
     this.complete = true,
-    this.onPlan,
     this.onEdit,
     this.onRegenerate,
     this.onContinue,
@@ -585,8 +569,6 @@ class MessageView extends StatelessWidget {
   final bool continuing;
   // False while the answer comes. A complete answer has a Copy button.
   final bool complete;
-  // Not null while the plan card of this message waits for the student: true sends the plan to the advisor.
-  final void Function(bool send)? onPlan;
   // Not null on the last question: opens the edit dialog.
   final VoidCallback? onEdit;
   // Not null on the last answer: asks the question again.
@@ -628,29 +610,13 @@ class MessageView extends StatelessWidget {
       );
     }
     // The text for the screen, with the repairs.
-    final shown = fixMath(fixTables(fixBareNumbers(cleanAnswer(message.text))));
-    // Demo mode: one row for each mock tool that the model called.
-    final lookups = [
-      for (final lookup in message.lookups)
-        Padding(
-          padding: const EdgeInsets.only(bottom: 4),
-          child: Row(
-            children: [
-              Icon(Icons.search, size: 16, color: theme.colorScheme.onSurfaceVariant),
-              const SizedBox(width: 6),
-              Expanded(child: Text('Looked up: $lookup', style: theme.textTheme.bodySmall)),
-            ],
-          ),
-        ),
-    ];
+    final (text: shown, :format) = answerForScreen(message.text);
     if (thinking) {
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: 10),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            ...lookups,
-            if (message.plan != null) PlanCard(plan: message.plan!, onAnswer: onPlan),
             Row(
               children: [
                 const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
@@ -676,9 +642,14 @@ class MessageView extends StatelessWidget {
           children: [
             // A heading with no size: a screen reader can jump from answer to answer.
             Semantics(header: true, label: 'CatChat answered', child: const SizedBox(width: 1, height: 1)),
-            ...lookups,
-            if (message.plan != null) PlanCard(plan: message.plan!, onAnswer: onPlan),
-            if (message.text.isNotEmpty)
+            if (message.text.isNotEmpty && !format) ...[
+              AnswerSelection(
+                on: complete,
+                child: Text(shown, style: theme.textTheme.bodyLarge),
+              ),
+              const SizedBox(height: 4),
+              Text('catai shows this answer as plain text: it is too large to format.', style: theme.textTheme.bodySmall),
+            ] else if (message.text.isNotEmpty)
               // SelectionArea makes the text selectable with a long press. With selectable text widgets (selectable: true),
               // a drag on a wide table or a long code line selects text and does not scroll.
               // Not while the answer comes: a rebuild during a selection can break the selection (Flutter issue 195521).
@@ -693,12 +664,9 @@ class MessageView extends StatelessWidget {
                   // The app does not load a picture from a web address in an answer: it shows the address as a link.
                   // ignore: deprecated_member_use
                   imageBuilder: (uri, _, alt) => ImageLink(uri: uri, alt: alt),
-                  onTapLink: (_, href, _) {
-                    // "example.com/page" with no scheme is a web address. A mail address opens the mail app.
-                    final uri = href == null ? null : Uri.tryParse(RegExp(r'^[\w-]+(\.[\w-]+)+(/|$)').hasMatch(href) ? 'https://$href' : href);
-                    if (uri != null && (uri.scheme == 'https' || uri.scheme == 'http' || uri.scheme == 'mailto')) {
-                      launchUrl(uri, mode: LaunchMode.externalApplication);
-                    }
+                  onTapLink: (label, href, _) {
+                    final uri = answerUri(href);
+                    if (uri != null) openAnswerLink(context, uri, label: label);
                   },
                   styleSheet: MarkdownStyleSheet.fromTheme(theme).copyWith(
                     p: theme.textTheme.bodyLarge,
@@ -810,19 +778,11 @@ class StarterChips extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final chips = [for (final q in questions.entries) ActionChip(label: Text(q.key), onPressed: () => onStart(q.value))];
-    if (chips.length <= 4) return Wrap(alignment: WrapAlignment.center, spacing: 8, runSpacing: 4, children: chips);
-    // The right end of the row fades out: a sign that there are more prompts to the side.
-    return ShaderMask(
-      blendMode: BlendMode.dstIn,
-      shaderCallback: (box) => const LinearGradient(colors: [Colors.white, Colors.white, Colors.transparent], stops: [0, 0.92, 1]).createShader(box),
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.only(right: 48),
-        child: Row(
-          children: [for (final chip in chips) Padding(padding: const EdgeInsets.only(right: 8), child: chip)],
-        ),
-      ),
+    return Wrap(
+      alignment: WrapAlignment.center,
+      spacing: 8,
+      runSpacing: 4,
+      children: [for (final q in questions.entries) ActionChip(label: Text(q.key), onPressed: () => onStart(q.value))],
     );
   }
 }
@@ -914,12 +874,10 @@ class _RenameChatDialogState extends State<RenameChatDialog> {
 }
 
 class ChatDrawer extends StatefulWidget {
-  const ChatDrawer({super.key, required this.app, this.onStart, this.panel = false});
+  const ChatDrawer({super.key, required this.app, this.panel = false});
   // True: the list is a fixed part of a wide screen, not a drawer that closes.
   final bool panel;
   final AppState app;
-  // Puts text in the message box of the chat screen (demo mode: Advising).
-  final void Function(String text)? onStart;
 
   @override
   State<ChatDrawer> createState() => _ChatDrawerState();
@@ -927,7 +885,6 @@ class ChatDrawer extends StatefulWidget {
 
 class _ChatDrawerState extends State<ChatDrawer> {
   AppState get app => widget.app;
-  void Function(String text)? get onStart => widget.onStart;
 
   // The words in the search box. The list shows the chats that have them.
   final _search = TextEditingController();
@@ -1021,8 +978,6 @@ class _ChatDrawerState extends State<ChatDrawer> {
                   leading: Image.asset('assets/logo.png', height: 40, semanticLabel: 'catai logo'),
                   title: Text('catai', style: theme.textTheme.titleLarge),
                   subtitle: app.credential?.user == null ? null : Text(app.credential!.user!, maxLines: 1, overflow: TextOverflow.ellipsis),
-                  // Not at a large text size: the badge left the name one letter of width.
-                  trailing: app.demo && MediaQuery.textScalerOf(context).scale(1) <= 1.3 ? const DemoBadge(playsVideo: true) : null,
                 ),
                 ListTile(
                   leading: const Icon(Icons.add_comment_outlined),
@@ -1032,31 +987,6 @@ class _ChatDrawerState extends State<ChatDrawer> {
                     _close(context);
                   },
                 ),
-                if (app.demo)
-                  ListTile(
-                    leading: const Icon(Icons.menu_book_outlined),
-                    title: const Text('Classes'),
-                    subtitle: const Text('Grades and work due, mock data'),
-                    onTap: () async {
-                      final navigator = Navigator.of(context);
-                      _close(context);
-                      final course = await navigator.push<String>(MaterialPageRoute(builder: (_) => ClassesScreen(tools: app.demoTools!)));
-                      if (course == null) return;
-                      app.newChat();
-                      onStart?.call('In $course: ');
-                    },
-                  ),
-                if (app.demo)
-                  ListTile(
-                    leading: const Icon(Icons.school_outlined),
-                    title: const Text('Advising'),
-                    subtitle: const Text('Plan your classes with mock data'),
-                    onTap: () {
-                      app.newChat();
-                      _close(context);
-                      onStart?.call('Help me plan my classes for Spring 2027.');
-                    },
-                  ),
                 const Divider(height: 1),
                 if (app.chats.isEmpty)
                   Padding(

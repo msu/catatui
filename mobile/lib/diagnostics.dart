@@ -393,7 +393,7 @@ class Diagnostics extends ChangeNotifier {
   String report() => [
     'catai diagnostics',
     'Time: ${stamp(_now())}',
-    'App: $appVersion${app.demo ? ' (demo)' : ''}',
+    'App: $appVersion',
     'Phone: ${phoneDetails()}',
     'Model: ${app.model ?? 'no model'}',
     'Result: ${verdict.$2}',

@@ -23,16 +23,11 @@ void main() {
     expect(long, '${'a' * 50}...');
   });
 
-  test('toJson is the message for CatChat; toFile adds the demo fields only when they are set', () {
+  test('toJson is the message for CatChat; toFile adds the other fields only when they are set', () {
     expect(Message('user', 'Hi').toFile(), {'role': 'user', 'content': 'Hi'});
-    final answer = Message('assistant', 'Here', lookups: ['classes'], plan: {'status': 'pending'});
+    final answer = Message('assistant', 'Here', cut: 'length', model: 'Qwen3.8-27B');
     expect(answer.toJson(), {'role': 'assistant', 'content': 'Here'});
-    expect(answer.toFile(), {
-      'role': 'assistant',
-      'content': 'Here',
-      'lookups': ['classes'],
-      'plan': {'status': 'pending'},
-    });
+    expect(answer.toFile(), {'role': 'assistant', 'content': 'Here', 'cut': 'length', 'model': 'Qwen3.8-27B'});
   });
 
   test('encode then decode gives the same chat', () {
@@ -41,7 +36,7 @@ void main() {
       updated: DateTime(2026, 12, 2, 9, 30),
       messages: [
         Message('user', 'Plan my spring'),
-        Message('assistant', 'Done', lookups: ['catalog (Spring 2027, CSCI)'], plan: {'status': 'sent', 'advisor': 'Dr. Lee'}),
+        Message('assistant', 'Done', cut: 'error', model: 'Qwen3.8-27B'),
       ],
     );
     final second = Chat.decode(first.encode());
@@ -50,19 +45,28 @@ void main() {
     expect([for (final m in second.messages) m.toFile()], [for (final m in first.messages) m.toFile()]);
   });
 
-  test('an answer with no text yet is not in the file; one with a lookup or a plan is', () {
-    final c = Chat(
-      id: '1',
-      messages: [
-        Message('user', ''),
-        Message('assistant', ''),
-        Message('assistant', '', lookups: ['classes']),
-        Message('assistant', '', plan: {'status': 'pending'}),
-      ],
+  test('a chat file of the old demo build opens, without its demo fields', () {
+    final c = Chat.decode(
+      jsonEncode({
+        'id': '1',
+        'updated': '2026-12-02T09:30:00.000',
+        'messages': [
+          {
+            'role': 'assistant',
+            'content': 'Done',
+            'lookups': ['classes'],
+            'plan': {'status': 'sent'},
+          },
+        ],
+      }),
     );
+    expect(c.messages.single.toFile(), {'role': 'assistant', 'content': 'Done'});
+  });
+
+  test('an answer with no text yet is not in the file', () {
+    final c = Chat(id: '1', messages: [Message('user', ''), Message('assistant', '')]);
     final saved = (jsonDecode(c.encode()) as Map<String, dynamic>)['messages'] as List;
-    expect(saved, hasLength(3));
-    expect(saved.first, {'role': 'user', 'content': ''});
+    expect(saved.single, {'role': 'user', 'content': ''});
   });
 
   test('matches finds words in the title or in a message, in any case', () {

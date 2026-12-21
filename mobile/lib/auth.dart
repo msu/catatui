@@ -11,11 +11,13 @@ import 'package:http/http.dart' as http;
 import 'config.dart';
 
 class Credential {
-  Credential({required this.key, required this.expires, this.user});
+  Credential({required this.key, required this.expires, this.user, this.netId});
 
   final String key;
   final DateTime expires;
   final String? user;
+  // The NetID from CatChat (keyOwner), for a pasted key. Null for a key from the MSU sign-in: its name has the NetID.
+  final String? netId;
 
   bool get expiresSoon => expires.difference(DateTime.now()) <= expiryWarning;
   int get daysLeft => max(0, expires.difference(DateTime.now()).inDays);
@@ -27,8 +29,11 @@ class Credential {
     final days => 'in $days days',
   };
 
-  // The NetID of the student: the start of the key name ("n12a345_catai-mobile-2"). Null for a pasted key.
+  // The NetID of the student: the start of the key name ("n12a345_catai-mobile-2"). Null: not known (a pasted key
+  // when CatChat did not say whose key it is).
   String? get owner {
+    final id = netId?.trim().toLowerCase();
+    if (id != null && id.isNotEmpty) return id;
     // The part before "_catai-mobile". A NetID can have a "_" in it, and upper and lower case are the same student.
     final alias = user;
     if (alias == null) return null;
@@ -37,13 +42,13 @@ class Credential {
     return name.isEmpty ? null : name;
   }
 
-  String encode() => jsonEncode({'key': key, 'expires': expires.toIso8601String(), 'user': user});
+  String encode() => jsonEncode({'key': key, 'expires': expires.toIso8601String(), 'user': user, if (netId != null) 'netId': netId});
 
   static Credential? decode(String? text) {
     if (text == null || text.isEmpty) return null;
     try {
       final j = jsonDecode(text) as Map<String, dynamic>;
-      return Credential(key: j['key'] as String, expires: DateTime.parse(j['expires'] as String), user: j['user'] as String?);
+      return Credential(key: j['key'] as String, expires: DateTime.parse(j['expires'] as String), user: j['user'] as String?, netId: j['netId'] as String?);
     } catch (_) {
       return null;
     }
@@ -86,7 +91,24 @@ Future<Credential> pastedKey(http.Client client, String raw) async {
   if (!await keyWorks(client, key)) {
     throw SignInError('CatChat did not accept the key. Make a new key at catchat access, then try again.');
   }
-  return Credential(key: key, expires: DateTime.now().add(keyLifetime));
+  final owner = await keyOwner(client, key);
+  return Credential(key: key, expires: DateTime.now().add(keyLifetime), user: owner?.name, netId: owner?.netId);
+}
+
+// Whose key this is: CatChat names a key "<NetID>_<name>", and gives the NetID as the user id. Null when CatChat
+// does not say, or when the two do not agree: a wrong owner can show the chats of one student to another.
+Future<({String netId, String name})?> keyOwner(http.Client client, String key) async {
+  try {
+    final res = await client.get(Uri.parse('$catchatApi/key/info'), headers: {'Authorization': 'Bearer $key'}).timeout(const Duration(seconds: 10));
+    if (res.statusCode != 200) return null;
+    final info = (jsonDecode(res.body) as Map<String, dynamic>)['info'] as Map<String, dynamic>;
+    final alias = (info['key_alias'] as String? ?? '').trim();
+    final id = (info['user_id'] as String? ?? '').trim();
+    if (id.isEmpty || !alias.toLowerCase().startsWith('${id.toLowerCase()}_')) return null;
+    return (netId: id.toLowerCase(), name: alias);
+  } catch (_) {
+    return null;
+  }
 }
 
 // ---- MSU SSO: CatChat App Connect, with PKCE S256 (RFC 7636) ----

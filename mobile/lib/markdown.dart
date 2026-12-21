@@ -8,14 +8,24 @@ import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:flutter_math_fork/flutter_math.dart';
 import 'package:markdown/markdown.dart' as md;
-import 'package:url_launcher/url_launcher.dart';
 
+import 'answer_link.dart';
 import 'copy_text.dart' show texAsSpeech;
 
 // The monospace font of the phone. Flutter has no "monospace" font on iOS.
 String get monoFont => defaultTargetPlatform == TargetPlatform.iOS || defaultTargetPlatform == TargetPlatform.macOS ? 'Menlo' : 'monospace';
 
-final _divider = RegExp(r'^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$');
+final _dividerCell = RegExp(r'^:?-+:?$');
+
+// The line under the header of a table: "|---|:--:|". Not one pattern for the whole line: on a long line of spaces
+// that took seconds, at each build of the answer.
+bool _isDivider(String line) {
+  var t = line.trim();
+  if (t.startsWith('|')) t = t.substring(1);
+  if (t.endsWith('|')) t = t.substring(0, t.length - 1);
+  return t.split('|').every((c) => _dividerCell.hasMatch(c.trim()));
+}
+
 final _fence = RegExp(r'^\s*(```|~~~)');
 final _pipe = RegExp(r'(?<!\\)\|');
 
@@ -34,7 +44,7 @@ String fixTables(String text) {
   final lines = text.split('\n');
   final out = <String>[];
   final fences = FenceTracker();
-  bool isDivider(String l) => l.contains('|') && _divider.hasMatch(l);
+  bool isDivider(String l) => l.contains('|') && _isDivider(l);
   bool isBlank(String l) => l.trim().isEmpty;
 
   var i = 0;
@@ -156,7 +166,7 @@ class ImageLink extends StatelessWidget {
     final web = uri.scheme == 'https' || uri.scheme == 'http';
     final name = alt == null || alt!.trim().isEmpty ? uri.toString() : alt!.trim();
     return InkWell(
-      onTap: web ? () => launchUrl(uri, mode: LaunchMode.externalApplication) : null,
+      onTap: web ? () => openAnswerLink(context, uri, label: name) : null,
       child: Text(
         'Picture: $name',
         style: theme.textTheme.bodyLarge?.copyWith(color: theme.colorScheme.primary, decoration: web ? TextDecoration.underline : null),
@@ -237,7 +247,12 @@ class MathSyntax extends md.InlineSyntax {
   bool onMatch(md.InlineParser parser, Match match) {
     final display = match[1] ?? match[2];
     final tex = (display ?? match[3] ?? match[4])!.trim();
-    if (tex.isEmpty) return false;
+    // Marks with nothing between them ("$$ $$") are text. Not "return false": the package then looks at the same
+    // place again, for ever, and the app stops.
+    if (tex.isEmpty) {
+      parser.addNode(md.Text(match[0]!));
+      return true;
+    }
     parser.addNode(md.Element.text('math', tex)..attributes['display'] = '${display != null}');
     return true;
   }
@@ -276,7 +291,7 @@ int widestTable(String text) {
   final lines = text.split('\n');
   var widest = 0;
   for (var i = 0; i + 1 < lines.length; i++) {
-    if (!lines[i].contains('|') || !_divider.hasMatch(lines[i + 1]) || !lines[i + 1].contains('-')) continue;
+    if (!lines[i].contains('|') || !_isDivider(lines[i + 1]) || !lines[i + 1].contains('-')) continue;
     var cells = lines[i].trim().split(_pipe).length;
     if (lines[i].trim().startsWith('|')) cells--;
     if (lines[i].trim().endsWith('|')) cells--;
@@ -394,4 +409,79 @@ String cleanAnswer(String text) {
         return parts.join('`');
       })
       .join('\n');
+}
+
+// ---- Answers that are too much work to format ----
+
+// The longest answer that the app formats. A long answer of a model is about 30,000 characters.
+const maxFormatted = 200000;
+// The most work for one answer (see _work): about a tenth of a second on a computer, some tenths on a phone.
+const _maxWork = 3000000;
+// "<!x" with no ">" is an HTML declaration with no end for the package.
+final _bracket = RegExp(r'[\[\]]|\\\(|`+|<[!?]');
+// A "_" in a word (snake_case) is not a mark for markdown.
+final _emphasisMark = RegExp(r'\*+|(?<!\w)_+|_+(?!\w)|~+');
+final _longWord = RegExp(r'[\w.+@-]{100,}');
+final _addressMark = RegExp(r'[.+@-]');
+final _longSpace = RegExp(r' {100,}');
+// Thirty quotes or lists in each other: the markdown package calls itself for each one.
+final _deep = RegExp(r'^(?:[ \t]*(?:>|[-*+][ \t]|\d{1,9}[.)][ \t])){30}', multiLine: true);
+
+// The time of the markdown package and of MathSyntax grows with the square of these parts: brackets, code marks and
+// formula marks with no end (each one looks through the rest of the text), the marks of bold and italic text, long
+// words, and long runs of spaces.
+int _work(String text) {
+  final marks = _emphasisMark.allMatches(text).length;
+  var work = _bracket.allMatches(text).length * text.length + marks * marks;
+  // The package looks for a web or mail address at each mark of an address in a long run, and each look goes to the
+  // end of the run. A long word of letters alone (a DNA sequence, a key) is quick.
+  for (final m in _longWord.allMatches(text)) {
+    work += (m.end - m.start) * _addressMark.allMatches(m[0]!).length;
+  }
+  for (final m in _longSpace.allMatches(text)) {
+    work += (m.end - m.start) * (m.end - m.start);
+  }
+  return work;
+}
+
+// True: the app shows this answer as plain text. The formatting would stop the app for seconds, and again at each
+// open of the saved chat. No normal answer is near the limit. [text] is the text with the repairs.
+bool tooMuchToFormat(String text) {
+  if (text.length > maxFormatted || _deep.hasMatch(text)) return true;
+  if (_work(text) <= _maxWork) return false;
+  // A long answer with many brackets: count each paragraph, list item and table cell alone, and no code.
+  var work = 0;
+  void visit(md.Node node) {
+    if (node is md.UnparsedContent) {
+      work += _work(node.textContent);
+    } else if (node is md.Element) {
+      node.children?.forEach(visit);
+    }
+  }
+
+  final document = md.Document(extensionSet: md.ExtensionSet.gitHubFlavored, encodeHtml: false);
+  md.BlockParser(text.split('\n').map(md.Line.new).toList(), document).parseLines().forEach(visit);
+  return work > _maxWork;
+}
+
+// The text of an answer for the screen and for a copy, with the repairs. format: false for an answer that is too
+// much work; the text is then as the model wrote it.
+final _screenCache = <String, ({String text, bool format})>{};
+
+({String text, bool format}) answerForScreen(String answer) {
+  // Each build of a message and each Copy asks again. The repairs and the estimate cost time on a long answer.
+  final cached = _screenCache.remove(answer);
+  if (cached != null) return _screenCache[answer] = cached;
+  final result = _answerForScreen(answer);
+  _screenCache[answer] = result;
+  if (_screenCache.length > 40) _screenCache.remove(_screenCache.keys.first);
+  return result;
+}
+
+({String text, bool format}) _answerForScreen(String answer) {
+  if (answer.length <= maxFormatted) {
+    final text = fixMath(fixTables(fixBareNumbers(cleanAnswer(answer))));
+    if (!tooMuchToFormat(text)) return (text: text, format: true);
+  }
+  return (text: stripThinking(answer).trim(), format: false);
 }

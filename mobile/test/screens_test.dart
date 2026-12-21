@@ -6,10 +6,8 @@ import 'package:catai/auth.dart';
 import 'package:catai/chat_screen.dart';
 import 'package:catai/chats.dart';
 import 'package:catai/copy_text.dart';
-import 'package:catai/demo_tools.dart';
 import 'package:catai/main.dart';
 import 'package:catai/sign_in_screen.dart';
-import 'package:catai/theme.dart';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
@@ -694,134 +692,130 @@ void main() {
     expect(find.text('Model'), findsNothing);
   });
 
-  testWidgets('demo mode shows the DEMO badge and the mock data note; a normal build does not', (tester) async {
+  testWidgets('a new chat shows the logo and the starter prompts; the drawer has no demo screens', (tester) async {
     await start(tester);
-    expect(find.text('DEMO'), findsNothing);
-    expect(find.textContaining('mock data'), findsNothing);
-
-    app = AppState(secrets: MemorySecrets(), store: ChatStore(dir), client: app.client, demo: true);
-    await start(tester);
-    // The badge of the top bar, and the badge of the Today card.
-    expect(find.textContaining('Today · 1 class'), findsOneWidget);
-    expect(find.text('Hello, Alex'), findsNothing);
-    // The first screen has no logo with the Today card, and the starter prompts are one row.
-    expect(find.bySemanticsLabel('catai logo'), findsNothing);
-    // One badge, in the top bar. The closed Today line has none.
-    expect(find.text('DEMO'), findsOneWidget);
-    expect(find.text('Demo: the student data is mock data.'), findsOneWidget);
-    // The starter prompts are the demo questions. A tap puts the full question in the message box.
-    expect(find.byType(ActionChip), findsNWidgets(demoQuestions.length));
-    expect(find.text('Quiz me'), findsNothing);
-    await tester.ensureVisible(find.text('Spring CS classes'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Spring CS classes'));
+    expect(find.bySemanticsLabel('catai logo'), findsOneWidget);
+    expect(find.byType(ActionChip), findsNWidgets(4));
+    await tester.tap(find.text('Quiz me'));
     await tester.pump();
-    expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, 'What classes in computer science are offered next spring?');
-    expect(app.chat.messages, isEmpty);
-    await shot(tester, 'demo-empty');
+    expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, startsWith('Quiz me on this subject'));
     await tester.tap(find.byTooltip('Open navigation menu'));
     await tester.pumpAndSettle();
-    expect(find.text('DEMO'), findsNWidgets(2));
+    expect(find.text('New Chat'), findsWidgets);
+    for (final text in ['DEMO', 'Classes', 'Advising']) {
+      expect(find.text(text), findsNothing);
+    }
   });
 
-  testWidgets('an answer shows a row for each mock tool that the model called', (tester) async {
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: ListView(
-            children: [
-              MessageView(message: Message('assistant', 'Six classes.', lookups: ['class catalog (Spring 2027, CSCI)'])),
-              MessageView(message: Message('assistant', '', lookups: ['campus activities']), thinking: true),
-            ],
-          ),
-        ),
-      ),
-    );
-    expect(find.text('Looked up: class catalog (Spring 2027, CSCI)'), findsOneWidget);
-    expect(find.text('Looked up: campus activities'), findsOneWidget);
-    expect(find.text('Thinking...'), findsOneWidget);
-  });
+  // Flutter's checks of the WCAG and platform rules: tap targets (48x48 on Android, 44x44 on iOS), a label on each
+  // control, and text contrast (4.5:1, 3:1 for large text). See src/md/features/mobile.md, "Accessibility".
+  group('accessibility', () {
+    Future<void> check(WidgetTester tester, String screen) async {
+      final handle = tester.ensureSemantics();
+      final problems = <String>[];
+      for (final (name, guideline) in [
+        ('Android tap targets', androidTapTargetGuideline),
+        ('iOS tap targets', iOSTapTargetGuideline),
+        ('labels', labeledTapTargetGuideline),
+        ('text contrast', textContrastGuideline),
+      ]) {
+        try {
+          await expectLater(tester, meetsGuideline(guideline));
+        } on TestFailure catch (e) {
+          problems.add('$screen, $name:\n${e.message}');
+        }
+      }
+      handle.dispose();
+      if (problems.isNotEmpty) fail(problems.join('\n\n'));
+    }
 
-  testWidgets('the plan card asks the student, then shows its status', (tester) async {
-    tester.view.physicalSize = const Size(1179, 2556);
-    tester.view.devicePixelRatio = 3;
-    addTearDown(tester.view.reset);
-    if (shots != null) await tester.runAsync(loadFonts);
-    final plan = <String, dynamic>{
-      'advisor': 'Dr. Sam Lee (mock)',
-      'terms': [
-        {
-          'term': 'Spring 2027',
-          'credits': 9,
-          'courses': [
-            {'course': 'CSCI 460', 'title': 'Operating Systems', 'credits': 3},
-            {'course': 'CSCI 468', 'title': 'Compilers', 'credits': 3},
-            {'course': 'CSCI 476', 'title': 'Computer Security', 'credits': 3},
-          ],
-        },
-      ],
-      'warnings': ['CSCI 476 is full in Spring 2027.'],
-      'message': 'I want an internship in the summer.',
-      'status': 'pending',
-    };
-    bool? answered;
-    Widget card({void Function(bool)? onPlan}) => MaterialApp(
-      theme: msuTheme(Brightness.light),
-      home: Scaffold(
-        body: ListView(
-          padding: const EdgeInsets.all(12),
-          children: [
-            MessageView(
-              message: Message('assistant', '', plan: plan),
-              complete: false,
-              onPlan: onPlan,
+    for (final brightness in Brightness.values) {
+      group(brightness.name, () {
+        testWidgets('sign-in screen and Paste a key', (tester) async {
+          await start(tester, signedIn: false, brightness: brightness);
+          await check(tester, 'sign-in');
+          // A row that opens more text is a button for a screen reader, not plain text.
+          final handle = tester.ensureSemantics();
+          expect(
+            tester.getSemantics(find.text('The sign-in page does not load?')),
+            isSemantics(
+              isButton: true,
+              hasTapAction: true,
+              label: 'The sign-in page does not load?',
+              isEnabled: true,
+              hasEnabledState: true,
+              isFocusable: true,
             ),
-          ],
-        ),
-      ),
-    );
-    await tester.pumpWidget(card(onPlan: (send) => answered = send));
-    expect(find.text('Send this plan to Dr. Sam Lee (mock)?'), findsOneWidget);
-    expect(find.text('Spring 2027 (9 credits)'), findsOneWidget);
-    expect(find.text('Compilers'), findsOneWidget);
-    expect(find.text('CSCI 476 is full in Spring 2027.'), findsOneWidget);
-    await shot(tester, 'plan-card');
-    await tester.tap(find.text('Send to advisor'));
-    expect(answered, isTrue);
+          );
+          handle.dispose();
+          await tester.tap(find.text('Paste a key'));
+          await tester.pump();
+          await tester.pump(const Duration(seconds: 1));
+          await check(tester, 'paste key');
+        });
 
-    plan['status'] = 'sent';
-    plan['confirmation'] = 'PLAN-ABC';
-    await tester.pumpWidget(card());
-    expect(find.text('Sent to Dr. Sam Lee (mock). Confirmation PLAN-ABC.'), findsOneWidget);
-    expect(find.text('Send to advisor'), findsNothing);
+        testWidgets('new chat', (tester) async {
+          await start(tester, brightness: brightness);
+          await check(tester, 'new chat');
+        });
 
-    // A card that waited when the app closed: no buttons, "Not sent".
-    plan['status'] = 'pending';
-    await tester.pumpWidget(card());
-    expect(find.text('Not sent.'), findsOneWidget);
-  });
+        testWidgets('chat with an answer, and an error', (tester) async {
+          await start(tester, brightness: brightness);
+          await ask(tester, 'Who is the MSU mascot?');
+          await check(tester, 'answer');
+          failNext = true;
+          await ask(tester, 'And the colors?');
+          await check(tester, 'error');
+        });
 
-  testWidgets('demo mode: Advising in the drawer starts a plan question', (tester) async {
-    app = AppState(secrets: MemorySecrets(), store: ChatStore(dir), client: app.client, demo: true);
-    await start(tester);
-    await tester.tap(find.byTooltip('Open navigation menu'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Advising'));
-    await tester.pumpAndSettle();
-    expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, 'Help me plan my classes for Spring 2027.');
-  });
+        testWidgets('drawer, model menu, settings, diagnostics', (tester) async {
+          await start(tester, brightness: brightness);
+          await ask(tester, 'Who is the MSU mascot?');
+          await tester.tap(find.byTooltip('Open navigation menu'));
+          await tester.pumpAndSettle();
+          await check(tester, 'drawer');
+          await tester.tap(find.text('Settings'));
+          await tester.pumpAndSettle();
+          await check(tester, 'settings');
+          await tester.tap(find.text('See why CatChat does not answer'));
+          await tester.pump();
+          await tester.pump(const Duration(seconds: 1));
+          await check(tester, 'diagnostics');
+          // The section titles are headings: VoiceOver and TalkBack can jump from one to the next.
+          final handle = tester.ensureSemantics();
+          for (final title in ['Connection check', 'Recent chats']) {
+            await tester.scrollUntilVisible(find.text(title), 200, scrollable: find.byType(Scrollable).last);
+            expect(tester.getSemantics(find.text(title)), isSemantics(isHeader: true, label: title), reason: title);
+          }
+          handle.dispose();
+          await tester.pageBack();
+          await tester.pumpAndSettle();
+          await tester.pageBack();
+          await tester.pumpAndSettle();
+          // The drawer can still be open here: the model button is the one with "Change model".
+          await tester.tap(find.byWidgetPredicate((w) => w is Text && w.semanticsLabel == 'Model: Qwen 3.8. Change model'));
+          await tester.pumpAndSettle();
+          await check(tester, 'model menu');
+        });
 
-  testWidgets('demo mode: Classes in the drawer opens the Classes screen, and a class starts a question', (tester) async {
-    app = AppState(secrets: MemorySecrets(), store: ChatStore(dir), client: app.client, demo: true, assets: (path) => File(path).readAsString());
-    await start(tester);
-    await tester.tap(find.byTooltip('Open navigation menu'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Classes'));
-    await tester.runAsync(() => app.demoTools!.file('classes'));
-    await tester.pumpAndSettle();
-    expect(find.text('My classes'), findsOneWidget);
-    await tester.tap(find.text('CSCI 305  Concepts of Programming Languages'));
-    await tester.pumpAndSettle();
-    expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, 'In CSCI 305: ');
+        testWidgets('Report a Problem and Select Text', (tester) async {
+          await start(tester, brightness: brightness);
+          await ask(tester, 'Who is the MSU mascot?');
+          await tester.tap(find.byTooltip('Open navigation menu'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Report a Problem'));
+          await tester.pumpAndSettle();
+          await check(tester, 'report a problem');
+          await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.byTooltip('More for this answer'));
+          await tester.pumpAndSettle();
+          await check(tester, 'answer menu');
+          await tester.tap(find.text('Select Text'));
+          await tester.pumpAndSettle();
+          await check(tester, 'select text');
+        });
+      });
+    }
   });
 }

@@ -12,14 +12,29 @@ import 'markdown.dart';
 
 // The markdown of an answer as plain text.
 String toPlainText(String markdown) {
-  final document = md.Document(extensionSet: md.ExtensionSet.gitHubFlavored, inlineSyntaxes: [MathSyntax()], encodeHtml: false);
   // The same repairs as the screen (fixTables, fixMath), so the copy has what the student sees.
-  final nodes = document.parse(fixMath(fixTables(cleanAnswer(markdown))));
+  final answer = answerForScreen(markdown);
+  if (!answer.format) return answer.text.split('\n').map(_safeLine).join('\n');
+  final document = md.Document(extensionSet: md.ExtensionSet.gitHubFlavored, inlineSyntaxes: [MathSyntax()], encodeHtml: false);
+  final nodes = document.parse(answer.text);
   return _blocks(nodes, 0).trim();
 }
 
 // No spaces at the end of a line, and not more than one empty line. Not for code: code stays as it is.
-String _tidy(String text) => text.replaceAll(RegExp(r' +\n'), '\n').replaceAll(RegExp(r'\n{3,}'), '\n\n');
+String _tidy(String text) {
+  final lines = text.split('\n');
+  return [for (final (i, line) in lines.indexed) i < lines.length - 1 ? withoutEnd(line, ' ') : line].join('\n').replaceAll(RegExp(r'\n{3,}'), '\n\n');
+}
+
+// The text without the [mark] characters at its end. Not a pattern (r' +$'): on a long run of the mark in the middle
+// of the text that takes seconds.
+String withoutEnd(String text, String mark) {
+  var end = text.length;
+  while (end > 0 && text[end - 1] == mark) {
+    end--;
+  }
+  return text.substring(0, end);
+}
 
 // A chat as plain text: "You:" and "CatChat:" before the messages.
 String chatAsPlainText(Chat chat) => [
@@ -35,7 +50,7 @@ String _blocks(List<md.Node> nodes, int depth) {
   final run = <md.Node>[];
   void endRun() {
     if (run.isEmpty) return;
-    final text = _tidy(_inline(run).trim());
+    final text = _safe(_tidy(_inline(run).trim()));
     if (text.isNotEmpty) parts.add(text);
     run.clear();
   }
@@ -43,7 +58,7 @@ String _blocks(List<md.Node> nodes, int depth) {
   for (final node in nodes) {
     if (node is md.Element && _blockTags.contains(node.tag)) {
       endRun();
-      final text = node.tag == 'pre' ? _block(node, depth) : _tidy(_block(node, depth));
+      final text = node.tag == 'pre' ? _block(node, depth) : _safe(_tidy(_block(node, depth)));
       if (text.isNotEmpty) parts.add(text);
     } else {
       run.add(node);
@@ -58,7 +73,7 @@ String _block(md.Element e, int depth) {
   switch (e.tag) {
     case 'pre':
       // The code as it is, with no fence.
-      return e.textContent.replaceFirst(RegExp(r'\n+$'), '');
+      return withoutEnd(e.textContent, '\n');
     case 'blockquote':
       return _blocks(children, depth).split('\n').map((line) => line.isEmpty ? '>' : '> $line').join('\n');
     case 'ul':
@@ -102,6 +117,35 @@ String _list(md.Element list, int depth) {
   return lines.join('\n');
 }
 
+final _formulaPart = RegExp(r'[(|!\[=@&]');
+
+// Text that is not code: no line and no part after a tab starts a formula (see _safeCell). A paragraph can have
+// tabs too, and each line of a paste is a row of the spreadsheet.
+String _safe(String text) => text.split('\n').map(_safeLine).join('\n');
+
+String _safeLine(String line) => line
+    .split('\t')
+    .map((part) {
+      final cell = _safeCell(part);
+      // Only a part that changed: the spaces of the others stay.
+      return cell.startsWith("'") && !part.trimLeft().startsWith("'") ? "'${part.trimLeft()}" : part;
+    })
+    .join('\t');
+
+// A spreadsheet runs a cell that starts with "=" (or "+", "-", "@") as a formula, and a formula can send the sheet to
+// a web address. The answer is not the student's own text, so such a cell gets a ' before it: the spreadsheet then
+// shows it as text. A number ("-5", "+3%") and a mark alone ("-") stay as they are.
+String _safeCell(String text) {
+  // A tab in the cell would start a new cell.
+  final cell = text.replaceAll('\t', ' ').trim();
+  if (cell.length < 2) return cell;
+  return switch (cell[0]) {
+    '=' || '@' || '＝' || '＠' => "'$cell",
+    '+' || '-' || '＋' || '－' when _formulaPart.hasMatch(cell) => "'$cell",
+    _ => cell,
+  };
+}
+
 // A row is one line, with a tab between the cells.
 String _table(md.Element table) {
   final rows = <String>[];
@@ -110,7 +154,7 @@ String _table(md.Element table) {
       rows.add(
         [
           for (final cell in (e.children ?? const <md.Node>[]).whereType<md.Element>())
-            _inline(cell.children ?? const <md.Node>[]).replaceAll(RegExp(r'\s*\n\s*'), ' ').trim(),
+            _safeCell(_inline(cell.children ?? const <md.Node>[]).split('\n').map((l) => l.trim()).where((l) => l.isNotEmpty).join(' ')),
         ].join('\t'),
       );
     } else {
