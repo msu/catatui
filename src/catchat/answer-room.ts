@@ -8,6 +8,7 @@
 //   by itself (compact and continue), and then the message is not true.
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { ALWAYS_THINKS, PROVIDER_ID } from "./config.ts";
 
 export const MIN_ANSWER_TOKENS = 2048;
 // An answer that stops for length with fewer output tokens than this had no room: the chat is too full.
@@ -20,6 +21,16 @@ export function raiseMaxTokens(payload: unknown, modelMax?: number): unknown {
   if (!p || !key) return undefined;
   const floor = Math.min(MIN_ANSWER_TOKENS, modelMax ?? MIN_ANSWER_TOKENS);
   return (p[key] as number) < floor ? { ...p, [key]: floor } : undefined;
+}
+
+// A model in ALWAYS_THINKS with thinking off: ask for thinking (enable_thinking), so the thinking does not show as
+// the answer. undefined: no change. Thinking on (reasoning_effort): no change.
+export function thinkingPayload(payload: unknown, modelId: string | undefined): unknown {
+  const p = payload as { reasoning_effort?: unknown; chat_template_kwargs?: Record<string, unknown> } | undefined;
+  if (!p || typeof p !== "object" || !modelId || !ALWAYS_THINKS.some((re) => re.test(modelId))) return undefined;
+  // enable_thinking false does not stop the thinking, so it changes to true too.
+  if (p.reasoning_effort !== undefined || p.chat_template_kwargs?.enable_thinking === true) return undefined;
+  return { ...p, chat_template_kwargs: { ...p.chat_template_kwargs, enable_thinking: true } };
 }
 
 export function lengthStopText(outputTokens: number | undefined): string {
@@ -60,6 +71,7 @@ export function endText(m: Last | undefined): string | undefined {
 export function registerAnswerRoom(pi: ExtensionAPI) {
   let last: Last | undefined;
   pi.on("before_provider_request", (event, ctx) => raiseMaxTokens(event.payload, ctx.model?.maxTokens));
+  pi.on("before_provider_request", (event, ctx) => (ctx.model?.provider === PROVIDER_ID ? thinkingPayload(event.payload, ctx.model.id) : undefined));
   pi.on("agent_start", () => { last = undefined; });
   pi.on("message_end", (event) => {
     const m = event.message as Last & { role?: string };

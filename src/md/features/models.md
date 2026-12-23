@@ -17,6 +17,8 @@ The values are in `src/catchat/config.ts`. The model list comes from CatChat (`s
 - CatChat does not give model descriptions, so the notes are written by hand. The README and the website have the same list.
 - CatChat does not tell what `muse-glimmer:30b` and `nimble:9b` are. Their notes say "Unknown Model".
 - CatChat CLI does not change the pi thinking default (`medium`).
+- Thinking "off" on MindRouter (live test, 2026-12-23): Qwen3.8-27B (`qwen-dense-latest`) thinks on each request. With no thinking request, and also with `enable_thinking: false`, MindRouter puts the thinking in the answer text and removes the `</think>` tag. With `reasoning_effort` or `enable_thinking: true`, it sends the thinking apart (`reasoning_content`). So for the ids in `ALWAYS_THINKS` (config.ts), `thinkingPayload` (answer-room.ts) adds `chat_template_kwargs: {enable_thinking: true}` when thinking is off, and pi shows the thinking as a thinking block. CLI and Desktop both use it.
+- `qwen-moe-latest` and `gemma-moe-latest` do not think when thinking is off. `gpt-latest` always sends `reasoning_content`. These get no change.
 
 ## Subtleties
 

@@ -72,6 +72,10 @@ export const MAX_CONTEXT_WINDOW = 80_000;
 // the live /models page has -latest aliases (2026-12-23). Both are here, then the model ids from the live page.
 // MAIN: the chat model at the start, and chat titles (desktop). FAST: the auto mode judge and suggestions.
 export const MAIN_MODELS = ["qwen-newest", "qwen-dense-latest", "Qwen3.8-27B"];
+// Models that think on each request, also when the request turns thinking off (MindRouter test, 2026-12-23).
+// With no thinking request, MindRouter puts the thinking in the answer text. answer-room.ts (thinkingPayload) asks
+// for thinking, so MindRouter sends it apart (reasoning_content) and pi shows it as thinking.
+export const ALWAYS_THINKS = [/^qwen-newest$/, /^qwen-dense-latest$/, /^qwen3\.\d+-27b$/i];
 export const FAST_MODELS = ["gemma-newest", "gemma-moe-latest", "gemma4-26b-a4b"];
 
 export function pickModelId(ids: string[], choices: string[]): string {
