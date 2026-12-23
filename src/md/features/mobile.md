@@ -10,12 +10,14 @@ A phone app for iOS and Android. The code is in `mobile/`. It is a Flutter proje
 - The app is named "catai", the same as the desktop app. The bundle id is `edu.montana.catai`.
 - The endpoints, the default model, the preferred models, the hidden models, and the model notes are a copy of `src/catchat/config.ts` in `mobile/lib/config.dart`. Change the two files together.
 - Sign-in has the same two options as catatui (see [sign-in.md](sign-in.md)):
-  1. MSU SSO with CatChat App Connect. The app opens the `/connect` page in the system sign-in sheet (`flutter_web_auth_2`: ASWebAuthenticationSession on iOS, a Custom Tab on Android). The sheet is Safari or Chrome, so Paste, password AutoFill, and the MFA prompts work as in the browser. The redirect address is `http://127.0.0.1:53682/callback`. The sheet can stop only at an app address, so while the sheet is open, the app listens at the redirect address (`LoopbackForwarder` in `auth.dart`) and sends the redirect on to `catai://callback`. That closes the sheet, and the app reads the code. Then the app sends the code and the PKCE S256 verifier to `POST /connect/token`. App Connect needs no change.
-  2. The student makes a key at catchat access and pastes it. `cleanKey` does the same clean-up as catatui.
+  1. MSU sign-in with the MindRouter device link (`lib/device_link.dart`, a copy of `src/catchat/device-link.ts` on `master`). The app asks CatChat for a link, and opens the approval page in the system sign-in sheet (`flutter_web_auth_2`: ASWebAuthenticationSession on iOS, a Custom Tab on Android). The sheet is Safari or Chrome, so Paste, password AutoFill, and the MFA prompts work as in the browser. The student signs in and taps Approve. The app asks for the state every 3 seconds, and claims the key one time. The page has no address that closes the sheet, so the student closes it. A page that closes with no approval is a cancel. The app opens only an https page of montana.edu.
+  2. The student makes a key on the CatChat key page (`keyPage`) and pastes it. `cleanKey` does the same clean-up as catatui.
 - The app sends the key to `/v1/models` before it saves the key.
-- The key is in the secure storage of the phone (Keychain on iOS, Keystore on Android), not in a file.
-- The app sends the key name `catai-mobile` to App Connect, so the key is `<username>_catai-mobile`.
-- The chats are JSON files in the app documents folder, one file for each chat. The chat name is the start of the first message.
+- The key is in the secure storage of the phone (Keychain on iOS, Keystore on Android), not in a file. On iOS it stays on this phone: it does not go to another phone with a backup.
+- A pasted key has no end date in the app: CatChat does not say it. The app counts 45 days (`keyLifetime`, the default of MindRouter) and says "may expire", and Settings names the key page for the exact date. A key from the MSU sign-in has its real end date.
+- The model at the start is `gpt-latest` (`preferredModels` in `config.dart`), not Qwen. On 2026-12-23 CatChat sent the thinking of `Qwen3.8-27B` as a part of the answer (2 of 2 answers), with no `<think>` mark, so the app cannot remove it. MindRouter has `-latest` aliases (`gpt-latest`, `gemma-moe-latest`, `glimmer-latest`, `qwen-dense-latest`, `qwen-moe-latest`), not `-newest`.
+- The app name for the device link is `catchat-mobile` (`deviceLinkApp`). UIT must add it to the list of allowed apps: on 2026-12-23 the server answered 403, and the app then tells the student to paste a key. Not tested with the live server: the approval page, the claim, and the platform names `ios` and `android` (the CLI sends `mac`, `windows`, `linux`).
+- The chats are JSON files in the app documents folder (on iOS in its folder `private`, see Security), one file for each chat. The chat name is the start of the first message.
 - The answer shows as markdown. The app shows HTML in the answer as text.
 - Tables: a wide table scrolls to the side. Before the app shows an answer, `fixTables` (`mobile/lib/markdown.dart`) repairs tables that the markdown package refuses: a divider row with a different number of columns than the header, and empty lines between the rows. Models write such tables, and they showed as raw text with `|`.
 - Code blocks: a monospace font (Menlo on iOS, `monospace` on Android), the language name, and a Copy button. A long line scrolls to the side.
@@ -38,61 +40,25 @@ A phone app for iOS and Android. The code is in `mobile/`. It is a Flutter proje
 - Send and Stop give a light haptic tap.
 - Drawer: New Chat, the saved chats, and Sign Out. Each chat has a menu button with Delete. A swipe to the left also deletes the chat. Sign Out asks first, then removes the key, the saved model, and all chats from the phone, so a different student starts clean.
 
-## Demo mode
+## Demo
 
-- Demo mode is for the demo with mock data (see [mobile-demo.md](mobile-demo.md)). It is off by default.
-- It is a build setting, like `--demo-mode` on the desktop: `flutter run --dart-define=CATAI_DEMO=true` (the same option for `flutter build`). A student cannot turn it on in a normal build.
-- In demo mode, the top bar and the drawer show a "DEMO" badge, and a new chat shows the note "Demo: the student data is mock data."
-- Demo video: a tap on the DEMO badge (top bar of the chat and of Classes, and the drawer; not the badge on the plan card) plays a 43 s video of the demo in a popup (`demo_video.dart`, `video_player`). The video is `assets/demo/demo_video.mp4` (480 × 1172, H.264, no sound, captions in the video, 2.3 MB). It was recorded in the iPhone simulator on 2026-11-19 with the demo questions, Classes, and Advising; the key name in the drawer is blurred. A tap on the video pauses it; at the end, a tap plays it again. The full 2.5 minute video is in `tmp/demo-video/` (not in git). `integration_test/demo_video_test.dart` checks on a device that it plays.
-- In demo mode, the starter prompts of a new chat are the seven demo questions (`demoQuestions` in `demo_tools.dart`), with names from the mock data. A tap puts the full question in the message box.
-- `demoBuild` in `config.dart` reads the setting. `AppState.demo` has the value, so the tests can set it.
-
-## Mock tools (demo mode)
-
-The fake end points of the demo. Only in demo mode. See [mobile-demo.md](mobile-demo.md) for the decision.
-
-- The app sends a `tools` list with each chat request (OpenAI function tools). The model answers with tool calls, the app runs each tool on the phone, sends the results back as `tool` messages, and asks again. At most 5 rounds for one question.
-- The tools are in `mobile/lib/demo_tools.dart`. They read the JSON files in `mobile/assets/demo/`:
-  - `catalog_search`: the sections of a term with instructors, seats, and course outlines. Filters: term, subject, course.
-  - `vet_school_requirements`: the mock vet school, and the MSU courses for each requirement.
-  - `formal_verification_paths`: classes, research labs, and other ways in.
-  - `campus_activities`: events, clubs, and recreation. Filter: category.
-  - `my_classes`: the student's classes with the grade so far, the work due soon, and the term dates.
-  - `class_grades`: one class: the grade by category, the scale, and all assignments with scores.
-  - `grade_needed`: the score on one open assignment that gives a target letter grade. The app does the arithmetic, not the model. It uses the desktop grade rule: the mean of the category percents by weight, for the categories with graded work.
-  - `class_syllabus`: one class: instructor, weights, policies, schedule, and lecture notes.
-  - `my_transcript`, `degree_requirements`, `student_profile`: the student's record, the status of each major requirement, and the contacts and balance.
-  - `next_term_classes`: the Spring 2027 sections with seats and the student's prerequisite status.
-  - `submit_plan`: sends a plan for one or more terms to the advisor (mock). See "Advising" below.
-- Classes, as on the desktop: the drawer has "Classes" in demo mode. The screen (`mobile/lib/classes_screen.dart`) reads `classes.json` and shows the term, a card for each class (code, title, instructor, grade so far, next work due), the late work and the work due in the next two weeks, and the term dates. A tap on a class goes back to the chat and puts "In CSCI 305: " in the message box. There is no separate class chat: the chat with the mock tools answers questions about each class.
-- Advising, as on the desktop:
-  - The drawer has "Advising" in demo mode. It starts a new chat with "Help me plan my classes for Spring 2027." in the message box.
-  - When the student agrees on a plan, the model calls `submit_plan`. The app does not send at once: the chat shows a plan card with each term, the course titles and credits, the warnings (a full class, a missing prerequisite, a class that is done or in progress), and the note. The student taps "Send to advisor" or "Not now". The model gets the result only after the tap.
-  - The card stays in the chat with its status ("Sent to Dr. Sam Lee (mock). Confirmation PLAN-...", or "Not sent"), and the chat file saves it. Nothing leaves the phone: the advisor and the confirmation number are mock data.
-  - Stop, a new chat, or a closed app while the card waits gives "Not sent". The model gets a result only after a tap on "Not now". The result says that the student chose not to send the plan yet and that it is not an error: with a shorter text, the model told the student that the plan "did not go through".
-- `profile.json`, `advising.json`, and `classes.json` come from the desktop mock data. To make them again, run `node scripts/demo-data.ts` in the repository folder. Do not change them by hand.
-- Each tool result starts with a "MOCK DATA" line. The demo system prompt tells the model to use the tools, to say one time that the data is mock data, and that "today" is the mock date 2026-11-03.
-- The chat shows one small row for each tool call above the answer, for example "Looked up: catalog (Spring 2027, CSCI)". The rows are saved with the chat.
-- The app does not save the tool results. A later question in the same chat makes the model call the tools again.
-- Each date in a tool result has its weekday in a field "<key>_weekday" (`withWeekdays`), and the demo prompt gives "Tuesday, 2026-11-03". In the simulator check of 2026-11-19, the model calculated each weekday wrong without this field.
-- The demo prompt tells the model to give the mock data note one time, after the lookups, and to write no text before a tool call. Before this, some answers had the note two times.
-- The app removes empty lines at the start of an answer. The models often send empty lines before a tool call.
-- The demo prompt tells the model to use the names of people, and "they" when it does not know a person's pronouns.
-- The demo prompt tells the model to copy course codes exactly. In a check, it wrote "PHYSX 220" for PHSX 220.
-- The stream parser accepts tool call arguments in parts (OpenAI) or as one object, and a call with no id.
-- The mock student has no A in a class now (B, C+, B+, C). For the question "what do I need to keep an A", the tool answers for the target grade that the student names, and says if the target is not possible.
+The app has no demo. The demo with mock data (the mock tools, Classes, Advising, the Today card, and the demo video) was removed on 2026-12-16, so that the live app has no mock data in it. It is on the branch `mobile-demo`.
 
 ## Subtleties
 
-- The catchat access pages work only on the MSU network or the MSU VPN. The sign-in screen says this.
-- The key expires after 180 days and has no refresh token. If CatChat answers 401, the app shows the sign-in screen again.
+- The app removes empty lines at the start of an answer.
+- The app sends no `tools` to CatChat. `api.dart` can still send a `tools` list and read tool calls from the stream (arguments in parts or as one object, and a call with no id), for real MSU data later.
+- The sign-in screen says to connect to the MSU VPN when the sign-in page does not load.
+  - The sign-in screen has "Get the VPN App (Cisco Secure Client)": it opens the App Store or Google Play (`vpnAppIos`, `vpnAppAndroid` in config.dart), and shows the VPN address of MSU.
+- The move to MindRouter is complete (mail of UIT, 2026-12-21): all old keys stopped, and catchat access with App Connect is replaced. "Paste a key" has the new page and the steps of montana.edu/catchat/api-access.html. `/key/info` gives 404 and the claim is not known to give the NetID, so the app does not know the owner of a new key: it asks before it removes saved chats. "Get a New Key" while signed in keeps them. A NetID in the reply of the claim would let a student keep the chats after a key stopped.
+- The key expires (after 45 days by default) and has no refresh token. If CatChat answers 401, the app shows the sign-in screen again.
 - 14 days or less before the expiry, the chat screen shows a warning with a "Get a New Key" button. The button opens the sign-in screen on top of the chat. The old key stays until the new key is there, and the chats stay.
-- The chats belong to one student. The app keeps the NetID of the key (the start of the key name). A new key for the same NetID keeps the chats; a key for a different NetID removes them first. A pasted key has no name, so it keeps the chats.
+- The chats belong to one student. The app keeps the NetID of the key (the start of the key name). A new key for the same NetID keeps the chats; a key for a different NetID removes them first. For a pasted key the app asks CatChat for the owner (`/key/info`). See Security.
 - A key that CatChat does not accept any more (HTTP 401) opens the sign-in screen with the reason. The chats stay.
 - A question that the app cannot send (no model list yet) stays in the message box.
 - When the chat is too long for the model (an error about the context length), the app says "This chat is too long for the model. Start a new chat to go on." and shows no Try Again.
 - A picture in an answer (`![..](address)`) shows as a link, not as a picture: the app talks only to CatChat, and a request to another server would tell that server about the phone.
-- Sign Out does not delete the key at CatChat: catchat access has no call for that yet. The key stays valid until its expiry.
+- Sign Out does not delete the key at CatChat: the app has no call for that yet. The key stays valid until its expiry.
 - Stop closes the HTTP connection at once. The app keeps the part of the answer that came. The stream is not an `async*` function, because such a stream stops only at its next `yield`.
 - Timeout: the chat stops with "CatChat did not answer in time. Try again." when CatChat sends nothing for 3 minutes (no start of the answer, or no next line). Each line of the stream starts the 3 minutes again, also a line with no text, so a model that thinks for a long time is not stopped. 3 minutes, not less: with a busy model, the start of an answer was seen to take 1 minute 40 seconds (2026-12-02).
 - Try Again: an error from a question shows a Try Again button next to it. It sends the same question again and replaces the part of the answer that came. Stop gives no button.
@@ -111,11 +77,9 @@ The fake end points of the demo. Only in demo mode. See [mobile-demo.md](mobile-
 - Model list after a start with no network: the app has the saved model but no list. It asks for the list again when an answer comes, when the app comes back to the front, and when the model menu opens. The menu has a Try Again button, and the open menu shows a list that comes late.
 - Report a Problem (`lib/feedback.dart`): in the drawer, next to an error on the chat screen, and on the sign-in screen. The student writes what went wrong; the app adds its version, the phone type, the model, the key expiry, and the last 20 error messages that it showed. The report has no key and no name. The text of the chat is in it only when the student turns on "Include this chat". Each report is saved on the phone (`problems.json`, the last 50), then the student copies it or opens an email with it. The app has no server, so nothing is sent without the student. `feedbackEmail` in `lib/config.dart` is the address of the email; it is empty until MSU names one. Sign Out removes the saved reports.
 - Voice (`lib/voice.dart`): the microphone button next to Send opens a sheet for a spoken conversation. The phone turns the student's speech into text (speech_to_text), the app sends the text as a normal question with one more sentence in the system prompt (short answer, plain words, no markdown), and the phone reads the answer aloud (flutter_tts) with the markdown taken out (`speakable`). Then it listens again. A tap on the big button stops the voice or the answer and listens; silence waits for a tap; End closes the sheet. The questions and answers are a normal saved chat. `voiceOnDeviceOnly` in `lib/config.dart` is true: the speech is recognized on the phone and the sound goes to no server; a phone that cannot do that gets a message, and no voice. CatChat gets only text. Permissions: microphone and speech recognition on iOS, RECORD_AUDIO on Android.
-- Campus features (demo mode, mock data): ten more mock tools in `lib/demo_tools.dart`. From `assets/demo/services.json`: `my_deadlines`, `bill_status` (with "confirm your bill"), `registration_status` (window by earned credits, advisor PIN, holds), `scholarship_status` (WUE rules). From `assets/demo/classes.json`: `due_this_week`. From `assets/demo/campus.json`: `dining` (halls, cafes, meal plan, CatCash), `campus_hours` (library, recreation, health, UIT), `getting_around` (Streamline buses, parking), `tutoring_help` (by course), `basic_needs` (food pantry, counseling, the line for a crisis). The place names are real MSU places; the hours, menus, amounts and dates are sample values, and each file says so. The two files are written by hand and agree with the generated files (a test checks the tuition amount, the registration day, the GPA and the credits). The demo prompt tells the model: never a date, a time or an amount that is not in a tool result; name the MSU office to confirm money and registration answers; for a crisis give the `if_in_danger` line first.
-- Today card (`lib/today_card.dart`, demo mode): the first thing on the empty chat. It shows the classes of the mock day and three numbers (work due this week, the next deadline, CatCash). It reads the mock data with no question to the model. A tap on a number puts a question in the message box. With no data it shows nothing. The app stays one chat with a drawer: no tab bar while the campus data is mock.
 - Copy (`lib/copy_text.dart`): a review of a similar app (Go Blue, 2 stars) said that it could not copy a part of an answer, and that the copy was full of ** and ##. So: Copy answer and Copy Chat give plain text (`toPlainText`): no markdown marks, bullets as "•", a table with a tab between the cells (it pastes into a spreadsheet), code as it is, a formula as its TeX source, a link as "text (address)". The menu next to Copy answer has Select Text and Copy as Markdown; the chat menu has Copy as Markdown too. The clipboard has plain text only: text with formatting for Word or Google Docs needs native code, and is not done.
 - Selection: an answer is selectable in its place when it is complete (`AnswerSelection`), not while it comes: a rebuild during a selection can break it. A selection over more than one paragraph has no line breaks in the copy (a limit of Flutter's SelectionArea), so the Select Text screen shows the plain text of the answer as one selectable text. The language name and the Copy button of a code block are not in a selection.
-- First screen: the same review said that the top quarter was the brand and buttons. In demo mode the Today card is one line ("Today · 1 class · 7 due · $42.15") that opens on a tap; the app keeps the choice. There is no logo with the card. More than four starter prompts are one row that scrolls to the side (`StarterChips`).
+- First screen: the same review said that the top quarter was the brand and buttons. An empty chat has the logo and four starter prompts (`StarterChips`).
 - Wide window (`ChatLayout`): the same review said that the screen did nothing more on its side. From 700 points of width (a phone on its side, a tablet) the chat list is a fixed panel of 300 points on the left, and there is no drawer and no drawer button. `ChatDrawer(panel: true)` is the same widget as the drawer; it does not close on a tap. The chat has a limit of 760 points on its width, about 80 characters in a line.
 - Reliability (from reviews of similar apps: the top reasons for one star are sign-in loops, a start screen with no end, unclear errors, and an answer that is lost when the app leaves the screen):
   - Start: each step of `AppState.load` is guarded, with a time limit. A saved sign-in that cannot be read (for example after a restore of the phone) opens the sign-in screen with the reason; the chats stay. Chats that cannot be read give a message, not a spinner. With no folder for its files the app shows "catai could not start" with Try Again (`StartProblemApp`). An error that the code did not expect goes in the problem log as its kind only (its text can have words of a chat).
@@ -129,47 +93,46 @@ The fake end points of the demo. Only in demo mode. See [mobile-demo.md](mobile-
   - A table of up to three columns fits the width of the screen, with its text wrapped in the cells (`widestTable`). A wider table keeps its columns and scrolls to the side.
   - A formula in a line is a part of the text of its paragraph (`inlineFormula`), so the text after it does not start a new line.
   - In a copy, a formula is text that a person can read (`texAsText`): "(a)/(b)" for a fraction, "√(x)", "·", "≤", Greek letters. A command that the app does not know stays as it is.
-  - The Select Text screen shows a tab as four spaces. The row of starter prompts fades out at its right end, as a sign that there are more. The Today card says "CatCash $42.15", has its class times with AM and PM, and has its height before its data comes. Settings and Diagnostics are inside the safe area (the camera of a phone on its side). The model menu has the name and the note of a model, not its id.
+  - The Select Text screen shows a tab as four spaces. Settings and Diagnostics are inside the safe area (the camera of a phone on its side). The model menu has the name and the note of a model, not its id.
 - After a review of the code (2026-12-02), each with a test in `test/review_fixes_test.dart`:
   - A sign-in with a different NetID removes the saved reports and the request log too, not only the chats: a saved report can have the text of a chat.
   - The text of an error from the server is in no log and no report: it can repeat the words of the student. The logs have the kind of the error ("HTTP 500", "no answer in time").
   - Regenerate and Edit keep the old question and answer until the new answer has text. With no new answer (no network, an error, Stop before the first word) the old ones come back.
   - The voice conversation does not start the microphone after its sheet is closed. A model test in Diagnostics stops when the screen closes. A chat that the student only reads keeps its date. `fixMath` does not take the end mark of a formula as a new formula. A copy does not change code.
 - Accessibility (an audit against WCAG 2.1 AA, 2026-12-02; checked with Flutter's semantics tree, not yet with VoiceOver or TalkBack on a phone):
+  - Automated checks (2026-12-17, `test/screens_test.dart`, group "accessibility"): Flutter's guidelines for tap targets (48x48 Android, 44x44 iOS), labels on controls, and text contrast, on each screen in light and dark. Flutter skips a control at the edge of the screen. The iOS simulator read the screens before sign-in as VoiceOver does.
+  - The message box (review of 2026-12-20): it has 6 lines, or as many as fit in half of the room over the keyboard (`inputLinesFor`). Before, at a large text size with the keyboard up, or with the phone on its side, the box went under the keyboard and hid Send. The key banner and the "can be wrong" line give way first. The screen tests give the Diagnostics screen fake name lookups (`Diagnostics.defaultLookup`): the real lookup made one check fail in some runs.
+  - A row that opens more text (ExpansionTile) has `internalAddSemanticForOnTap: true`, so that it is a button for a screen reader. Before, VoiceOver read it as text.
   - An answer is a group with its parts as nodes of their own, in their order, after a heading "CatChat answered" (a screen reader can jump from answer to answer). A question is text with the label "You asked".
   - A formula has its words as its label (`texAsSpeech`: "x equals a over b squared"), not its TeX.
   - The error line has the full width and a limit on its height, with its buttons under it: at the largest text size a row left no room for the chat.
   - A link in an answer has the colour of the theme and a line under it (the blue of the package had a contrast of 2.84 to 1).
   - Edit, Copy, Regenerate and the Copy of a code block have the full size for a tap. "Copied" shows for 3 seconds.
-  - The sections of Settings and Diagnostics are headings. A row of the connection check is one stop: name, state, expand. The DEMO badge, the Today line and its three numbers have their tap in the semantics tree, for switch control. The sign-in error is a live region.
+  - The sections of Settings and Diagnostics are headings. A row of the connection check is one stop: name, state, expand. The sign-in error is a live region.
   - In the voice conversation the app does not send its "thinking" and "ready" sentences to the screen reader: they would go into the microphone.
-  - Not done: a table is read cell by cell with no column names; the headings inside an answer are not headings for a screen reader; the Classes screen overflows at 200% text.
+  - Not done: a table is read cell by cell with no column names; the headings inside an answer are not headings for a screen reader.
 - Settings (`lib/settings_screen.dart`): in the drawer. About (version, key expiry, privacy) and Advanced with Diagnostics. Things for every day (the model menu, Try Again) stay on the chat screen.
 - Diagnostics (`lib/diagnostics.dart`): why CatChat does not answer. Top to bottom: one sentence with an icon (the first step that failed, with what to do); the connection check; the recent chats; Copy Report and Report a Problem.
   - Connection check, from the phone outward. Four steps run when the screen opens, and they make no work for a model: the phone is online (the name montana.edu is found; when it is not found but the phone has a network address, the text says that the network does not find web addresses, not that the phone is offline); the phone can reach CatChat (the name of the API host is found, and `/health/liveliness` answers; slower than 2 s is a warning); CatChat is running (HTTP 500 or more is a failure; a 404 or 401 is still an answer); you are signed in (`/v1/models` with the key; 401 is a failure; a key with 3 days or less is a warning). After a failure the next steps are "not checked". A name that is not found on a phone that is online means the campus network or the VPN is needed, and the text says so.
   - The model test runs only on a tap: it is work for a shared model. It sends the fixed words "Say OK", measures the time to the first text, and closes the connection. First text in 10 s is OK, later is a warning ("slow, it works"), none in 60 s is a failure. The same model can be tested again after 60 s. It is not in the chat and not in the request log.
-  - Recent chats: one line for each question (`RequestLog`, the last 50, in `requests.json`): time, model, result (Answered, Slow when the first text came after 30 s, Stopped, Failed, Timed out), total time, time to the first text, HTTP status, the number of requests (tool rounds), the CatChat call id (`x-litellm-call-id`), the error, and if the app left the front. No message text and no key. `api.dart` fills a `RequestTrace` for each request. Sign Out removes the log. Report a Problem adds the last 10 lines to its report.
+  - Recent chats: one line for each question (`RequestLog`, the last 50, in `requests.json`): time, model, result (Answered, Slow when the first text came after 30 s, Stopped, Failed, Timed out), total time, time to the first text, HTTP status, the number of requests, the CatChat call id (`x-litellm-call-id`), the error, and if the app left the front. No message text and no key. `api.dart` fills a `RequestTrace` for each request. Sign Out removes the log. Report a Problem adds the last 10 lines to its report.
   - Each state is an icon, a word and a colour, and each row has one label for the screen reader. The result of the check is read aloud one time when it ends.
 - The app saves a chat after each complete answer, and after Stop.
 - On iOS the sign-in sheet is ephemeral (`preferEphemeral`): it keeps no cookies, so a different student can sign in on the same phone, and iOS does not ask "catai wants to use ... to sign in". Password AutoFill still works.
-- On Android the sign-in is a normal Chrome Custom Tab, not a private one. In a private tab, catchat-access lost its cookie during the Microsoft and Duo steps: it showed "Invalid state parameter", or its Key Manager page instead of "Create key". So MSU cookies stay in Chrome on an Android phone.
+- On Android the sign-in is a normal Chrome Custom Tab, not a private one. In a private tab, catchat-access (the sign-in before 2026-12-21) lost its cookie during the Microsoft and Duo steps: it showed "Invalid state parameter", or its Key Manager page instead of "Create key". So MSU cookies stay in Chrome on an Android phone.
 - On Android, a foreground service (`SignInKeepAliveService.kt`, started from `sign_in_keep_alive.dart`) runs while the sign-in tab is open, with the notification "Signing in to CatChat". Without it, Android freezes the app behind Chrome and closes its sockets within seconds, and the redirect to 127.0.0.1 fails with ERR_CONNECTION_REFUSED. The service stops when the tab closes. If it cannot start, the sign-in goes on without it.
 - iCloud Private Relay on the iPhone blocks the MSU sign-in page in the sheet. Turn it off for the sign-in.
 - Signed in on the Android emulator (Pixel 7, Android 16) with MSU SSO, Duo, and "Create key", 2026-12-01.
-- Before the sheet opens, the app sends one request to the catchat access page (`signInPageProblem` in `auth.dart`, 8 s limit). If the page does not answer, the app does not open the sheet, and the sign-in screen shows the error and the network note. Before, the sheet showed only the browser's own error page.
 - iCloud Private Relay can stop the MSU page in the sheet, also on the MSU network: the sheet is Safari, and Safari sends the page through the relay. The app's own check does not use the relay, so it cannot see this problem. If the sheet does not load the MSU page, turn off Private Relay (Settings > [name] > iCloud > Private Relay), or turn off "Limit IP Address Tracking" for the Wi-Fi network. Found on the human's iPhone, 2026-11-19.
-- iOS can close the app's listening socket while the app is in the background (Apple TN2277), for example while the student approves the sign-in in the Authenticator app. Each time the app is active again during a sign-in, it checks the listener at the redirect address, and starts it again if it is gone (`LoopbackForwarder.ensureListening`).
 - Each error in a sign-in shows under the buttons. Before, an error that was not a `SignInError` stopped the spinner with no message.
-- Close (or Cancel) in the sheet goes back to the sign-in screen with no error. The listener at the redirect address stops when the sheet closes.
-- If the redirect port is in use, the sign-in shows an error instead of a crash.
+- Close (or Cancel) in the sheet goes back to the sign-in screen with no error.
 - Before 2026-11-19 the sign-in was a web view in the app (card-9). A long press for Paste was hard to hit there, and password AutoFill did not show, so the app now uses the system sheet.
-- Demo mode: a tool result goes to the model as compact JSON (no spaces and line breaks). It is about a fifth smaller, and the room of a model is small.
 - A start less than 10 minutes after the last change of a chat opens that chat (`reopenWithin`). Android Back on the chat screen closes the app, and the phone can end the app in the background: the student comes back to the same chat, and to Continue. A later start is a new chat.
 - The message box loses the focus before the drawer, the model menu, a dialog or Select Text opens. On Android the keyboard came back each time one of them closed.
 - Send moves the chat to its end: the student can be far up in the chat.
 - Copy shows no "Copied" on Android: Android 13 and later shows its own message, and the two covered the message box.
 - A phone on its side with the keyboard up has no room for the error text: the error shows when the keyboard closes. Before, the message box left the screen.
-- Large text: the drawer pins Settings, Report a Problem and Sign Out only when the height divided by the text scale is 500 or more; the drawer head has no DEMO badge above a scale of 1.3; the "Connection check" heading and its button are a Wrap; the closed Today line has up to four lines.
+- Large text: the drawer pins Settings, Report a Problem and Sign Out only when the height divided by the text scale is 500 or more; the "Connection check" heading and its button are a Wrap.
 - Background: an answer goes on while catai is not on the screen (`lib/answer_keep_alive.dart`, channel `catai/answer_keep_alive`, no package).
   - Android: `AnswerKeepAliveService`, a foreground service of the type `shortService`. It starts when the app leaves the screen while an answer comes (`onHide`), not with each question, so there is no notification for each question. It stops when the answer ends or the app comes back. Android gives it about 3 minutes, the time limit of an answer. It needs no new permission. The sign-in service is not used for this: its type and its text are for the sign-in.
   - iOS: `beginBackgroundTask` in `AppDelegate.swift`, from the start of an answer to its end (Apple: begin before the work). iOS gives about 30 seconds; the time is not in Apple's documents.
@@ -179,14 +142,14 @@ The fake end points of the demo. Only in demo mode. See [mobile-demo.md](mobile-
 - The model that wrote an answer is in the chat file (`model` on the message), and its name shows next to the buttons of the answer.
 - Draft: each chat has its own text in the message box while the app runs. The text of the open chat is saved (`draft.txt` next to the chats) when the app leaves the front, and it is there at the next start. Sign Out deletes it.
 - Under the message box: "CatChat can be wrong. Check important facts." (`canBeWrong`). The CatChat page of MSU says that CatChat is experimental and can be inaccurate; MSU can change the words.
-- The system prompt (not in demo mode) has the weekday, says that CatChat cannot search the web or see MSU systems, that its MSU facts can be old, and that it must not invent sources. Reviews of campus assistants name old office hours and sources that do not exist.
+- The system prompt has the weekday, says that CatChat cannot search the web or see MSU systems, that its MSU facts can be old, and that it must not invent sources. Reviews of campus assistants name old office hours and sources that do not exist.
 - While an answer comes, the screen is told of new text at once and then at most each 60 ms (`_textCame` in `app_state.dart`). Before, each piece of text built the whole chat screen again: 21 to 131 ms for one build in a test, with up to 100 pieces in a second (`tmp/research/2026-12-03-round5-performance.md`).
 - Start time: the read of all chat files is not the slow part (190 ms for 1000 chats on the Mac). The 12 to 15 s start and the 300 MB are from the debug build; a release build had 88 MB. Not measured: the start of a release build on a phone.
 - Fixes from a review of the code, 2026-12-03:
   - The text that was not sent does not go to the next student: a sign-in of another student, a key that stopped and Sign Out clear it, and a save after Sign Out does nothing.
   - The start opens the newest chat, not the first of the list (the first can be an old pinned chat).
   - Android ends an app that stops a foreground service before the service called `startForeground`. An answer can end a few milliseconds after the service starts. So `stop` stops only a service that runs; a service that still starts stops itself (`wanted` in `AnswerKeepAliveService`).
-  - Continue: a quote of the answer stays; the repeat of the old end does not show a second time while it comes; no Continue for an answer that used a lookup (the request has no tool results).
+  - Continue: a quote of the answer stays; the repeat of the old end does not show a second time while it comes.
   - "Copied" shows on Android 12 and earlier (`androidSdk`, read at the start through the channel).
 - A key that CatChat refuses (HTTP 401) while a question waits: the question goes back to the message box and is there after the new sign-in. Before, it stayed in the chat with no answer and no Try Again. The app does not refuse a key by its own date: for a pasted key the date is a guess.
 - The sign-in screen has "The sign-in page does not load?" with the known causes (`signInHelp`: Private Relay, content blockers, VPN, date and time, Duo update). A sign-in error that is not a `SignInError` shows plain words; only its kind goes to the problem log.
@@ -246,6 +209,20 @@ The fake end points of the demo. Only in demo mode. See [mobile-demo.md](mobile-
   - The text does not hold its place while the list still moves after a swipe (on the iPhone simulator the two fought, and the text crept).
   - The title of a chat is cut at the end of a word.
 
+## Security
+
+From the security audit of 2026-12-16. The tests are in `mobile/test/security_test.dart`.
+
+- Shared phone: `signIn` keeps the chats only for the same NetID. `/key/info` gives the owner of a pasted key, and the app takes it only when the key name starts with the user id. "Get a New Key" while signed in keeps the chats unless both NetIDs are known and differ. When the app does not know whose key or whose chats they are, it asks, and then removes the chats, the unsent text and the reports. Cancel changes nothing.
+- Report a Problem on the sign-in screen has no chat and no saved reports: after a key stops, the person there can be another student.
+- Formatting (`lib/markdown.dart`): some patterns of the markdown package take time with the square of the length (brackets with no end, very long words, long runs of spaces). `tooMuchToFormat` estimates the work, and such an answer shows as plain text with a note. A normal long answer is far from the limit.
+  - Review of 2026-12-20: the estimate also counts a long run of letters or digits with no space after it (the package starts again at each letter), and it counts the marks of bold and italic text with no look to the side (a long run of "_" in a word stopped the estimate itself). A formula that defines a command (`\newcommand`, `\def`, `\let`) or has more than 2,000 characters shows as its TeX text (`formulaAsText`): the math package limits the count of command uses, not the size of the result.
+- `$$ $$` (a formula with nothing in it) stopped the app for ever, and again at each open of the chat: an `InlineSyntax` must not return false from `onMatch` without a step forward.
+- The voice reads at most 8,000 characters of an answer, then says that the rest is on the screen.
+- A link or picture in an answer opens a dialog with its real address first, when its words are not that address (`lib/answer_link.dart`).
+- Copy: a line, a table cell or a part after a tab that a spreadsheet would run as a formula ("=", "@", or "+"/"-" with a formula after it) gets a ' before it. Not in code.
+- iOS backup (`lib/private_files.dart`): the chats and logs are in `Documents/private`, with the mark that keeps the folder out of the backup. The files of an older version move there at the first start. The app does not delete this folder, because the mark goes with it.
+
 ## Not Done
 
 From the research of 2026-12-03 (`tmp/research/2026-12-03-round5-trust.md`), each needs a word from MSU:
@@ -270,7 +247,6 @@ For a release in the stores (`tmp/research/2026-12-03-round7-release-firstrun.md
 
 From the audits of 2026-12-03:
 
-- iOS: the chats are in the backup of the phone (no exclusion is set). A pasted key has no owner, so the app cannot tell a second student from the first.
 - The report is not shown in full before it leaves the phone; "Copy the saved reports" copies all of them.
 - Rendering: a footnote in a copy, a table with a zero-width space before it, 500 list items in one answer (each piece of text builds the whole answer again).
 - The space at a Continue join is a guess when the old text stopped in the middle of a word.
@@ -282,7 +258,7 @@ From the device tests of 2026-12-03:
 
 - The fit of a table for each table. Now one table with more than three columns makes each table of that answer scroll to the side. A table that scrolls has no fade at its edge.
 - Diagnostics in airplane mode on the Android emulator says "no web addresses", not "offline" (the emulator keeps a network interface). Not checked on a real phone.
-- At the largest text size: the DEMO badge in the top bar is cut, and words break in table cells and in the Today tiles.
+- At the largest text size: words break in table cells.
 
 From the on-device review of 2026-11-18 (`tmp/ui-review-mirror-2026-11-18.md`):
 
@@ -307,7 +283,7 @@ On the human's iPhone, 2026-11-19: the full MSU sign-in in the sheet works with 
 - On the iPhone: sign-out and a new sign-in, the light theme, the side scroll of a wide table and a long code line, and a drag up on the model menu.
 - On Android: the sign-in and the chat with the real CatChat. There is no release build (it needs a signing key).
 - The pasted key sign-in with a real key.
-- The automatic tests use a stand-in for CatChat. The sign-in sheet and the secure storage work only on a phone or a simulator, so those tests do not cover them. `test/sso_forwarder_test.dart` covers the listener at the redirect address.
+- The automatic tests use a stand-in for CatChat. The sign-in sheet and the secure storage work only on a phone or a simulator, so those tests do not cover them. `test/device_link_test.dart` covers the device link with a stand-in for MindRouter. Before 2026-12-23 `test/sso_forwarder_test.dart` covered the listener at the redirect address.
 
 ## Run
 
@@ -317,5 +293,4 @@ On the human's iPhone, 2026-11-19: the full MSU sign-in in the sheet works with 
 - The Dart line length is 160 (`analysis_options.yaml`). To format, run `dart format .`.
 - The Android build needs JDK 17 or 21. Java 27 is too new for Gradle 9.5. To set the JDK, run `flutter config --jdk-dir <folder>`.
 - The first Android build takes about 10 minutes, because Gradle gets the NDK and CMake.
-- To run the demo, add `--dart-define=CATAI_DEMO=true` to `flutter run` or `flutter build`.
 - To run on a phone or a simulator, run `flutter run` in `mobile/`. An iPhone needs Xcode and a signing team (open `mobile/ios/Runner.xcworkspace`, target Runner, Signing & Capabilities).

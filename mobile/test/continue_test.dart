@@ -182,7 +182,6 @@ void main() {
       final app = AppState(
         secrets: MemorySecrets(),
         store: store(),
-        demo: false,
         client: MockClient.streaming((req, body) async {
           if (req.url.path == '/v1/models') return http.StreamedResponse(Stream.value(utf8.encode('{"data":[{"id":"Qwen3.8-27B"}]}')), 200);
           sent.add(jsonDecode(await body.bytesToString()) as Map<String, dynamic>);
@@ -338,7 +337,6 @@ void main() {
       final app = AppState(
         secrets: secrets,
         store: ChatStore(Directory('${dir.path}/chats')),
-        demo: false,
         client: MockClient((_) async => http.Response('{"data":[{"id":"Qwen3.8-27B"}]}', 200)),
       );
       await app.load();

@@ -2,8 +2,10 @@
 // reached its length limit). The app asks the model to go on, and joins the new text to the part that came.
 // See src/md/features/mobile.md, "Continue".
 
+import 'copy_text.dart' show withoutEnd;
+
 final _space = RegExp(r'\s+');
-final _fenceLine = RegExp(r'^\s*```', multiLine: true);
+final _fenceLine = RegExp(r'^[ \t]*```', multiLine: true);
 
 // The end of the part that came, for the model to find its place: at most 60 characters, from the start of a word.
 String continueAnchor(String partial) {
@@ -116,7 +118,7 @@ String joinContinuation(String old, String more, {bool done = false}) {
   // No repeat: the new text comes after the old text as it is. The line breaks at the start of the new text
   // stay (an empty line is a new paragraph), up to the two that the old text does not have at its end.
   final breaks = RegExp(r'^\s*').firstMatch(more)![0]!.split('\n').length - 1;
-  final there = old.length - old.replaceFirst(RegExp(r'\n*$'), '').length;
+  final there = old.length - withoutEnd(old, '\n').length;
   final add = (breaks > 2 ? 2 : breaks) - there;
   if (add > 0) return old + '\n' * add + next;
   if (old.endsWith('\n') || insideCodeBlock(old)) return old + next;

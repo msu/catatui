@@ -60,7 +60,6 @@ void main() {
   AppState newApp({Secrets? secrets, ChatStore? store}) => AppState(
     secrets: secrets ?? MemorySecrets(),
     store: store ?? ChatStore(Directory('${dir.path}/chats')),
-    demo: false,
     client: MockClient.streaming((req, body) async {
       if (req.url.path == '/v1/models') return http.StreamedResponse(Stream.value(utf8.encode('{"data":[{"id":"Qwen3.8-27B"}]}')), 200);
       await body.drain<void>();
@@ -194,7 +193,7 @@ void main() {
       await body.drain<void>();
       return http.StreamedResponse(open.stream, 200);
     });
-    final slow = AppState(secrets: MemorySecrets(), store: ChatStore(Directory('${dir.path}/chats2')), demo: false, client: client);
+    final slow = AppState(secrets: MemorySecrets(), store: ChatStore(Directory('${dir.path}/chats2')), client: client);
     await slow.load();
     await slow.signIn(Credential(key: 'sk-a', expires: DateTime.now().add(const Duration(days: 100))));
     slow.send('Hi');

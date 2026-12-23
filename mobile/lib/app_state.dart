@@ -4,7 +4,6 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart' show rootBundle;
 import 'package:http/http.dart' as http;
 
 import 'api.dart';
@@ -12,7 +11,6 @@ import 'auth.dart';
 import 'chats.dart';
 import 'config.dart';
 import 'continue_text.dart';
-import 'demo_tools.dart';
 import 'diagnostics.dart';
 import 'feedback.dart';
 import 'voice.dart';
@@ -36,29 +34,11 @@ String systemPrompt(DateTime now) =>
 const _weekdays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 
 class AppState extends ChangeNotifier {
-  AppState({
-    required this.secrets,
-    required this.store,
-    required this.client,
-    this.demo = demoBuild,
-    AssetLoader? assets,
-    ProblemLog? problems,
-    RequestLog? requests,
-    Voice Function()? newVoice,
-  }) : api = CatChat(client),
-       requests = requests ?? RequestLog(),
-       newVoice = newVoice ?? PhoneVoice.new,
-       problems = problems ?? ProblemLog(),
-       demoTools = demo ? DemoTools(assets ?? rootBundle.loadString) : null;
-
-  // The model can ask for tools this number of times for one question.
-  static const maxToolRounds = 5;
-
-  // The mock tools of demo mode. Null in a normal build.
-  final DemoTools? demoTools;
-
-  // Demo mode: the app shows mock data, with a "DEMO" badge. The tests set it.
-  final bool demo;
+  AppState({required this.secrets, required this.store, required this.client, ProblemLog? problems, RequestLog? requests, Voice Function()? newVoice})
+    : api = CatChat(client),
+      requests = requests ?? RequestLog(),
+      newVoice = newVoice ?? PhoneVoice.new,
+      problems = problems ?? ProblemLog();
 
   final Secrets secrets;
   final ChatStore store;
@@ -75,13 +55,6 @@ class AppState extends ChangeNotifier {
   List<Chat> chats = [];
   Chat chat = Chat.create();
   bool busy = false;
-
-  // The Today card of the empty chat is open (not one line). The app keeps the choice of the student.
-  bool todayOpen = false;
-  Future<void> setTodayOpen(bool open) async {
-    todayOpen = open;
-    await secrets.write('today_open', open ? 'yes' : 'no');
-  }
 
   // The microphone and the voice of the phone, for the voice conversation (voice.dart). The tests give a fake one.
   final Voice Function() newVoice;
@@ -121,23 +94,11 @@ class AppState extends ChangeNotifier {
 
   // A message for the sign-in screen: why the app asks the student to sign in again.
   String? notice;
-  static const keyStopped = 'Your CatChat key does not work any more. Sign in again to get a new key. Your chats stay on this phone.';
+  static const keyStopped = 'Your CatChat key does not work any more. Sign in again to get a new key.';
   static const chatTooLong = 'This chat is too long for the model. Start a new chat to go on.';
   static final _contextError = RegExp(r'context[ _](length|window|size)|maximum context|too many tokens|reduce the length', caseSensitive: false);
 
   StreamSubscription<ChatEvent>? _answer;
-  // The student's answer on the plan card (Send to advisor: true). Not null while the card waits.
-  Completer<bool>? _planAnswer;
-
-  bool get waitingForPlan => _planAnswer != null;
-
-  // The tap on the plan card.
-  void answerPlan(bool send) {
-    final waiting = _planAnswer;
-    _planAnswer = null;
-    if (waiting != null && !waiting.isCompleted) waiting.complete(send);
-  }
-
   Message? _answerMessage;
 
   // The question that waits for its answer, and the question of the last answer that failed.
@@ -259,6 +220,7 @@ class AppState extends ChangeNotifier {
       error = chatProblem;
       notifyListeners();
     }
+    await _findOwner();
   }
 
   bool _secretsTooLate = false;
@@ -268,7 +230,6 @@ class AppState extends ChangeNotifier {
   Future<void> _loadSecrets() async {
     final saved = Credential.decode(await secrets.read('catchat'));
     final savedModel = await secrets.read('model');
-    final open = await secrets.read('today_open') == 'yes';
     if (_secretsTooLate) {
       // The read was slow, not broken (a slow phone at a start): the sign-in screen with "could not read your
       // saved sign-in" is on the screen, and the key is there after all. The student is signed in, when they
@@ -276,7 +237,6 @@ class AppState extends ChangeNotifier {
       if (saved == null || credential != null || notice != savedSignInLost || _signInStarted) return;
       credential = saved;
       model = savedModel;
-      todayOpen = open;
       notice = null;
       draft = await store.readDraft();
       notifyListeners();
@@ -285,7 +245,6 @@ class AppState extends ChangeNotifier {
     }
     credential = saved;
     model = savedModel;
-    todayOpen = open;
     final owner = credential?.owner;
     if (owner != null && await secrets.read('owner') == null) await secrets.write('owner', owner);
   }
@@ -315,25 +274,37 @@ class AppState extends ChangeNotifier {
   }
 
   // A new key for the same student keeps the chats. The chats of a different student go first.
-  Future<void> signIn(Credential c) async {
+  // When the app cannot tell whose chats they are (CatChat did not say whose key this is, or the chats are from a
+  // key with no owner), they go too: another student must not read them. [confirmRemove] asks the student before
+  // that; its argument is true when the owner of the chats is known, so that a sign-in with the MSU account can
+  // keep them. False: the student did not agree, and nothing changed.
+  Future<bool> signIn(Credential c, {Future<bool> Function(bool ownerKnown)? confirmRemove}) async {
     // A slow read of the saved sign-in that ends from now on must not sign in the student of before.
     _secretsTooLate = true;
     _signInStarted = true;
     final owner = c.owner;
-    if (owner != null) {
-      final last = await secrets.read('owner');
-      if (last != null && last != owner) {
-        await stop();
-        chats = [];
-        chat = Chat.create();
-        await store.clear();
-        // The saved reports can have the text of a chat, and the request log has the times of the other student.
-        await problems.clear();
-        await requests.clear();
-        await secrets.delete('model');
-        model = null;
+    final last = await secrets.read('owner');
+    // Signed in now ("Get a New Key" before the old key expires): the person can read the chats already, so a new key
+    // keeps them, unless both owners are known and differ.
+    final same = (owner != null && owner == last) || (credential != null && (owner == null || last == null));
+    if (!same) {
+      final known = owner != null && last != null;
+      final hasSaved = chats.isNotEmpty || chat.messages.isNotEmpty || problems.reports.isNotEmpty || await store.hasSaved();
+      if (!known && hasSaved && confirmRemove != null && !await confirmRemove(last != null)) {
+        _signInStarted = false;
+        return false;
       }
+      if (last != null || hasSaved) {
+        await _removeStudentData();
+      } else {
+        // The times of the chats of the student before: in Diagnostics and in a report.
+        await requests.clear();
+      }
+    }
+    if (owner != null) {
       await secrets.write('owner', owner);
+    } else if (!same) {
+      await secrets.delete('owner');
     }
     // The text that was not sent: of this student (from the file), or none after another student.
     draft = await store.readDraft();
@@ -343,6 +314,38 @@ class AppState extends ChangeNotifier {
     await secrets.write('catchat', c.encode());
     notifyListeners();
     await refreshModels();
+    return true;
+  }
+
+  Future<void> _removeStudentData() async {
+    await stop();
+    chats = [];
+    chat = Chat.create();
+    await store.clear();
+    // The saved reports can have the text of a chat, and the request log has the times of the other student.
+    await problems.clear();
+    await requests.clear();
+    await secrets.delete('model');
+    model = null;
+  }
+
+  // A key that was pasted before the app asked CatChat for its owner: ask now, so that the next sign-in of the same
+  // student keeps the chats.
+  Future<void> _findOwner() async {
+    final c = credential;
+    if (c == null || c.owner != null) return;
+    final found = await keyOwner(client, c.key);
+    // The student can sign out or get a new key while CatChat answers.
+    if (found == null || !identical(c, credential)) return;
+    final named = Credential(key: c.key, expires: c.expires, expiryKnown: c.expiryKnown, user: found.name, netId: found.netId);
+    credential = named;
+    try {
+      await secrets.write('owner', found.netId);
+      if (identical(named, credential)) await secrets.write('catchat', named.encode());
+    } catch (_) {
+      // The next start tries again.
+    }
+    notifyListeners();
   }
 
   // Sign out removes the key, the saved model, and the chats, so the next student starts clean.
@@ -501,17 +504,7 @@ class AppState extends ChangeNotifier {
   // The last answer stopped early, and the app can ask the model to go on.
   bool get canContinue {
     final a = _lastAnswer;
-    return !busy &&
-        credential != null &&
-        model != null &&
-        a != null &&
-        a.cut != null &&
-        a.plan == null &&
-        // Not for an answer that used a lookup (demo mode): the request to go on has no tool results, and the
-        // model would invent the data.
-        a.lookups.isEmpty &&
-        a.text.trim().length >= 40 &&
-        (_continued[a] ?? 0) < maxContinues;
+    return !busy && credential != null && model != null && a != null && a.cut != null && a.text.trim().length >= 40 && (_continued[a] ?? 0) < maxContinues;
   }
 
   // Asks the model to go on with the last answer, and joins the new text to the part that is there.
@@ -527,7 +520,7 @@ class AppState extends ChangeNotifier {
     if (!canContinue || answer == null || c == null || m == null) return false;
     final base = answer.text;
     final messages = <Map<String, dynamic>>[
-      {'role': 'system', 'content': demo ? demoSystemPrompt : systemPrompt(DateTime.now())},
+      {'role': 'system', 'content': systemPrompt(DateTime.now())},
       for (final old in chat.messages) old.toJson(),
       {'role': 'user', 'content': continueRequest(base)},
     ];
@@ -595,7 +588,7 @@ class AppState extends ChangeNotifier {
     }
     error = null;
     final messages = <Map<String, dynamic>>[
-      {'role': 'system', 'content': '${demo ? demoSystemPrompt : systemPrompt(DateTime.now())}${spoken ? spokenNote : ''}'},
+      {'role': 'system', 'content': '${systemPrompt(DateTime.now())}${spoken ? spokenNote : ''}'},
       for (final old in chat.messages) old.toJson(),
       {'role': 'user', 'content': text},
     ];
@@ -622,71 +615,28 @@ class AppState extends ChangeNotifier {
     notifyListeners();
     // The question is on the phone at once: if the app ends during the answer, the chat is still there.
     _save(chat);
-    _ask(c.key, m, messages, answer, 1);
+    _ask(c.key, m, messages, answer);
     return true;
   }
 
-  // One request to CatChat. In demo mode the model can answer with tool calls:
-  // then the app runs the mock tools, adds the results to the messages, and asks again.
-  void _ask(String key, String model, List<Map<String, dynamic>> messages, Message answer, int round) {
-    final tools = demoTools;
-    final start = answer.text.length;
-    var calls = <ToolCall>[];
+  // The request to CatChat for one question.
+  void _ask(String key, String model, List<Map<String, dynamic>> messages, Message answer) {
     final trace = RequestTrace(model);
     _traces.add(trace);
     _answer = api
-        .chat(key: key, model: model, messages: messages, tools: tools == null ? null : DemoTools.specs, trace: trace)
+        .chat(key: key, model: model, messages: messages, trace: trace)
         .listen(
           (event) {
-            switch (event) {
-              case TextEvent(:final text):
-                // No empty lines at the start of an answer.
-                final joined = answer.text + text;
-                answer.text = joined.trim().isEmpty ? '' : (answer.text.trim().isEmpty ? joined.trimLeft() : joined);
-                if (answer.text.isNotEmpty) _firstTextMs ??= _asked?.elapsedMilliseconds;
-                if (_cameBack) _leftFront = false;
-                _textCame();
-              case ToolCallsEvent(calls: final asked):
-                calls = asked;
-            }
+            if (event is! TextEvent) return;
+            // No empty lines at the start of an answer.
+            final joined = answer.text + event.text;
+            answer.text = joined.trim().isEmpty ? '' : (answer.text.trim().isEmpty ? joined.trimLeft() : joined);
+            if (answer.text.isNotEmpty) _firstTextMs ??= _asked?.elapsedMilliseconds;
+            if (_cameBack) _leftFront = false;
+            _textCame();
           },
           onError: (Object e) => _finish(e),
-          onDone: () async {
-            if (calls.isEmpty || tools == null) return _finish(null);
-            if (round >= maxToolRounds) return _finish(ApiError('CatChat asked for data too many times. Try the question again.'));
-            final said = answer.text.substring(start);
-            messages.add({
-              'role': 'assistant',
-              'content': said.isEmpty ? null : said,
-              'tool_calls': [for (final call in calls) call.toJson()],
-            });
-            for (final call in calls) {
-              final ToolResult result;
-              if (call.name == DemoTools.planTool) {
-                // The plan card: the model gets the result only after the student's tap.
-                final plan = await tools.buildPlan(call.args);
-                if (!identical(_answerMessage, answer)) return;
-                var send = false;
-                if (plan['status'] == 'pending') {
-                  answer.plan = plan;
-                  final waiting = _planAnswer = Completer<bool>();
-                  notifyListeners();
-                  send = await waiting.future;
-                }
-                result = tools.planResult(plan, sent: send);
-              } else {
-                result = await tools.run(call.name, call.args);
-              }
-              // Stop, a new chat, or sign-out came while the tool ran.
-              if (!identical(_answerMessage, answer)) return;
-              answer.lookups.add(result.label);
-              messages.add({'role': 'tool', 'tool_call_id': call.id, 'content': result.text});
-              notifyListeners();
-            }
-            // Text that the model wrote before the tool call stays, on its own lines.
-            if (answer.text.trim().isNotEmpty && !answer.text.endsWith('\n')) answer.text += '\n\n';
-            _ask(key, model, messages, answer, round + 1);
-          },
+          onDone: () => _finish(null),
           cancelOnError: true,
         );
   }
@@ -727,7 +677,7 @@ class AppState extends ChangeNotifier {
     continuing = false;
     final answer = _answerMessage;
     final finished = chat;
-    _logRequest(e, stopped: stopped, empty: answer != null && answer.text.isEmpty && answer.plan == null);
+    _logRequest(e, stopped: stopped, empty: answer != null && answer.text.isEmpty);
     // An answer with text that did not reach its end: the reason goes in the chat, and the screen offers Continue.
     if (answer != null && answer.text.isNotEmpty) {
       final last = _traces.isEmpty ? null : _traces.last;
@@ -743,13 +693,10 @@ class AppState extends ChangeNotifier {
     _answer = null;
     _answerMessage = null;
     busy = false;
-    // A plan card that waits: Stop, a new chat, or an error is "Not sent".
-    if (answer?.plan?['status'] == 'pending') answer!.plan!['status'] = 'declined';
-    answerPlan(false);
     final question = _question;
     _question = null;
     var failed = false;
-    if (answer != null && answer.text.isEmpty && answer.plan == null) {
+    if (answer != null && answer.text.isEmpty) {
       finished.messages.remove(answer);
       if (e == null && !stopped) {
         error = 'CatChat gave an empty answer. Try again.';
@@ -760,7 +707,7 @@ class AppState extends ChangeNotifier {
     final replaced = _replaced;
     _replaced = null;
     var restored = false;
-    if (replaced != null && (answer == null || (answer.text.isEmpty && answer.plan == null)) && replaced.at <= finished.messages.length) {
+    if (replaced != null && (answer == null || answer.text.isEmpty) && replaced.at <= finished.messages.length) {
       finished.messages
         ..removeRange(replaced.at, finished.messages.length)
         ..addAll(replaced.old);

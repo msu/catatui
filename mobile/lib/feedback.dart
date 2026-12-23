@@ -81,10 +81,10 @@ String problemReport({required AppState app, required String note, required Stri
   final lines = [
     'catai problem report',
     'Time: ${stamp(time)}',
-    'App: $appVersion${app.demo ? ' (demo)' : ''}',
+    'App: $appVersion',
     'Phone: $phone',
     'Model: ${app.model ?? 'no model'} (${app.models.length} in the list)',
-    'Signed in: ${key == null ? 'no' : 'yes, the key expires ${key.expiresIn}'}',
+    'Signed in: ${key == null ? 'no' : 'yes, the key ${key.expiry}'}',
     'Chats on the phone: ${app.chats.length}',
     'Error on the screen: ${app.error ?? 'none'}',
     '',
@@ -98,7 +98,9 @@ String problemReport({required AppState app, required String note, required Stri
     'Recent chats (times only, newest first):',
     if (app.requests.entries.isEmpty) 'none',
     for (final e in app.requests.entries.reversed.take(10)) requestLine(e),
-    if (withChat) ...['', 'The chat:', app.chat.toMarkdown()],
+    // After a key stopped, the open chat is still there for the next sign-in of the same student. The person at the
+    // sign-in screen can be another one.
+    if (withChat && key != null) ...['', 'The chat:', app.chat.toMarkdown()],
   ];
   return lines.join('\n');
 }
@@ -192,7 +194,9 @@ class _ReportProblemDialogState extends State<ReportProblemDialog> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final saved = app.problems.reports.length;
+    // Not signed in: the person can be another student, so no chat and no saved reports (they can have chat text).
+    final signedIn = app.credential != null;
+    final saved = signedIn ? app.problems.reports.length : 0;
     return AlertDialog(
       title: const Text('Report a Problem'),
       scrollable: true,
@@ -208,7 +212,7 @@ class _ReportProblemDialogState extends State<ReportProblemDialog> {
             textCapitalization: TextCapitalization.sentences,
             decoration: const InputDecoration(labelText: 'What went wrong?', border: OutlineInputBorder()),
           ),
-          if (app.chat.messages.isNotEmpty)
+          if (signedIn && app.chat.messages.isNotEmpty)
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: const Text('Include this chat'),

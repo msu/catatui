@@ -28,6 +28,26 @@ import UIKit
         result(FlutterMethodNotImplemented)
       }
     }
+    let files = FlutterMethodChannel(name: "catai/private_files", binaryMessenger: engineBridge.applicationRegistrar.messenger())
+    files.setMethodCallHandler { [weak self] call, result in
+      guard call.method == "excludeFromBackup", let path = call.arguments as? String else {
+        return result(FlutterMethodNotImplemented)
+      }
+      result(self?.excludeFromBackup(path) ?? false)
+    }
+  }
+
+  // lib/private_files.dart: keeps a folder and all that is in it out of the iCloud and computer backups.
+  private func excludeFromBackup(_ path: String) -> Bool {
+    var url = URL(fileURLWithPath: path, isDirectory: true)
+    var values = URLResourceValues()
+    values.isExcludedFromBackup = true
+    do {
+      try url.setResourceValues(values)
+      return true
+    } catch {
+      return false
+    }
   }
 
   private var answerTask: UIBackgroundTaskIdentifier = .invalid

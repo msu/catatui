@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import 'package:catai/auth.dart';
 import 'package:catai/config.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -15,57 +13,6 @@ void main() {
     expect(cleanKey('sk-​abc﻿'), 'sk-abc');
     expect(cleanKey('sk- a b c'), 'sk-abc');
     expect(cleanKey('   '), '');
-  });
-
-  test('challengeFor agrees with the RFC 7636 example', () {
-    expect(challengeFor('dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk'), 'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM');
-  });
-
-  test('the SSO page address has the PKCE values', () {
-    final r = SsoRequest();
-    final q = r.url.queryParameters;
-    expect(r.url.toString(), startsWith('$catchatAccess/connect?'));
-    expect(q['name'], clientName);
-    expect(q['redirect_uri'], redirectUri);
-    expect(q['state'], r.state);
-    expect(q['code_challenge'], challengeFor(r.verifier));
-    expect(q['code_challenge_method'], 'S256');
-    expect(r.verifier.length, greaterThanOrEqualTo(43));
-    expect(SsoRequest().state, isNot(r.state));
-  });
-
-  test('codeFrom reads the code and refuses a different sign-in', () {
-    final r = SsoRequest();
-    Uri back(String query) => Uri.parse('$redirectUri?$query');
-    expect(r.isRedirect(back('code=abc&state=${r.state}')), isTrue);
-    expect(r.isRedirect(Uri.parse('$catchatAccess/connect')), isFalse);
-    expect(r.codeFrom(back('code=abc&state=${r.state}')), 'abc');
-    expect(() => r.codeFrom(back('code=abc&state=other')), throwsA(isA<SignInError>()));
-    expect(() => r.codeFrom(back('state=${r.state}')), throwsA(isA<SignInError>()));
-    expect(
-      () => r.codeFrom(back('error=access_denied&error_description=No&state=${r.state}')),
-      throwsA(isA<SignInError>().having((e) => e.message, 'message', contains('No'))),
-    );
-  });
-
-  test('exchange sends the code and the verifier, and returns the key', () async {
-    final r = SsoRequest();
-    late Map<String, dynamic> sent;
-    final client = MockClient((req) async {
-      expect(req.url.toString(), '$catchatAccess/connect/token');
-      sent = jsonDecode(req.body) as Map<String, dynamic>;
-      return http.Response(jsonEncode({'key': 'sk-new', 'key_alias': 'jane_catai-mobile', 'expires_at': '2027-05-16T00:00:00Z'}), 200);
-    });
-    final c = await r.exchange(client, 'abc');
-    expect(sent, {'code': 'abc', 'code_verifier': r.verifier, 'redirect_uri': redirectUri});
-    expect(c.key, 'sk-new');
-    expect(c.user, 'jane_catai-mobile');
-    expect(c.expires.toUtc(), DateTime.utc(2027, 5, 16));
-  });
-
-  test('exchange gives a SignInError when CatChat refuses the code', () async {
-    final client = MockClient((_) async => http.Response('bad code', 400));
-    expect(() => SsoRequest().exchange(client, 'abc'), throwsA(isA<SignInError>().having((e) => e.message, 'message', contains('HTTP 400'))));
   });
 
   test('pastedKey tests the key with CatChat', () async {
@@ -91,6 +38,19 @@ void main() {
     expect(Credential.decode('not json'), isNull);
     expect(Credential(key: 'k', expires: DateTime.now().add(const Duration(days: 3))).expiresSoon, isTrue);
     expect(Credential(key: 'k', expires: DateTime.now().add(const Duration(days: 100))).expiresSoon, isFalse);
+  });
+
+  test('the end of a pasted key is a guess, and the app says so', () async {
+    final c = await pastedKey(MockClient((req) async => http.Response('{}', req.url.path == '/v1/models' ? 200 : 404)), 'k');
+    expect(c.expiryKnown, isFalse);
+    expect(c.expires.difference(DateTime.now()).inDays, inInclusiveRange(44, 45));
+    expect(c.expiry, startsWith('may expire in 4'));
+    expect(Credential.decode(c.encode())!.expiryKnown, isFalse);
+    expect(Credential(key: 'k', expires: DateTime.now().add(const Duration(hours: 5))).expiry, 'expires today');
+    // Saved by an app before 2026-12-23, with 180 days.
+    final old = Credential.decode('{"key":"k","expires":"2027-06-21T00:00:00.000Z","user":null}')!;
+    expect(old.expires, DateTime.utc(2027, 6, 21).subtract(const Duration(days: 135)));
+    expect(old.expiryKnown, isFalse);
   });
 
   test('expiresIn says today, tomorrow, or the number of days', () {
