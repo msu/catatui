@@ -1,14 +1,14 @@
 // CatChat sign-in for pi's /login.
 // From the MindRouter switch: the device link (device-link.ts). The student approves the sign-in in the browser.
 // Before it, or as a fallback: the student makes a key on the key page (config.ts keyPage) and pastes it.
-// MSU SSO in a browser (CatChat App Connect) is off (config.ts ssoOn): catchat-access goes away on 2026-12-21.
+// MSU SSO in a browser (CatChat App Connect) is off (config.ts ssoOn): catchat-access went away on 2026-12-21.
 // See src/md/features/sign-in.md.
 
 import type { OAuthCredentials, OAuthLoginCallbacks } from "@earendil-works/pi-ai/compat";
 import { createHash, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
-import { CATCHAT_ACCESS, CATCHAT_API, CLIENT_NAME, DEVICE_LINK_APPS, deviceLinkApi, keyPage, MINDROUTER_SWITCH, ssoOn } from "./config.ts";
+import { CATCHAT_ACCESS, CATCHAT_API, CLIENT_NAME, DEVICE_LINK_APPS, deviceLinkApi, KEY_HELP, keyPage, MINDROUTER_SWITCH, ssoOn } from "./config.ts";
 import { deviceLink } from "./device-link.ts";
 
 const VERSION = (JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")) as { version: string }).version;
@@ -50,7 +50,7 @@ async function keyWorks(key: string, api = CATCHAT_API): Promise<boolean> {
 }
 
 // The key steps on the key page. Both login dialog steps show them, so the student can follow them (issue #1).
-// Before the switch: catchat access. After it: the MindRouter dashboard (the steps are from its docs, not tested).
+// Before the switch: catchat access. After it: the MindRouter dashboard (the steps from KEY_HELP, 2026-12-22).
 export function keySteps(now = Date.now()): string[] {
   if (now < MINDROUTER_SWITCH) {
     return [
@@ -61,8 +61,9 @@ export function keySteps(now = Date.now()): string[] {
     ];
   }
   return [
-    "Sign in with your MSU account.",
-    "On the Dashboard, make a new API key.",
+    'Click "Login" (top right) and sign in with your MSU account.',
+    'Click "Dashboard" in the top bar.',
+    'Click "+ Create New Key" and follow the prompts.',
     "You will be shown the key one time. Copy it and paste it back here.",
   ];
 }
@@ -75,7 +76,8 @@ async function pasteLogin(cb: OAuthLoginCallbacks): Promise<OAuthCredentials> {
   const intro = ["To use CatChat CLI, you need an API key.", `Press <enter> and I will open ${name}.`, ...keySteps(), "", `Hit <enter> to open ${name}.`];
   await cb.onPrompt({ message: intro.join("\n"), allowEmpty: true });
   // Step 2: shown under the URL, after the browser opens.
-  const after = [...keySteps(), "", "If the page does not open, Cmd+click or Ctrl+click the URL above.",
+  const help = Date.now() >= MINDROUTER_SWITCH ? [`The steps are also at ${KEY_HELP}`] : [];
+  const after = [...keySteps(), "", ...help, "If the page does not open, Cmd+click or Ctrl+click the URL above.",
     "The page works only on the MSU network. If the page does not load, connect to the MSU VPN."];
   cb.onAuth({ url: keyPage(), instructions: after.join("\n") });
   return pastedKey(await cb.onPrompt({ message: "Paste your key, then press <enter>:" }));
@@ -111,6 +113,7 @@ async function cliLinkLogin(cb: OAuthLoginCallbacks, api: string): Promise<OAuth
     onUrl: (url) => {
       cb.onAuth({ url, instructions: [
         "Sign in with your MSU account in the browser, then click Approve.",
+        `To paste a key instead, make one on the dashboard. The steps are at ${KEY_HELP}`,
         "If the page does not open, Cmd+click or Ctrl+click the URL above.",
         "The page works only on the MSU network. If the page does not load, connect to the MSU VPN.",
       ].join("\n") });

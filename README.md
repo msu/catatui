@@ -77,13 +77,13 @@ If you have Node.js 22 or later and git, you can use npm:
 
 1. Go to your project folder in the terminal.
 2. Run `catchat`.
-3. Select "Sign in with your MSU account in a browser", then press Enter. CatChat CLI opens catchat access in your browser.
-4. Sign in with your MSU account, then click "Create key". CatChat CLI gets the key and saves it.
+3. CatChat CLI opens the CatChat sign-in page in your browser. Sign in with your MSU account, then click Approve.
+4. CatChat CLI gets the key and saves it.
 5. Type your question or task, then press Enter.
 
-The key is valid for 180 days. After that, CatChat CLI tells you to sign in again.
+When the key expires, CatChat CLI tells you to sign in again.
 
-If the browser sign-in does not work, select "Make a key at catchat access and paste it". CatChat CLI shows the steps.
+If the browser sign-in does not work, make a key on the CatChat dashboard and paste it in CatChat CLI. The steps are at https://www.montana.edu/catchat/api-access.html.
 
 If you close the sign-in with Escape, press Enter to open it again.
 
@@ -93,7 +93,7 @@ To see the available models, run `catchat --list-models`. To see all command lin
 
 ## Models
 
-These are the CatChat models. Type `/model` to pick one.
+These are the CatChat models. Type `/model` to pick one. The full list is at https://catchat-api.msu.montana.edu/models.
 
 | Model               | What it is                                                                            |
 |---------------------|---------------------------------------------------------------------------------------|

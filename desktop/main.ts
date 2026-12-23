@@ -108,7 +108,7 @@ const { createJiti } = await import(pathToFileURL(JITI).href);
 const jiti = createJiti(import.meta.url);
 const auth = await jiti.import(join(ROOT, "src", "catchat", "auth.ts"));
 const store = await jiti.import(join(ROOT, "src", "catchat", "store.ts"));
-const { CHANGE_TOOLS, CATCHAT_API, DEVICE_LINK_APPS, MAIN_MODELS, deviceLinkApi, keyPage, pickModelId, ssoOn, toolPaths } = await jiti.import(join(ROOT, "src", "catchat", "config.ts"));
+const { CHANGE_TOOLS, CATCHAT_API, DEVICE_LINK_APPS, KEY_HELP, MAIN_MODELS, MINDROUTER_SWITCH, deviceLinkApi, keyPage, pickModelId, ssoOn, toolPaths } = await jiti.import(join(ROOT, "src", "catchat", "config.ts"));
 // git from the dugite package (git.ts), with the safety settings. The student does not need to install git.
 const { gitSync, git: gitAsync } = await jiti.import(join(ROOT, "src", "catchat", "git.ts"));
 // The CatChat Desktop GitHub sign-in (a pasted token) for the git tools.
@@ -1189,7 +1189,7 @@ ipcMain.handle("info", (e) => {
     project, chat: isChat(project), kind: kindOf(project), resumeProject, lastProject, openSession, signedIn: !!cred, user: cred?.user, expiryDays: store.expiryDays(cred),
     // The sign-in screen: the browser button for the device link (config.ts deviceLinkApi, from the MindRouter switch)
     // or the old SSO (CATCHAT_SSO=1, config.ts ssoOn), else only a pasted key from the key page.
-    sso: !!deviceLinkApi() || ssoOn(), link: !!deviceLinkApi(), keyPage: keyPage(), keyPageName: auth.keyPageName(), keySteps: auth.keySteps(),
+    sso: !!deviceLinkApi() || ssoOn(), link: !!deviceLinkApi(), keyHelp: Date.now() >= MINDROUTER_SWITCH ? KEY_HELP : undefined, keyPage: keyPage(), keyPageName: auth.keyPageName(), keySteps: auth.keySteps(),
     demo: DEMO, profile: DEMO ? profileData.PROFILE : undefined,
   };
 });
@@ -1263,7 +1263,7 @@ ipcMain.handle("sign-in-sso", async (e) => {
 
 ipcMain.on("sign-in-cancel", () => signIn?.abort());
 
-// A key that the student made at catchat access and pasted.
+// A key that the student made on the key page (config.ts keyPage) and pasted.
 ipcMain.handle("sign-in-key", async (_e, raw: unknown) => {
   try {
     const cred = await auth.pastedKey(String(raw ?? ""), deviceLinkApi() ?? CATCHAT_API);

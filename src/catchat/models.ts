@@ -1,6 +1,6 @@
 // Read the model list from CatChat.
 // MindRouter (the CatChat API from 2026-12-21): each /v1/models entry has context_length and capabilities (tools,
-// thinking, multimodal, embeddings). An alias (for example qwen-newest) has is_alias and alias_target.
+// thinking, multimodal, embeddings). An alias (for example qwen-dense-latest) has is_alias and alias_target.
 // LiteLLM (before the move): /v1/models gives only ids. /v1/model/info and /v2/model/info can give limits and
 // features. Both are optional: they can be hidden from students. On 2026-12-02 a student got no limits for
 // Qwen3.8-27B, and the CatChat staff said that /v2 has the real data. So CatChat CLI reads both, but only when

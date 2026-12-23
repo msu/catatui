@@ -4,14 +4,17 @@ export const PROVIDER_ID = "catchat";
 export const CATCHAT_API = "https://catchat-api.msu.montana.edu";
 export const CATCHAT_ACCESS = "https://catchat-access.msu.montana.edu";
 
-// On the evening of 2026-12-21 the CatChat API moves to MindRouter (UIT). The /v1 API stays at CATCHAT_API, but all
-// keys stop, and catchat-access (its keys and its SSO, App Connect) goes away. The time is not exact: "evening".
+// On the evening of 2026-12-21 the CatChat API moved to MindRouter (UIT). The /v1 API stayed at CATCHAT_API, but all
+// old keys stopped, and catchat-access (its keys and its SSO, App Connect) went away. The time is not exact: "evening".
 export const MINDROUTER_SWITCH = Date.parse("2026-12-21T17:00:00-07:00");
 // Where the student makes a key: catchat access before the switch, the MindRouter dashboard after it.
-// TODO: UIT did not confirm the dashboard address. The MindRouter docs name /dashboard ("active API keys").
+// Signed out, /dashboard goes to /login (2026-12-22).
 export const keyPage = (now = Date.now()) => (now < MINDROUTER_SWITCH ? CATCHAT_ACCESS : `${CATCHAT_API}/dashboard`);
-// The MSU SSO sign-in (App Connect at catchat-access) is off: MindRouter has no app sign-in yet. UIT must build it,
-// and it needs a server for the app credential. CATCHAT_SSO=1 turns the old SSO on (it works until the switch).
+// The MSU page with the key steps (Travis, 2026-12-22), and the MindRouter model list.
+export const KEY_HELP = "https://www.montana.edu/catchat/api-access.html";
+export const MODELS_PAGE = `${CATCHAT_API}/models`;
+// The MSU SSO sign-in (App Connect at catchat-access) is off: the device link replaced it. CATCHAT_SSO=1 turns the old
+// SSO on, but catchat-access went away at the switch.
 export const ssoOn = (env: Record<string, string | undefined> = process.env) => env.CATCHAT_SSO === "1";
 // MindRouter device link (src/md/features/sign-in.md): the app asks for a link, the student approves it in the browser,
 // and the app gets a key. It works only on MindRouter, so from MINDROUTER_SWITCH. CATCHAT_DEVICE_LINK=test uses the
@@ -64,12 +67,12 @@ export const MAX_OUTPUT_TOKENS = 32768;
 // waited many minutes in an exam. This is also the window for the /context grid and the footer percent.
 export const MAX_CONTEXT_WINDOW = 80_000;
 
-// Models for a job: the first id that CatChat has (pickModelId). On 2026-12-21 the CatChat API moves to MindRouter.
-// MindRouter has the -newest aliases: UIT points each one at the newest model of a family, so the ids here do not
-// change when UIT adds a model. Before the move (LiteLLM), the old ids. Remove the old ids after the move.
+// Models for a job: the first id that CatChat has (pickModelId). UIT points each MindRouter alias at the newest model
+// of a family, so the ids here do not change when UIT adds a model. The test server had -newest aliases (2026-12-14);
+// the live /models page has -latest aliases (2026-12-23). Both are here, then the model ids from the live page.
 // MAIN: the chat model at the start, and chat titles (desktop). FAST: the auto mode judge and suggestions.
-export const MAIN_MODELS = ["qwen-newest", "Qwen3.8-27B"];
-export const FAST_MODELS = ["gemma-newest", "gemma4-31B-it"];
+export const MAIN_MODELS = ["qwen-newest", "qwen-dense-latest", "Qwen3.8-27B"];
+export const FAST_MODELS = ["gemma-newest", "gemma-moe-latest", "gemma4-26b-a4b"];
 
 export function pickModelId(ids: string[], choices: string[]): string {
   return choices.find((c) => ids.includes(c)) ?? choices[0];
@@ -77,8 +80,9 @@ export function pickModelId(ids: string[], choices: string[]): string {
 
 // At startup, the first match in this list becomes the model, if the student did not save one with /model.
 // Qwen is first by choice. The rest are in order from a tool-call test on 2026-10-28 (read, edit, and no edit when told not to).
-// The old ids are for LiteLLM, until the move. If nothing matches: the first model with tools (models.ts lists them first).
-export const PREFERRED_MODELS = [/^qwen-newest$/, /^gpt-newest$/, /^gemma-newest$/, /^qwen3\.\d+-27b$/i, /^gpt-oss:120b$/, /^gemma4-31b/i];
+// The aliases (-newest, -latest, see MAIN_MODELS), then model ids. If nothing matches: the first model with tools
+// (models.ts lists them first).
+export const PREFERRED_MODELS = [/^qwen-newest$/, /^qwen-dense-latest$/, /^gpt-newest$/, /^gpt-latest$/, /^gemma-newest$/, /^gemma-moe-latest$/, /^qwen3\.\d+-27b$/i, /^gpt-oss:/, /^gemma4/i];
 
 // Notes shown after the model id in /model. Keys are CatChat model ids. Keep them short: /model shows one line.
 // Each note gives the maker and type, then the result of a small tool-call test on 2026-10-28. The test is a guide only.

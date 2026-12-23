@@ -28,7 +28,7 @@ The ask dialog starts with the reason, for example "The safety check wants you t
 
 ## The judge
 
-- The model is `gemma-newest` on MindRouter, `gemma4-31B-it` on LiteLLM (`judgeModel`, `FAST_MODELS` in config.ts), at temperature 0 and `max_tokens` 5, with a one-word answer: "allow" or "ask". Any other answer means ask.
+- The model is the first of `FAST_MODELS` in config.ts that CatChat has: a Gemma alias, then `gemma4-26b-a4b` (`judgeModel`), at temperature 0 and `max_tokens` 5, with a one-word answer: "allow" or "ask". Any other answer means ask.
 - The input has a fixed shape (`judgeState`): the tool, the command, the project folder, the operating system, the sandbox state, and the last student message (500 characters at most). There are no file contents and no tool results, because these can contain prompt injection.
 - The timeout is 3 s (`JUDGE_TIMEOUT_MS`). The measured time is approximately 0.2 s (p50) and 0.3 s (p95).
 - Each decision goes to `~/.catchat/auto-log.jsonl` (`logJudgment`). CatChat CLI does not send the log.

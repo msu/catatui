@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { CATCHAT_API, FAST_MODELS, pickModelId } from "./config.ts";
 import { agentDir, knownModelIds } from "./store.ts";
 
-// gemma-newest on MindRouter, gemma4-31B-it on LiteLLM (config.ts FAST_MODELS).
+// The first of config.ts FAST_MODELS that CatChat has (a Gemma alias, then gemma4-26b-a4b).
 export const judgeModel = () => pickModelId(knownModelIds(), FAST_MODELS);
 export const NIMBLE_MODEL = "nimble:9b";
 // gemma4 answers in about 0.2 s (p95 about 0.3 s). After a timeout, the command asks, so a slow judge is safe.

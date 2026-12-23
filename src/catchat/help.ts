@@ -2,6 +2,7 @@
 // Keep this list in step with the tools and commands. See src/md/features/help.md.
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { MODELS_PAGE } from "./config.ts";
 
 // Example prompts. Short, so one fits on the header line.
 const TIPS = [
@@ -47,6 +48,7 @@ Keys
 Tips
   Turn on ta in /mode to get hints and explanations, not answers.
   Ask the agent to commit your work with git. /undo does not undo what commands did.
+  All CatChat models: ${MODELS_PAGE}
   More: https://catatui.cs.montana.edu`;
 
 export function registerHelp(pi: ExtensionAPI) {

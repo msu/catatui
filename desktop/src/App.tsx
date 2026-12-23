@@ -49,7 +49,7 @@ interface AppInfo {
   project: string; chat?: boolean; kind?: string; resumeProject?: string; lastProject?: string; openSession?: string;
   signedIn?: boolean; user?: string; expiryDays?: number; demo?: boolean; profile?: Profile;
   // The sign-in screen (config.ts ssoOn and keyPage, auth.ts keySteps).
-  sso?: boolean; link?: boolean; keyPage?: string; keyPageName?: string; keySteps?: string[];
+  sso?: boolean; link?: boolean; keyHelp?: string; keyPage?: string; keyPageName?: string; keySteps?: string[];
 }
 // The model of the agent (pi get_state, get_available_models).
 interface Model { id: string; provider: string; name?: string }
@@ -3004,8 +3004,8 @@ function AgentMenu({ model, busy, onPick, state, onCommand, thinking, onThinking
 }
 
 // Qwen first, then the other recommended models, then the rest in the CatChat order.
-// The same order as PREFERRED_MODELS in src/catchat/config.ts: the -newest aliases (MindRouter), then the old ids (LiteLLM).
-const MODEL_ORDER = [/^qwen-newest$/, /^gpt-newest$/, /^gemma-newest$/, /^qwen/i, /^gpt-oss:120b$/, /^gemma4/i];
+// The same order as PREFERRED_MODELS in src/catchat/config.ts: the aliases (-newest, -latest), then the model ids.
+const MODEL_ORDER = [/^qwen-newest$/, /^qwen-dense-latest$/, /^gpt-newest$/, /^gpt-latest$/, /^gemma-newest$/, /^gemma-moe-latest$/, /^qwen/i, /^gpt-oss:/, /^gemma4/i];
 function sortModels(models: Model[]) {
   const rank = (m: Model) => { const i = MODEL_ORDER.findIndex((re) => re.test(m.id)); return i < 0 ? MODEL_ORDER.length : i; };
   return [...models].sort((a, b) => rank(a) - rank(b));
@@ -3103,6 +3103,7 @@ function SignIn({ info, onDone }: { info: AppInfo; onDone: () => void }) {
               <li>Open <button className="link inline" onClick={() => api.openExternal(info.keyPage ?? "https://catchat-access.msu.montana.edu")}>{info.keyPageName ?? "catchat access"}</button>.</li>
               {(info.keySteps ?? []).map((s) => <li key={s}>{s}</li>)}
             </ol>
+            {info.keyHelp && <p className="muted small">The steps are also on the <button className="link inline" onClick={() => api.openExternal(info.keyHelp!)}>CatChat API access page</button>.</p>}
             <textarea rows={2} value={key} placeholder="Paste your key here" aria-label="CatChat key" {...fieldError("signin-error", error)} onChange={(e) => setKey(e.target.value)} autoFocus />
             <button className="big" onClick={useKey} disabled={!key.trim() || checking}>{checking ? "Checking..." : "Use this key"}</button>
             {info.sso && <button className="link" onClick={() => setStep("start")}>Back</button>}

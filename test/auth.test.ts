@@ -94,6 +94,7 @@ describe("auth", () => {
     assert.equal(keyPageName(MINDROUTER_SWITCH - 1), "catchat access");
     assert.match(keySteps(MINDROUTER_SWITCH - 1).join(" "), /Free Key/);
     assert.match(keySteps(MINDROUTER_SWITCH).join(" "), /Dashboard/);
+    assert.match(keySteps(MINDROUTER_SWITCH).join(" "), /"\+ Create New Key"/);
   });
 
   test("login (no SSO): no choice; the browser opens the key page, then the pasted key is tested", async () => {

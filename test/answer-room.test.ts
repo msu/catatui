@@ -126,8 +126,12 @@ test("fetchModels (MindRouter): limits and features from /v1/models, aliases, no
 test("pickModelId: the first choice that CatChat has, else the first choice", async () => {
   const { pickModelId, MAIN_MODELS, FAST_MODELS } = await import("../src/catchat/config.ts");
   assert.equal(pickModelId(["Qwen3.8-27B", "qwen-newest"], MAIN_MODELS), "qwen-newest");
-  assert.equal(pickModelId(["Qwen3.8-27B", "gemma4-31B-it"], MAIN_MODELS), "Qwen3.8-27B");
-  assert.equal(pickModelId(["Qwen3.8-27B", "gemma4-31B-it"], FAST_MODELS), "gemma4-31B-it");
+  // The live MindRouter list (2026-12-23): -latest aliases.
+  const live = ["Qwen3.8-27B", "gemma4-26b-a4b", "gpt-oss:20b", "qwen-dense-latest", "gemma-moe-latest", "gpt-latest"];
+  assert.equal(pickModelId(live, MAIN_MODELS), "qwen-dense-latest");
+  assert.equal(pickModelId(live, FAST_MODELS), "gemma-moe-latest");
+  assert.equal(pickModelId(["Qwen3.8-27B", "gemma4-26b-a4b"], MAIN_MODELS), "Qwen3.8-27B");
+  assert.equal(pickModelId(["Qwen3.8-27B", "gemma4-26b-a4b"], FAST_MODELS), "gemma4-26b-a4b");
   assert.equal(pickModelId([], FAST_MODELS), "gemma-newest");
 });
 

@@ -8,7 +8,7 @@ import { readSettings } from "./settings.ts";
 import { knownModelIds } from "./store.ts";
 
 // gemma4 answers in about 0.5 s. Qwen and gpt-oss think first, so they are too slow for this.
-// FAST_MODELS: gemma-newest on MindRouter, gemma4-31B-it on LiteLLM.
+// FAST_MODELS: a Gemma alias, then gemma4-26b-a4b.
 const suggestModel = () => pickModelId(knownModelIds(), FAST_MODELS);
 // The pause in typing before a request.
 export const SUGGEST_DELAY_MS = 450;
