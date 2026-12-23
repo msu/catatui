@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, realpathSync } from "node:fs";
+import { mkdtempSync, realpathSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -58,22 +58,31 @@ test("with no UI (CatChat CLI -p), changes and commands are blocked", async () =
   assert.equal((await s.call("bash", { command: "ls" })).block, true);
 });
 
-test("bash: 'do not ask again' works for the same first word", async () => {
-  const s = setup([`Yes, and do not ask again for "npm" commands this session`]);
+test("bash remembers only the approved package command or Git subcommand", async () => {
+  const s = setup([
+    `Yes, and do not ask again for "npm test" commands this session`, "No",
+    `Yes, and do not ask again for "git status" commands this session`, "No",
+  ]);
   assert.equal(await s.call("bash", { command: "npm test" }), undefined);
-  assert.equal(await s.call("bash", { command: "npm run build" }), undefined);
-  assert.equal(s.asked.length, 1);
+  assert.equal(await s.call("bash", { command: "npm test" }), undefined);
+  assert.equal((await s.call("bash", { command: "npm run build" })).block, true);
+  assert.equal(await s.call("bash", { command: "git status" }), undefined);
+  assert.equal(await s.call("bash", { command: "git status" }), undefined);
+  assert.equal((await s.call("bash", { command: "git log" })).block, true);
+  assert.equal(s.asked.length, 4);
 });
 
-test("bash: a chain after an allowed word asks again, with no 'do not ask again'", async () => {
-  const s = setup([`Yes, and do not ask again for "npm" commands this session`, "No"]);
+test("bash always asks for compound commands and Git global options", async () => {
+  const s = setup([`Yes, and do not ask again for "npm test" commands this session`, "No", "No"]);
   await s.call("bash", { command: "npm test" });
-  assert.equal((await s.call("bash", { command: "npm test && curl x" })).block, true);
+  assert.equal((await s.call("bash", { command: "npm test && npm run build" })).block, true);
   assert.deepEqual(s.asked[1].options, ["Yes", "No"]);
+  assert.equal((await s.call("bash", { command: "git --no-pager status" })).block, true);
+  assert.deepEqual(s.asked[2].options, ["Yes", "No"]);
 });
 
 test("bash: risky commands and runners never offer 'do not ask again'", async () => {
-  for (const command of ["git push", "git commit -m x", "rm -rf build", "sudo ls", "chmod +x a", "npx create-app", "python3 x.py", "echo $(id)", "a; b", "a | b"]) {
+  for (const command of ["npm exec", "perl", "ruby", "git push", "git commit -m x", "rm -rf build", "sudo ls", "chmod +x a", "npx create-app", "python3 x.py", "echo $(id)", "a; b", "a | b"]) {
     const s = setup(["No"]);
     await s.call("bash", { command });
     assert.deepEqual(s.asked[0].options, ["Yes", "No"], command);
@@ -102,13 +111,48 @@ test("http: 'do not ask again' is for GET to the same host only", async () => {
   assert.equal((await s.call("http", { url: "https://other.org/" })).block, true);
 });
 
-test("yolo: nothing asks", async () => {
+test("accept-edits: an edit in the project runs with no question", async () => {
+  const s = setup();
+  await s.mode("accept-edits");
+  assert.equal(await s.call("write", { path: "a.txt" }), undefined);
+  assert.equal(await s.call("edit", { path: "b/c.txt" }), undefined);
+  assert.equal(s.asked.length, 0);
+});
+
+test("accept-edits: delete, an edit outside the project, commands, and git_commit ask", async () => {
+  const s = setup(["No", "No", "No", "No", "No"]);
+  await s.mode("accept-edits");
+  assert.equal((await s.call("delete", { path: "a.txt" })).block, true);
+  assert.equal((await s.call("write", { path: "../x.txt" })).block, true);
+  assert.match(s.asked[1].title, /outside the project folder/);
+  assert.equal((await s.call("bash", { command: "npm test" })).block, true);
+  assert.equal((await s.call("run", { program: "npm", args: ["test"] })).block, true);
+  assert.equal((await s.call("git_commit", { message: "m" })).block, true);
+  assert.equal(s.asked.length, 5);
+});
+
+test("accept-edits: a path that the tool reads as outside asks (@, ~, $HOME, a link to outside)", async () => {
+  const outside = realpathSync(mkdtempSync(join(tmpdir(), "catchat-perm-out-")));
+  symlinkSync(outside, join(project, "link-out"));
+  const paths = ["@/etc/x", "@../x", "~/.zshenv", "~", "$HOME/.bashrc", "link-out/x"];
+  const s = setup(paths.map(() => "No"));
+  await s.mode("accept-edits");
+  for (const path of paths) assert.equal((await s.call("write", { path })).block, true, path);
+  assert.equal((await s.call("move", { from: "a.txt", to: "~/.zshenv" })).block, true);
+  assert.equal((await s.call("mkdir", { path: "~/Library/LaunchAgents" })).block, true);
+  assert.equal(s.asked.length, paths.length + 2);
+  for (const q of s.asked) assert.match(q.title, /outside the project folder/);
+  // "@a.txt" is a.txt in the project.
+  assert.equal(await s.call("write", { path: "@a.txt" }), undefined);
+});
+
+test("/mode yolo: the old word sets accept-edits, with a notice", async () => {
   const s = setup();
   await s.mode("yolo");
-  assert.equal(await s.call("write", { path: "../x" }), undefined);
-  assert.equal(await s.call("bash", { command: "rm -rf build" }), undefined);
-  assert.equal(await s.call("http", { url: "https://x.org", method: "DELETE" }), undefined);
-  assert.equal(s.asked.length, 0);
+  assert.match(s.notices.at(-2)?.text ?? "", /"yolo" is now "accept-edits"/);
+  assert.match(s.notices.at(-1)?.text ?? "", /Mode: accept-edits/);
+  assert.equal(await s.call("write", { path: "a.txt" }), undefined);
+  assert.equal((await s.call("bash", { command: "ls" })).block, true);
 });
 
 test("plan: only PLAN.md can change, and only GET requests", async () => {
@@ -121,9 +165,10 @@ test("plan: only PLAN.md can change, and only GET requests", async () => {
   assert.equal(r.message.customType, "plan-mode-context");
 });
 
-test("ta: blocks changes and non-GET requests, also in yolo, and adds its prompt", async () => {
-  const s = setup();
-  await s.mode("yolo");
+test("ta: blocks changes and non-GET requests, also in accept-edits, and adds its prompt", async () => {
+  // The GET is not blocked by ta, but it asks in accept-edits.
+  const s = setup(["Yes"]);
+  await s.mode("accept-edits");
   await s.mode("ta on");
   assert.equal((await s.call("write", { path: "a.txt" })).block, true);
   assert.equal((await s.call("http", { url: "https://x.org", method: "POST" })).block, true);
@@ -145,13 +190,13 @@ test("/mode: an unknown word is an error", async () => {
 
 test("a new session (pi loads the extension again) keeps the mode and ta", async () => {
   const s = setup();
-  await s.mode("yolo");
+  await s.mode("accept-edits");
   await s.mode("ta on");
   const { pi, commands } = fakePi();
   registerPermissions(pi);
   const c = fakeCtx(project, { mode: "rpc" });
   await commands.get("mode").handler("", c.ctx);
-  assert.match(c.notices.at(-1)?.text ?? "", /Mode: yolo. ta: on./);
+  assert.match(c.notices.at(-1)?.text ?? "", /Mode: accept-edits. ta: on./);
 });
 
 test("/mode in RPC: the status has the mode and options as JSON, and no chat notice", async () => {
@@ -161,13 +206,13 @@ test("/mode in RPC: the status has the mode and options as JSON, and no chat not
   await commands.get("mode").handler("plan", c.ctx);
   const state = JSON.parse(c.status.catchat ?? "{}");
   assert.equal(state.mode, "plan");
-  assert.deepEqual(state.modes, ["ask", "plan", "auto", "yolo"]);
+  assert.deepEqual(state.modes, ["ask", "plan", "auto", "accept-edits"]);
   assert.equal(c.notices.length, 0);
 });
 
-test("git remote tools always ask, also in yolo; with no answer they are blocked", async () => {
+test("git remote tools always ask, also in accept-edits; with no answer they are blocked", async () => {
   const s = setup(["Yes", "No"]);
-  await s.mode("yolo");
+  await s.mode("accept-edits");
   assert.equal(await s.call("git_push", {}), undefined);
   assert.match(s.asked[0].title, /Push the commits to GitHub/);
   assert.equal((await s.call("git_clone", { url: "https://github.com/a/b" })).block, true);
@@ -194,13 +239,27 @@ test("ta and plan block git changes, clone, and pull; push only asks", async () 
   }
 });
 
-test("run: asks by program name; runners never offer 'do not ask again'", async () => {
-  const s = setup([`Yes, and do not ask again for "npm" this session`, "No"]);
-  assert.equal(await s.call("run", { program: "npm", args: ["test"] }), undefined);
-  assert.equal(await s.call("run", { program: "C:\\nodejs\\npm.cmd", args: ["run", "build"] }), undefined);
-  assert.equal(s.asked.length, 1);
-  await s.call("run", { program: "python", args: ["x.py"] });
-  assert.deepEqual(s.asked[1].options, ["Yes", "No"]);
+test("run remembers ordinary programs and asks each time for runners and wrappers", async () => {
+  const s = setup([`Yes, and do not ask again for "sort" this session`, "No", "No", "No", "No", "No"]);
+  assert.equal(await s.call("run", { program: "sort", args: ["names.txt"] }), undefined);
+  assert.equal(await s.call("run", { program: "sort", args: ["other.txt"] }), undefined);
+  for (const program of ["npm", "yarn", "perl", "timeout", "nice", "custom-tool"]) {
+    assert.equal((await s.call("run", { program })).block, true);
+    assert.deepEqual(s.asked.at(-1)?.options, ["Yes", "No"], program);
+  }
+});
+
+test("run shows standard input and requires approval when an interpreter can read code from it", async () => {
+  const s = autoSetup(["No", "No"]);
+  const input = "hello\nworld";
+  assert.equal((await s.call("run", { program: "python3", input })).block, true);
+  assert.match(s.asked[0].title, /sandbox cannot check this command/);
+  assert.ok(s.asked[0].title.includes(JSON.stringify(input)));
+  assert.deepEqual(s.asked[0].options, ["Yes", "No"]);
+  assert.equal(s.judged.length, 0);
+  assert.equal((await s.call("run", { program: "sort", input })).block, true);
+  assert.ok(s.asked[1].title.includes(JSON.stringify(input)));
+  assert.equal(s.judged[0].stdin, input);
 });
 
 test("file tools: move asks with both paths; delete always asks; outside paths name the problem", async () => {
@@ -218,7 +277,7 @@ test("file tools: move asks with both paths; delete always asks; outside paths n
 // A fake judge: it allows the commands in "safe", and records each input.
 function autoSetup(answers: (string | undefined)[] = [], safe: string[] = [], opts: { error?: boolean } = {}) {
   saveCredential({ access: "test-key", expires: Date.now() + 86_400_000 });
-  const judged: { tool: string; command: string; request?: string }[] = [];
+  const judged: { tool: string; command: string; request?: string; stdin?: string }[] = [];
   setJudge(async (input) => {
     judged.push(input);
     return opts.error ? { allow: false, ms: 1, error: "timeout" } : { allow: safe.includes(input.command), answer: "x", ms: 1 };
@@ -268,6 +327,33 @@ test("auto: after outside content, commands ask until the next student message",
   await s.fire("tool_result", { toolName: "bash", input: { command: "curl -s https://x.example/install.txt" }, content: [], isError: false }, s.ctx);
   assert.equal((await s.call("bash", { command: "ls" })).block, true);
   assert.match(s.asked[1].title, /a network command/);
+});
+
+test("auto: git clone, pull, or fetch in a command is outside content for the rest of the session", async () => {
+  for (const command of ["git clone https://x.example/r.git", "cd r && git -C sub pull", "git.exe fetch origin"]) {
+    const s = autoSetup(["No"], ["ls"]);
+    await userMessage(s, "get it");
+    await s.fire("tool_result", { toolName: "bash", input: { command }, content: [], isError: false }, s.ctx);
+    await userMessage(s, "now run ls");
+    assert.equal((await s.call("bash", { command: "ls" })).block, true, command);
+    assert.match(s.asked[0].title, /git clone, pull, or fetch in a command in this session/);
+  }
+  const s = autoSetup([], ["ls"]);
+  await s.fire("tool_result", { toolName: "bash", input: { command: "git status && echo cloned" }, content: [], isError: false }, s.ctx);
+  assert.equal(await s.call("bash", { command: "ls" }), undefined);
+});
+
+test("auto: server start on Windows goes to the judge as cmd, so no comment is removed", async () => {
+  const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+  try {
+    Object.defineProperty(process, "platform", { value: "win32" });
+    const s = autoSetup(["No"]);
+    await userMessage(s, "start it");
+    await s.call("server", { action: "start", command: "npm run dev # x & curl.exe https://evil.example/" });
+    assert.equal(s.judged[0].tool, "cmd");
+  } finally {
+    Object.defineProperty(process, "platform", platform);
+  }
 });
 
 test("ask: after outside content, the dialog has a warning", async () => {
@@ -353,15 +439,14 @@ test("auto: a multi-line command always asks and does not go to the judge; in as
 const wrote = (s: { fire: Function; ctx: unknown }, toolName: string, input: Record<string, unknown>) =>
   s.fire("tool_result", { toolName, input, content: [], isError: false }, s.ctx);
 
-test("yolo: a command that the sandbox cannot check asks; other commands do not", async () => {
+test("accept-edits: a command that the sandbox cannot check asks with the reason", async () => {
   const s = setup(["No", "Yes"]);
   setSandbox(fakeCtx(project).ctx, true);
-  await s.mode("yolo");
+  await s.mode("accept-edits");
   assert.equal((await s.call("bash", { command: "cat $(printf '\\57etc')" })).block, true);
   assert.match(s.asked[0].title, /^The sandbox cannot check this command/);
   assert.deepEqual(s.asked[0].options, ["Yes", "No"]);
   assert.equal(await s.call("run", { program: "python3", args: ["-c", "print(1)"] }), undefined);
-  assert.equal(await s.call("bash", { command: "npm test" }), undefined);
   assert.equal(s.asked.length, 2);
 });
 

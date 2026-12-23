@@ -3,9 +3,9 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { afterEach, describe, test } from "node:test";
-import { cleanKey, login, pastedKey, refreshToken, ssoLogin } from "../src/catchat/auth.ts";
-import { CATCHAT_ACCESS, CATCHAT_API } from "../src/catchat/config.ts";
+import { afterEach, describe, mock, test } from "node:test";
+import { cleanKey, keyCheck, keyPageName, keySteps, login, pastedKey, refreshToken, ssoLogin } from "../src/catchat/auth.ts";
+import { CATCHAT_ACCESS, CATCHAT_API, keyPage, MINDROUTER_SWITCH, ssoOn } from "../src/catchat/config.ts";
 
 const realFetch = globalThis.fetch;
 type Call = { url: string; init?: RequestInit };
@@ -24,7 +24,10 @@ function fakeCatChat(reply: (url: string, init?: RequestInit) => Response | Prom
 
 // The hooks are in a describe block, so they run only for these tests (also with --test-isolation=none).
 describe("auth", () => {
-  afterEach(() => { globalThis.fetch = realFetch; });
+  afterEach(() => { globalThis.fetch = realFetch; mock.timers.reset(); });
+  // The old sign-in (paste, SSO) is for the time before the MindRouter switch. From the switch, login uses the device link
+  // (device-link.test.ts). Only Date is fake, so the timers still run.
+  const beforeSwitch = () => mock.timers.enable({ apis: ["Date"], now: MINDROUTER_SWITCH - 60_000 });
 
   test("cleanKey removes smart quotes, zero-width characters, spaces, and export and Bearer prefixes", () => {
     assert.equal(cleanKey("  sk-abc123  "), "sk-abc123");
@@ -59,25 +62,51 @@ describe("auth", () => {
     await assert.rejects(pastedKey("sk-bad"), /CatChat did not accept the key/);
   });
 
-  test("pastedKey: no connection tells the student to check the network and the VPN", async () => {
+  test("pastedKey: no connection (2 tries) tells the student to check the network and the VPN", async () => {
+    keyCheck.retryMs = 0;
     fakeCatChat(() => { throw new TypeError("fetch failed"); });
     await assert.rejects(pastedKey("sk-x"), /Cannot connect to CatChat \(fetch failed\).*MSU VPN/);
+    assert.equal(calls.length, 2);
   });
 
-  test("login: no choice cancels the sign-in", async () => {
-    await assert.rejects(login({ onSelect: async () => undefined } as never), /The sign-in was cancelled/);
+  test("pastedKey: one dropped connection, then the second try works", async () => {
+    keyCheck.retryMs = 0;
+    let n = 0;
+    fakeCatChat(() => { if (n++ === 0) throw new TypeError("fetch failed"); return new Response("{}", { status: 200 }); });
+    assert.equal((await pastedKey("sk-x")).access, "sk-x");
   });
 
-  test("login paste: the browser opens catchat access, then the pasted key is tested", async () => {
+  test("login with CATCHAT_SSO=1: no choice cancels the sign-in", async () => {
+    process.env.CATCHAT_SSO = "1";
+    beforeSwitch();
+    try {
+      await assert.rejects(login({ onSelect: async () => undefined } as never), /The sign-in was cancelled/);
+    } finally {
+      delete process.env.CATCHAT_SSO;
+    }
+  });
+
+  test("SSO is off unless CATCHAT_SSO=1; the key page is catchat access before the switch, the dashboard after", () => {
+    assert.equal(ssoOn({}), false);
+    assert.equal(ssoOn({ CATCHAT_SSO: "1" }), true);
+    assert.equal(keyPage(MINDROUTER_SWITCH - 1), CATCHAT_ACCESS);
+    assert.equal(keyPage(MINDROUTER_SWITCH), `${CATCHAT_API}/dashboard`);
+    assert.equal(keyPageName(MINDROUTER_SWITCH - 1), "catchat access");
+    assert.match(keySteps(MINDROUTER_SWITCH - 1).join(" "), /Free Key/);
+    assert.match(keySteps(MINDROUTER_SWITCH).join(" "), /Dashboard/);
+  });
+
+  test("login (no SSO): no choice; the browser opens the key page, then the pasted key is tested", async () => {
     fakeCatChat(() => new Response("{}", { status: 200 }));
     const prompts: string[] = [];
     let opened = "";
+    beforeSwitch();
     const cred = await login({
-      onSelect: async () => "paste",
+      onSelect: async () => assert.fail("no choice without SSO"),
       onPrompt: async (p: { message: string }) => { prompts.push(p.message); return prompts.length === 1 ? "" : " sk-pasted "; },
       onAuth: (a: { url: string }) => { opened = a.url; },
     } as never);
-    assert.equal(opened, CATCHAT_ACCESS);
+    assert.equal(opened, keyPage());
     assert.match(prompts[0], /Press <enter>/);
     assert.match(prompts[1], /Paste your key/);
     assert.equal(cred.access, "sk-pasted");

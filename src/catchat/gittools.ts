@@ -2,7 +2,7 @@
 // work on a computer with no git installed, and the same on Windows, macOS, and Linux.
 // - Read: git_status, git_diff, git_log. No question.
 // - Change: git_init, git_commit, git_restore. permissions.ts asks (like a file change). ta and plan mode block them.
-// - Remote: git_clone, git_pull, git_push. permissions.ts always asks, also in yolo mode. They use the CatChat Desktop
+// - Remote: git_clone, git_pull, git_push. permissions.ts always asks, in all modes. They use the CatChat Desktop
 //   GitHub token (github.ts). "/github login" (or the account menu in the desktop app) saves it.
 // The repository must start in the project folder (sandbox), so a tool cannot commit files outside it.
 // See src/md/features/git.md.
@@ -28,7 +28,7 @@ function clip(s: string): string {
 }
 
 // The text for the model: the output, or the error and what to do.
-function show(r: GitResult, empty = "(no output)"): string {
+export function show(r: GitResult, empty = "(no output)"): string {
   const out = `${r.stdout}${r.stderr ? `${r.stdout ? "\n" : ""}${r.stderr}` : ""}`.trim();
   if (r.code === 0) return clip(out || empty);
   if (/terminal prompts disabled|Authentication failed|could not read Username|403/i.test(out)) {
@@ -36,6 +36,10 @@ function show(r: GitResult, empty = "(no output)"): string {
   }
   if (/protocol 'ssh' is not allowed|transport 'ssh' not allowed/i.test(out)) {
     return `${clip(out)}\n\nCatChat Desktop uses only HTTPS. It changes GitHub SSH addresses to HTTPS, but not other SSH servers. The student can use their own git for this repository.`;
+  }
+  // No retry: a pull or a push that stopped part way is not safe to do again by itself.
+  if (/Could not resolve host|Failed to connect|Connection (timed out|refused|reset)|Operation timed out|unable to access|early EOF|RPC failed|network is unreachable/i.test(out)) {
+    return `git failed (exit code ${r.code}):\n${clip(out)}\n\ngit cannot connect to the server. Tell the student to check the network and the MSU VPN, then try again.`;
   }
   return `git failed (exit code ${r.code}):\n${clip(out)}`;
 }
@@ -134,7 +138,7 @@ export function registerGitTools(pi: ExtensionAPI) {
     }),
     async execute(_id, p, signal, _u, ctx) {
       return run(async () => (await checkRepo(ctx, signal)) ??
-        show(await git(ctx.cwd, ["diff", "--no-ext-diff", "--no-color", ...(p.staged ? ["--staged"] : []), "--", p.path ?? "."], { signal }), "No changes."));
+        show(await git(ctx.cwd, ["diff", "--no-ext-diff", "--no-textconv", "--no-color", ...(p.staged ? ["--staged"] : []), "--", p.path ?? "."], { signal }), "No changes."));
     },
   });
 

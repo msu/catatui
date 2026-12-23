@@ -12,7 +12,7 @@ The agent has git tools that work with no git installed. The code is in `src/cat
   - `git_commit` and `git_init` ask like a file change. The student can allow commits for the session. Auto mode does not ask for them.
   - The `git_commit` question shows the files and the diff that the commit saves (`commitPreview` in gittools.ts): the changes since the last commit, and the new files. It shows at most 60 lines of the diff. It does not change the index. This replaces a staging step (`git_add`): the student checks the commit before it happens.
   - `git_restore` always asks, because it loses changes.
-  - The remote tools always ask, also in yolo mode.
+  - The remote tools always ask, in all modes.
   - ta and plan mode block the change tools, `git_clone`, and `git_pull`. `git_push` only asks.
 - The repository must start in the project folder (sandbox on). `git_init` makes a new repository in the project if the repository around it starts outside, for example in the home folder.
 - If git has no user name or email, a commit uses the GitHub login with `<login>@users.noreply.github.com`, or the computer user name with `@localhost`.
@@ -42,7 +42,11 @@ A project can come from anywhere, for example a zip file with a `.git` folder. g
 
 - Each command turns off hooks (`core.hooksPath` to an empty folder), `core.fsmonitor`, the pager, `core.askPass`, `diff.external`, signing, SSH, and the `ext` protocol. It removes all credential helpers, then adds only the CatChat Desktop helper for `https://github.com`.
 - `GIT_TERMINAL_PROMPT=0` and `GCM_INTERACTIVE=never`: git never waits for a password. stdin is always closed.
-- `repoRisk` reads `.git/config` (`git config --local`, without include files). If it has a key that can start a program or read another file (for example `core.sshCommand`, `filter.*.clean`, `diff.*.textconv`, `include.path`, `credential.*`), CatChat CLI refuses all git commands in that repository and names the keys. The desktop app then shows no git status.
+- `repoRisk` reads the repository settings: `.git/config` and `.git/config.worktree` (`git config --list --show-scope`, scopes `local` and `worktree`). If they have a key that can start a program or read another file (for example `core.sshCommand`, `core.worktree`, `filter.*.clean`, `diff.*.textconv`, `include.path`, `credential.*`), CatChat CLI refuses all git commands in that repository and names the keys. The desktop app then shows no git status.
+- `repoRisk` also checks each nested repository (submodule) in the index, because `git add` goes into it and uses its settings. At most 50 nested repositories, 3 levels deep.
+- `repoRisk` fails closed: if git cannot read the settings (a broken config, a time-out), the repository is refused. A folder that is not a repository has no risk.
+- Each command sets `diff.ignoreSubmodules=all`, so status, diff, and commit do not go into nested repositories. The desktop tree and `git_status` do not show changes in a submodule.
+- `git_diff` and `commitPreview` use `--no-textconv`.
 
 ## Subtleties
 

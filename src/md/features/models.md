@@ -4,8 +4,12 @@ The values are in `src/catchat/config.ts`. The model list comes from CatChat (`s
 
 ## Decisions
 
-- The default model is `Qwen3.8-27B`. It passed all tool-call tests.
-- At the start, CatChat CLI keeps a model that the student saved with `/model`. If there is none, it uses the first match in `PREFERRED_MODELS`.
+- MindRouter (the CatChat API from 2026-12-21) has `-newest` aliases: `qwen-newest`, `gpt-newest`, `gemma-newest`, `mistral-newest`, `meta-newest` (test server, 2026-12-14). UIT points each one at the newest model of a family, so the app ids do not change when UIT adds a model.
+- The model for a job is the first id in a list that CatChat has (`pickModelId`): `MAIN_MODELS` (`qwen-newest`, then `Qwen3.8-27B`) for the start and desktop chat titles, `FAST_MODELS` (`gemma-newest`, then `gemma4-31B-it`) for the auto mode judge and suggestions. The second id is for LiteLLM until the switch. Remove the old ids after it.
+- pi's model after `/login catchat` is the `MAIN_MODELS` pick from the new model list (`refreshModels` sets it).
+- At the start, CatChat CLI keeps a model that the student saved with `/model`. If there is none, it uses the first match in `PREFERRED_MODELS` (the aliases, then the old ids). If nothing matches, the first model with tools.
+- MindRouter `/v1/models` gives `context_length` and `capabilities` (`tools`, `thinking`, `multimodal`, `embeddings`). CatChat CLI uses them and does not call `/model/info`. It hides embedding models. It lists models with no tools last, with the note "No tools". It has no output limit, so `maxTokens` is half the context window (at most `MAX_OUTPUT_TOKENS`).
+- An alias note is "Now <target>." and the note of the target model.
 - CatChat CLI hides alias names that are not the real model (for example "opus"). It also hides embedding models, because they cannot chat. The patterns are in `HIDDEN_MODELS`.
 - `/model` shows a short note for each model: the maker and type, then the result of a small tool-call test on 2026-10-28. The test is a guide only.
 - The note is the pi model name. pi 1.5 shows the name after the id in `/model`, so the name does not repeat the id. Ctrl+P model cycling shows the note, not the id.
@@ -18,7 +22,7 @@ The values are in `src/catchat/config.ts`. The model list comes from CatChat (`s
 - If CatChat does not give a context window, CatChat CLI uses 65536 tokens (`DEFAULT_CONTEXT_WINDOW`). On 2026-12-02, `/v1/model/info` had no limits for Qwen3.8-27B. With the old value 32768, the system prompt and the tools (about 10.6k tokens) and the compaction reserve (16384) left almost no room, and pi sent `max_tokens=1`. CatChat accepted a 93187-token prompt for this model.
 - If CatChat does not give a max output, CatChat CLI uses 8192 tokens (`DEFAULT_MAX_TOKENS`).
 - CatChat reports 983k for Qwen. This value is not confirmed.
-- CatChat CLI reads the limits from `/v2/model/info` and `/v1/model/info`. Both are optional. The CatChat staff said that `/v2` has the real data. On 2026-12-02, a staff key got the Qwen limits from `/v1`, but a student key did not.
+- LiteLLM (before the switch): CatChat CLI reads the limits from `/v2/model/info` and `/v1/model/info`, only when `/v1/models` has no `context_length`. Both are optional. The CatChat staff said that `/v2` has the real data. On 2026-12-02, a staff key got the Qwen limits from `/v1`, but a student key did not.
 - A model name can have more than one entry (LiteLLM deployments and fallbacks) with different limits, for example `gemma4-31B-it`: 245760 and 262144. CatChat CLI uses the smallest value of each limit (`mergeInfo`), because a request can go to any entry.
 - Each model info request stops after 20 seconds.
 - pi sends the thinking level as `reasoning_effort`. On 2026-11-03, gpt-oss followed it and Qwen did not (see desktop.md).

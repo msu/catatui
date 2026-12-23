@@ -7,7 +7,7 @@
 // - While "Changes" is on, the editor is read only. Only the Revert and Keep buttons change it.
 import { useEffect, useRef, useState } from "react";
 import { basicSetup, EditorView } from "codemirror";
-import { Annotation, Compartment, EditorState, type ChangeSpec, type Extension } from "@codemirror/state";
+import { Annotation, Compartment, EditorState, Prec, type ChangeSpec, type Extension } from "@codemirror/state";
 import { keymap } from "@codemirror/view";
 import { indentWithTab } from "@codemirror/commands";
 import { html } from "@codemirror/lang-html";
@@ -16,7 +16,8 @@ import { javascript } from "@codemirror/lang-javascript";
 import { json } from "@codemirror/lang-json";
 import { markdown } from "@codemirror/lang-markdown";
 import { python } from "@codemirror/lang-python";
-import { unifiedMergeView } from "@codemirror/merge";
+import { acceptChunk, goToNextChunk, goToPreviousChunk, rejectChunk, unifiedMergeView } from "@codemirror/merge";
+import { announce } from "./a11y.tsx";
 
 const api = window.catchat;
 // A change from the disk, not from the student: no autosave.
@@ -53,6 +54,18 @@ function applyEdits(view: EditorView, spec: EditSpec): { changes?: ChangeSpec; e
   for (let i = 1; i < changes.length; i++) if (changes[i].from < changes[i - 1].to) return { error: "Two edits change the same text. Give one edit for it." };
   return { changes };
 }
+
+// The keys for the changes ("Changes" on). F7 and Shift+F7 move the cursor to the next or the previous change.
+// Mod-Shift-Enter keeps the change at the cursor, Mod-Shift-Backspace reverts it. No menu item and no CodeMirror
+// default uses these keys. The editor bar shows them.
+const MOD = navigator.userAgent.includes("Mac") ? "Cmd" : "Ctrl";
+export const MERGE_KEYS_TEXT = `F7: next change. Shift+F7: previous change. ${MOD}+Shift+Enter: keep. ${MOD}+Shift+Backspace: revert.`;
+const mergeKeys = (busy: () => boolean) => Prec.high(keymap.of([
+  { key: "F7", run: goToNextChunk },
+  { key: "Shift-F7", run: goToPreviousChunk },
+  { key: "Mod-Shift-Enter", run: (v) => !busy() && acceptChunk(v) },
+  { key: "Mod-Shift-Backspace", run: (v) => !busy() && rejectChunk(v) },
+]));
 
 // original: the text to compare with ("Changes" on), or undefined. The merge view shows each changed block inline,
 // with "Revert" (back to the original text, then autosave) and "Keep" (hide the block) buttons.
@@ -127,7 +140,7 @@ export function TextEditor({ path, text, busy, onSaved, onFocusInfo, original }:
           lock.current.of([]),
           merge.current.of([]),
           EditorView.lineWrapping,
-          EditorView.contentAttributes.of({ "aria-label": `Edit ${path}` }),
+          EditorView.contentAttributes.of({ "aria-label": `Edit ${path}`, "aria-describedby": "editor-keys" }),
           EditorView.updateListener.of((u) => {
             if (u.docChanged && !u.transactions.some((t) => t.annotation(fromDisk))) {
               setStatus((s) => (s === "conflict" ? s : "dirty"));
@@ -184,12 +197,14 @@ export function TextEditor({ path, text, busy, onSaved, onFocusInfo, original }:
       b.className = `btn small merge-${type}`;
       b.textContent = type === "reject" ? "Revert" : "Keep";
       b.title = type === "reject" ? "Undo this change (back to the original text)" : "Keep this change and hide it";
-      b.onmousedown = (e) => { if (!busyRef.current) action(e); else e.preventDefault(); };
+      // mousedown: keep the focus and the selection. click: the mouse, Enter, and Space.
+      b.onmousedown = (e) => e.preventDefault();
+      b.onclick = (e) => { if (!busyRef.current) action(e); };
       return b;
     };
-    v.dispatch({ effects: merge.current.reconfigure(original === undefined ? [] : unifiedMergeView({
+    v.dispatch({ effects: merge.current.reconfigure(original === undefined ? [] : [unifiedMergeView({
       original, gutter: true, mergeControls: button, collapseUnchanged: { margin: 3, minSize: 6 },
-    })) });
+    }), mergeKeys(() => busyRef.current)]) });
   }, [original]);
 
   // The agent works: save now, then lock. After the agent: unlock.
@@ -199,6 +214,8 @@ export function TextEditor({ path, text, busy, onSaved, onFocusInfo, original }:
     const v = view.current;
     if (!v) return;
     if ((busy || diffing) && statusRef.current === "dirty") saveRef.current();
+    // Say the lock only to a student in the editor.
+    if (busy && v.hasFocus) announce("CatChat Desktop is working. The editor is locked until it is done.");
     v.dispatch({ effects: lock.current.reconfigure(busy || diffing ? [EditorState.readOnly.of(true), EditorView.editable.of(false)] : []) });
   }, [busy, diffing]);
 
@@ -219,21 +236,24 @@ export function TextEditor({ path, text, busy, onSaved, onFocusInfo, original }:
 
   return (
     <div className="editor">
-      <div className="editor-bar" role="status" aria-live="polite">
+      {/* Not a live region: autosave changes this text each second. Errors and conflicts are alerts. The lock is said
+          with announce. */}
+      <div className="editor-bar">
         {busy ? <span className="editor-lock">CatChat Desktop is working. You can edit when it is done.</span>
-          : diffing && status !== "conflict" && status !== "error" ? <span className="editor-state">Read only while Changes is on. Use Revert, or turn off Changes to edit.</span>
+          : diffing && status !== "conflict" && status !== "error" ? <span className="editor-state">Read only while Changes is on. Use Revert, or turn off Changes to edit. {MERGE_KEYS_TEXT}</span>
           : status === "saved" ? <span className="editor-state">Saved</span>
           : status === "saving" ? <span className="editor-state">Saving...</span>
           : status === "dirty" ? <span className="editor-state">Edited</span>
-          : status === "error" ? <span className="error">{error}</span> : null}
+          : status === "error" ? <span className="error" role="alert">{error}</span> : null}
         {status === "conflict" && (
-          <span className="editor-conflict">
+          <span className="editor-conflict" role="alert">
             Another app changed this file.
             <button className="btn small" onClick={reload}>Reload</button>
             <button className="btn small" onClick={keepMine}>Keep mine</button>
           </span>
         )}
       </div>
+      <span id="editor-keys" className="sr-only">Tab indents. To leave the editor, press Escape, then Tab. F6 moves to the next area.{diffing ? ` ${MERGE_KEYS_TEXT}` : ""}</span>
       <div className={`editor-host ${busy ? "locked" : ""}`} ref={host} />
     </div>
   );

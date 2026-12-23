@@ -1,84 +1,12 @@
-// http.ts (the http tool) and web.ts (the server tool). A local http server; no network.
+// web.ts: the server tool. The http tool tests are in http.test.ts.
 // show_page opens a browser, so it has no test here.
 
 import assert from "node:assert/strict";
-import { createServer } from "node:http";
 import { test } from "node:test";
-import { registerHttpTool } from "../src/catchat/http.ts";
 import { registerWebTools } from "../src/catchat/web.ts";
 import { fakeCtx, fakePi } from "./fake-pi.ts";
 
 const textOf = (r: { content: { text: string }[] }) => r.content[0].text;
-
-async function withServer(handler: Parameters<typeof createServer>[1], fn: (base: string) => Promise<void>) {
-  const server = createServer(handler);
-  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
-  try { await fn(`http://127.0.0.1:${(server.address() as { port: number }).port}`); } finally { server.closeAllConnections(); server.close(); }
-}
-
-function httpTool() {
-  const { pi, tools } = fakePi();
-  registerHttpTool(pi);
-  return (params: Record<string, unknown>) => tools.get("http").execute("id", params, undefined);
-}
-
-test("http: link-local addresses are blocked with no request", async () => {
-  const http = httpTool();
-  await assert.rejects(http({ url: "http://169.254.169.254/latest/meta-data/" }), /Blocked: .* link-local/);
-  await assert.rejects(http({ url: "http://[fe80::1]/" }), /Blocked/);
-  // The URL parser makes a number host a dotted address.
-  await assert.rejects(http({ url: "http://2852039166/" }), /Blocked/);
-});
-
-test("http: HTML becomes plain text, raw keeps it", async () => {
-  const html = "<html><head><title>T</title><style>p{}</style><script>x()</script></head><body><p>A &amp; B&nbsp;&lt;c&gt;</p><div>D</div></body></html>";
-  await withServer((_req, res) => { res.writeHead(200, { "Content-Type": "text/html" }); res.end(html); }, async (base) => {
-    const http = httpTool();
-    const plain = textOf(await http({ url: `${base}/page` }));
-    assert.match(plain, /^GET http:\/\/127\.0\.0\.1:\d+\/page\nStatus: 200 OK\nContent-Type: text\/html\n/);
-    assert.match(plain, /A & B <c>/);
-    assert.doesNotMatch(plain, /x\(\)|p\{\}|<p>/);
-    const raw = textOf(await http({ url: `${base}/page`, raw: true }));
-    assert.ok(raw.includes(html));
-  });
-});
-
-test("http: the method, headers, and body go to the server; the result shows the status", async () => {
-  let got = { method: "", header: "", body: "" };
-  await withServer((req, res) => {
-    let body = "";
-    req.on("data", (c) => { body += c; });
-    req.on("end", () => {
-      got = { method: req.method ?? "", header: String(req.headers["x-test"]), body };
-      res.writeHead(201, { "Content-Type": "application/json" });
-      res.end('{"ok":true}');
-    });
-  }, async (base) => {
-    const r = await httpTool()({ url: `${base}/api`, method: "post", headers: { "X-Test": "1" }, body: '{"a":1}' });
-    assert.deepEqual(got, { method: "POST", header: "1", body: '{"a":1}' });
-    assert.match(textOf(r), /^POST .*\nStatus: 201 Created\nContent-Type: application\/json\n\n\{"ok":true\}/);
-    assert.deepEqual(r.details, { status: 201 });
-  });
-});
-
-test("http: a long body is cut, and the result says so", async () => {
-  await withServer((_req, res) => { res.writeHead(200, { "Content-Type": "text/plain" }); res.end("x".repeat(60_000)); }, async (base) => {
-    const text = textOf(await httpTool()({ url: base }));
-    assert.match(text, /\[Body cut at 50000 characters\.\]$/);
-    assert.equal(text.split("\n\n")[1].match(/x/g)?.length, 50_000);
-  });
-});
-
-test("http: a redirect is followed, and the result shows the final URL", async () => {
-  await withServer((req, res) => {
-    if (req.url === "/old") { res.writeHead(302, { Location: "/new" }); return res.end(); }
-    res.writeHead(200); res.end("here");
-  }, async (base) => {
-    const text = textOf(await httpTool()({ url: `${base}/old` }));
-    assert.match(text, new RegExp(`^GET ${base}/new\\n`));
-    assert.match(text, /Content-Type: unknown/);
-  });
-});
 
 // ---- server tool ----
 

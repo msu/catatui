@@ -22,6 +22,7 @@ contextBridge.exposeInMainWorld("catchat", {
   signInKey: (key) => ipcRenderer.invoke("sign-in-key", key),
   signOut: () => ipcRenderer.invoke("sign-out"),
   onSignInUrl: on("sign-in-url"),
+  onSignInProgress: on("sign-in-progress"),
   openExternal: (url) => ipcRenderer.send("open-external", url),
   gitHubState: () => ipcRenderer.invoke("github-state"),
   gitHubTokenPage: () => ipcRenderer.send("github-token-page"),
@@ -38,7 +39,7 @@ contextBridge.exposeInMainWorld("catchat", {
   renameSession: (path, title) => ipcRenderer.invoke("rename-session", path, title),
   deleteSession: (path) => ipcRenderer.invoke("delete-session", path),
   redactSession: (target) => ipcRenderer.invoke("redact-session", target),
-  // The side panel: a whole file, and a project file as a file:// URL for the web preview.
+  // The side panel: a whole file, and a project file as an isolated URL for the web preview.
   fileRead: (path) => ipcRenderer.invoke("file-read", path),
   suggest: (text, context) => ipcRenderer.invoke("suggest", text, context),
   getSettings: () => ipcRenderer.invoke("get-settings"),
@@ -56,6 +57,7 @@ contextBridge.exposeInMainWorld("catchat", {
   makeFolder: (parent, name) => ipcRenderer.invoke("make-folder", parent, name),
   newFile: (dir, name, kind) => ipcRenderer.invoke("file-new", dir, name, kind),
   moveFile: (from, toDir) => ipcRenderer.invoke("file-move", from, toDir),
+  pickMoveFolder: (from) => ipcRenderer.invoke("pick-move-folder", from),
   // changed files
   changedFiles: () => ipcRenderer.invoke("changed-files"),
   fileTree: () => ipcRenderer.invoke("file-tree"),
@@ -90,4 +92,8 @@ contextBridge.exposeInMainWorld("catchat", {
   // The application menu: the renderer sends its state, and gets the menu actions.
   menuState: (st) => ipcRenderer.send("menu-state", st),
   onMenu: on("menu"),
+  getDesktopUpdate: () => ipcRenderer.invoke("get-desktop-update"),
+  openDesktopUpdate: (version) => ipcRenderer.invoke("open-desktop-update", version),
+  installFastUpdate: (id) => ipcRenderer.invoke("install-fast-update", id),
+  onDesktopUpdate: on("desktop-update"),
 });

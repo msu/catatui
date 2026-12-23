@@ -1,13 +1,17 @@
 // CatChat sign-in for pi's /login.
-// Default: MSU SSO in a browser (CatChat App Connect) gives CatChat CLI a key.
-// Other option: the student makes a key at catchat-access and pastes it.
+// From the MindRouter switch: the device link (device-link.ts). The student approves the sign-in in the browser.
+// Before it, or as a fallback: the student makes a key on the key page (config.ts keyPage) and pastes it.
+// MSU SSO in a browser (CatChat App Connect) is off (config.ts ssoOn): catchat-access goes away on 2026-12-21.
 // See src/md/features/sign-in.md.
 
 import type { OAuthCredentials, OAuthLoginCallbacks } from "@earendil-works/pi-ai/compat";
 import { createHash, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
-import { CATCHAT_ACCESS, CATCHAT_API, CLIENT_NAME } from "./config.ts";
+import { CATCHAT_ACCESS, CATCHAT_API, CLIENT_NAME, DEVICE_LINK_APPS, deviceLinkApi, keyPage, MINDROUTER_SWITCH, ssoOn } from "./config.ts";
+import { deviceLink } from "./device-link.ts";
+
+const VERSION = (JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")) as { version: string }).version;
 
 // A pasted key has no refresh token. Treat it as valid for 180 days (the catchat-access maximum).
 const PASTED_KEY_LIFETIME_MS = 180 * 86_400_000;
@@ -28,52 +32,110 @@ export function cleanKey(raw: string): string {
     .replace(/\s+/g, "");
 }
 
-async function keyWorks(key: string): Promise<boolean> {
+// No connection on the key check: one more try after retryMs (a short Wi-Fi drop). Tests set retryMs to 0.
+export const keyCheck = { retryMs: 2000 };
+
+async function keyWorks(key: string, api = CATCHAT_API): Promise<boolean> {
+  const check = async () => (await fetch(`${api}/v1/models`, { headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(15_000) })).status === 200;
   try {
-    const res = await fetch(`${CATCHAT_API}/v1/models`, { headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(15_000) });
-    return res.status === 200;
-  } catch (e) {
-    throw noConnection(e);
+    return await check();
+  } catch {
+    await new Promise((ok) => setTimeout(ok, keyCheck.retryMs));
+    try {
+      return await check();
+    } catch (e) {
+      throw noConnection(e);
+    }
   }
 }
 
-// The key steps. Both login dialog steps show them, so the student can follow them on the catchat access page (issue #1).
-const KEY_STEPS = [
-  'Click on "API Keys" and then "+ Free Key".',
-  'Give the key a unique name and select "Student" as your Team.',
-  'Click "Create Key".',
-  "You will be shown a key to copy and paste back here.",
-];
-
-// Step 1 of the login dialog. The browser opens only after the student presses Enter.
-const INTRO = [
-  "To use CatChat CLI, you need to generate an API key.",
-  "Press <enter> and I will open the catchat access website.",
-  ...KEY_STEPS,
-  "",
-  "Hit <enter> to open catchat access.",
-].join("\n");
-
-// Step 2: shown under the catchat-access URL, after the browser opens.
-const AFTER_OPEN = [
-  ...KEY_STEPS,
-  "",
-  "If the page does not open, Cmd+click or Ctrl+click the URL above.",
-  "The page works only on the MSU network. If the page does not load, connect to the MSU VPN.",
-].join("\n");
+// The key steps on the key page. Both login dialog steps show them, so the student can follow them (issue #1).
+// Before the switch: catchat access. After it: the MindRouter dashboard (the steps are from its docs, not tested).
+export function keySteps(now = Date.now()): string[] {
+  if (now < MINDROUTER_SWITCH) {
+    return [
+      'Click on "API Keys" and then "+ Free Key".',
+      'Give the key a unique name and select "Student" as your Team.',
+      'Click "Create Key".',
+      "You will be shown a key to copy and paste back here.",
+    ];
+  }
+  return [
+    "Sign in with your MSU account.",
+    "On the Dashboard, make a new API key.",
+    "You will be shown the key one time. Copy it and paste it back here.",
+  ];
+}
+// The name of the key page for the student.
+export const keyPageName = (now = Date.now()) => (now < MINDROUTER_SWITCH ? "catchat access" : "the CatChat dashboard");
 
 async function pasteLogin(cb: OAuthLoginCallbacks): Promise<OAuthCredentials> {
-  await cb.onPrompt({ message: INTRO, allowEmpty: true });
-  cb.onAuth({ url: CATCHAT_ACCESS, instructions: AFTER_OPEN });
+  const name = keyPageName();
+  // Step 1 of the login dialog. The browser opens only after the student presses Enter.
+  const intro = ["To use CatChat CLI, you need an API key.", `Press <enter> and I will open ${name}.`, ...keySteps(), "", `Hit <enter> to open ${name}.`];
+  await cb.onPrompt({ message: intro.join("\n"), allowEmpty: true });
+  // Step 2: shown under the URL, after the browser opens.
+  const after = [...keySteps(), "", "If the page does not open, Cmd+click or Ctrl+click the URL above.",
+    "The page works only on the MSU network. If the page does not load, connect to the MSU VPN."];
+  cb.onAuth({ url: keyPage(), instructions: after.join("\n") });
   return pastedKey(await cb.onPrompt({ message: "Paste your key, then press <enter>:" }));
 }
 
 // Clean a pasted key, test it with CatChat, and return the credential. The desktop app uses this too.
-export async function pastedKey(raw: string): Promise<OAuthCredentials> {
+export async function pastedKey(raw: string, api = CATCHAT_API): Promise<OAuthCredentials> {
   const key = cleanKey(raw);
-  if (!key) throw new Error("The key is empty. Copy your key from catchat access, then paste it again.");
-  if (!(await keyWorks(key))) throw new Error("CatChat did not accept the key. Make a new key at catchat access, then try again.");
+  if (!key) throw new Error(`The key is empty. Copy your key from ${keyPageName()}, then paste it again.`);
+  if (!(await keyWorks(key, api))) throw new Error(`CatChat did not accept the key. Make a new key at ${keyPageName()}, then try again.`);
   return { access: key, refresh: "", expires: Date.now() + PASTED_KEY_LIFETIME_MS };
+}
+
+// ---- MindRouter device link ----
+
+// Get a key with the device link (device-link.ts), and test it. The desktop app calls this with its own callbacks.
+export async function linkLogin(
+  cb: { onUrl: (url: string) => void; onProgress?: (m: string) => void; signal?: AbortSignal },
+  opts: { api: string; app: string; version: string },
+): Promise<OAuthCredentials> {
+  const got = await deviceLink({ ...opts, ...cb });
+  if (!(await keyWorks(got.key, opts.api))) throw new Error("CatChat did not accept the new key. Sign in again.");
+  return { access: got.key, refresh: "", expires: got.expires };
+}
+
+// The CLI: open the approval page and wait. The student can paste a key at the same time (the fallback).
+async function cliLinkLogin(cb: OAuthLoginCallbacks, api: string): Promise<OAuthCredentials> {
+  const stop = new AbortController();
+  const signal = cb.signal ? AbortSignal.any([cb.signal, stop.signal]) : stop.signal;
+  let shown!: () => void;
+  const urlShown = new Promise<void>((ok) => { shown = ok; });
+  const link = linkLogin({
+    onUrl: (url) => {
+      cb.onAuth({ url, instructions: [
+        "Sign in with your MSU account in the browser, then click Approve.",
+        "If the page does not open, Cmd+click or Ctrl+click the URL above.",
+        "The page works only on the MSU network. If the page does not load, connect to the MSU VPN.",
+      ].join("\n") });
+      shown();
+    },
+    onProgress: cb.onProgress,
+    signal,
+  }, { api, app: DEVICE_LINK_APPS.cli, version: VERSION });
+  // The prompt comes after the URL: pi's onAuth clears the dialog. An empty Enter asks again.
+  const paste = urlShown.then(async () => {
+    for (;;) {
+      const raw = await cb.onPrompt({ message: `Waiting for the approval. Or paste a key from ${keyPageName()} here, then press <enter>:`, allowEmpty: true });
+      if (raw.trim()) return raw;
+    }
+  });
+  paste.catch(() => {});
+  try {
+    const first = await Promise.race([link.then((cred) => ({ cred })), paste.then((raw) => ({ raw }))]);
+    if ("cred" in first) return first.cred;
+    stop.abort();
+    link.catch(() => {});
+    return await pastedKey(first.raw, api);
+  } finally {
+    stop.abort();
+  }
 }
 
 // ---- MSU SSO: CatChat App Connect ----
@@ -217,6 +279,9 @@ export async function ssoLogin(cb: Pick<OAuthLoginCallbacks, "onAuth" | "onProgr
 // ---- pi entry points ----
 
 export async function login(cb: OAuthLoginCallbacks): Promise<OAuthCredentials> {
+  const api = deviceLinkApi();
+  if (api) return cliLinkLogin(cb, api);
+  if (!ssoOn()) return pasteLogin(cb);
   const method = await cb.onSelect({
     message: "How do you want to sign in to CatChat?",
     options: [
@@ -229,7 +294,7 @@ export async function login(cb: OAuthLoginCallbacks): Promise<OAuthCredentials> 
   throw new Error("The sign-in was cancelled. To sign in, run /catchat login.");
 }
 
-// Pasted keys and App Connect keys have no refresh token. The student must sign in again.
+// Pasted keys, device link keys, and App Connect keys have no refresh token. The student must sign in again.
 export async function refreshToken(_cred: OAuthCredentials): Promise<OAuthCredentials> {
   throw new Error("Your CatChat key expired. Run /catchat login to get a new key.");
 }

@@ -6,9 +6,10 @@ See src/md/README.md for more information.
 
 ## Branches
 
-- `catchat`: the rename to CatChat CLI and CatChat Desktop. It is on GitHub (msu/catatui) and goes to the MSU GitLab (catchat-related/catchat-harnesses).
+- `master`: the only development branch, for CatChat CLI, CatChat Desktop and CatChat Mobile. It is on GitHub (msu/catatui) and goes to the MSU GitLab (catchat-related/catchat-harnesses).
+- `fall-2026`: closed (2026-12-14). It has the live website and the student installers. Do not change it.
 
-Make fixes for students on `fall-2026`, then merge `fall-2026` into `master`. `master` has the CatTalk work. See src/md/infrastructure/distribution.md.
+Make all changes on `master`. See src/md/infrastructure/distribution.md.
 
 ## Fixes and the rewrite
 

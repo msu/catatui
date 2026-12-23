@@ -30,11 +30,26 @@ export function lengthStopText(outputTokens: number | undefined): string {
 
 export const NO_ANSWER_TEXT = "The model gave no answer. Send your message again, or select a different model.";
 
-interface Last { stopReason?: string; usage?: { output?: number }; content?: { type: string; text?: string }[] }
+interface Last { stopReason?: string; errorMessage?: string; usage?: { output?: number }; content?: { type: string; text?: string }[] }
+
+// CatChat refused the key (HTTP 401): an old key after the move to MindRouter (2026-12-21), or a revoked key.
+// The OpenAI client puts the status first ("401 ..."). desktop/src/chat.ts has the same test.
+export const KEY_TEXT = "Your CatChat key does not work. Sign in again: press Enter to run /catchat login.";
+// No connection to CatChat after pi's retries (bin/settings.js: 5 tries, 90 s idle timeout). The same test as
+// networkFailed in desktop/src/chat.ts. See src/md/plans/network-hardening.md.
+export const NETWORK_TEXT = "Cannot connect to CatChat. Check your network and the MSU VPN, then press Enter to try again.";
+// The same text as RETRY_PROMPT in desktop/src/App.tsx.
+export const CONTINUE_PROMPT = "Continue. Your last answer stopped before it was complete.";
+export const networkFailed = (error: string | undefined) =>
+  /fetch failed|network.?error|connection.?(error|refused|lost)|other side closed|ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|ENETUNREACH|EHOSTUNREACH|getaddrinfo|socket hang up|timed? ?out|terminated/i.test(error ?? "");
+
+export const keyRejected = (error: string | undefined) => /\b401\b|Authentication Error|invalid api key|missing api key|token_not_found/i.test(error ?? "");
 
 // The error for the last answer of a run that is done. undefined: no error.
 export function endText(m: Last | undefined): string | undefined {
   if (!m) return undefined;
+  if (m.stopReason === "error" && keyRejected(m.errorMessage)) return KEY_TEXT;
+  if (m.stopReason === "error" && networkFailed(m.errorMessage)) return NETWORK_TEXT;
   if (m.stopReason === "length") return lengthStopText(m.usage?.output);
   const content = m.content ?? [];
   const answered = content.some((c) => (c.type === "text" && (c.text ?? "").trim()) || c.type === "toolCall");
@@ -53,6 +68,11 @@ export function registerAnswerRoom(pi: ExtensionAPI) {
   pi.on("agent_settled", (event, ctx) => {
     const text = event.aborted ? undefined : endText(last);
     last = undefined;
+    // The desktop app (RPC mode) shows its own text and buttons for these two: "Sign In" and "Try Again" on the error.
+    // A notice after the error hides them, because the app shows them only on the last item.
+    if (ctx.mode === "rpc" && (text === KEY_TEXT || text === NETWORK_TEXT)) return;
     if (text) ctx.ui.notify(text, "error");
+    if (text === KEY_TEXT && ctx.hasUI) ctx.ui.setEditorText("/catchat login");
+    if (text === NETWORK_TEXT && ctx.hasUI && !ctx.ui.getEditorText().trim()) ctx.ui.setEditorText(CONTINUE_PROMPT);
   });
 }

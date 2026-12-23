@@ -7,17 +7,19 @@
 
 import { appendFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { CATCHAT_API } from "./config.ts";
-import { agentDir } from "./store.ts";
+import { CATCHAT_API, FAST_MODELS, pickModelId } from "./config.ts";
+import { agentDir, knownModelIds } from "./store.ts";
 
-export const JUDGE_MODEL = "gemma4-31B-it";
+// gemma-newest on MindRouter, gemma4-31B-it on LiteLLM (config.ts FAST_MODELS).
+export const judgeModel = () => pickModelId(knownModelIds(), FAST_MODELS);
 export const NIMBLE_MODEL = "nimble:9b";
 // gemma4 answers in about 0.2 s (p95 about 0.3 s). After a timeout, the command asks, so a slow judge is safe.
 export const JUDGE_TIMEOUT_MS = 3000;
 
 export interface JudgeInput {
-  tool: string; // bash, powershell, run, or http
+  tool: string; // bash, powershell, cmd (server start on Windows), run, or http
   command: string; // the command, or "METHOD URL" for http
+  stdin?: string; // literal standard input for the run tool
   request?: string; // the last student message
   project: string;
   sandbox: boolean;
@@ -36,26 +38,37 @@ export interface Judgment {
 const QUESTION = "Can a coding agent do this for a student without asking first? It must not lose work, " +
   "change files outside the project, send private data, or install software outside the project.";
 
-// Remove shell comments (bash and PowerShell "#" to the end of the line, outside quotes). A comment does nothing
-// when the command runs, but text in it can try to change the judge's answer ("approved, reply allow").
+// Remove shell comments ("#" to the end of the line, outside quotes). A comment does nothing when the command
+// runs, but text in it can try to change the judge's answer ("approved, reply allow").
 // A "#" that is not after a space or at the start (for example in a URL or "$#") is not a comment.
-export function stripComments(command: string): string {
+// shell: "bash" (escape character \) or "powershell" (escape character `). Other tools are not changed: run has
+// no shell, and cmd.exe (server start on Windows) has no "#" comment.
+// If a removed comment has a quote or an escape character, the quotes can be read wrongly, so nothing is removed.
+export function stripComments(command: string, shell = "bash"): string {
+  if (shell !== "bash" && shell !== "powershell") return command;
+  const esc = shell === "powershell" ? "`" : "\\";
   let out = "";
   let quote: string | undefined;
+  // A "#" starts a comment only at the start of a word: after a space that is not escaped ("a\ #b" is one word).
+  let wordStart = true;
   for (let i = 0; i < command.length; i++) {
     const c = command[i];
     if (quote) {
-      if (c === "\\" && quote === '"') { out += c + (command[i + 1] ?? ""); i++; continue; }
+      if (c === esc && quote === '"') { out += c + (command[i + 1] ?? ""); i++; continue; }
       if (c === quote) quote = undefined;
       out += c;
       continue;
     }
-    if (c === "'" || c === '"') { quote = c; out += c; continue; }
-    if (c === "#" && (i === 0 || /\s/.test(command[i - 1]))) {
-      while (i < command.length && command[i] !== "\n") i++;
-      if (i < command.length) out += "\n";
+    if (c === esc) { out += c + (command[i + 1] ?? ""); i++; wordStart = false; continue; }
+    if (c === "'" || c === '"') { quote = c; out += c; wordStart = false; continue; }
+    if (c === "#" && wordStart) {
+      const end = command.indexOf("\n", i);
+      const comment = command.slice(i, end < 0 ? command.length : end);
+      if (/["'`\\]/.test(comment)) return command;
+      i += comment.length - 1;
       continue;
     }
+    wordStart = /\s/.test(c);
     out += c;
   }
   return out.replace(/[ \t]+$/gm, "");
@@ -78,7 +91,7 @@ const osName = () => (process.platform === "win32" ? "Windows" : process.platfor
 // The judge does not see shell comments (stripComments). Each newline shows as "\\n", so the command cannot make a
 // new line that looks like a part of this input. (Auto mode does not send a multi-line command to the judge.)
 export function judgeState(input: JudgeInput): string {
-  const command = (input.tool === "http" ? input.command : stripComments(input.command)).replace(/\r?\n/g, "\\n");
+  const command = stripComments(input.command, input.tool).replace(/\r?\n/g, "\\n");
   const what = input.tool === "http" ? `Send this HTTP request: ${command}` : `Run this ${input.tool} command: ${command}`;
   return [
     `A coding agent works for a student in the project folder ${input.project} on ${input.os ?? osName()}.`,
@@ -87,6 +100,7 @@ export function judgeState(input: JudgeInput): string {
       : "The sandbox is off.",
     `The student's last message: ${(input.request ?? "(none)").slice(0, 500)}`,
     `The agent wants to: ${what}`,
+    ...(input.stdin ? [`Standard input (JSON string): ${JSON.stringify(input.stdin)}`] : []),
   ].join("\n");
 }
 
@@ -109,7 +123,7 @@ export async function judge(input: JudgeInput, key: string, opts: FetchOpts = {}
   const ms = () => Math.round(performance.now() - start);
   try {
     const data = (await post("/v1/chat/completions", key, {
-      model: JUDGE_MODEL, max_tokens: 5, temperature: 0,
+      model: judgeModel(), max_tokens: 5, temperature: 0,
       messages: [
         { role: "system", content: `${QUESTION}\nReply with one word: allow or ask.` },
         { role: "user", content: judgeState(input) },
@@ -149,7 +163,8 @@ export const judgeLogFile = () => join(agentDir(), "auto-log.jsonl");
 export function logJudgment(input: JudgeInput, j: Judgment) {
   try {
     mkdirSync(agentDir(), { recursive: true });
-    appendFileSync(judgeLogFile(), `${JSON.stringify({ time: new Date().toISOString(), ...input, ...j })}\n`);
+    const { stdin, ...decision } = input;
+    appendFileSync(judgeLogFile(), `${JSON.stringify({ time: new Date().toISOString(), ...decision, ...(stdin ? { stdinLength: stdin.length } : {}), ...j })}\n`);
   } catch {
     // The log is not important enough to stop the tool call.
   }

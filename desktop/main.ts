@@ -4,15 +4,21 @@
 //   (src/catchat/auth.ts and store.ts), loaded with jiti.
 // The renderer talks to this file through preload.cjs. See ../src/md/features/desktop.md.
 
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, protocol, screen, shell, type MenuItemConstructorOptions } from "electron";
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, protocol, screen, session, shell, type MenuItemConstructorOptions } from "electron";
 import { randomUUID } from "node:crypto";
 import { spawn, type ChildProcess, type ChildProcessWithoutNullStreams, type SpawnOptions } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { setTimeout as sleep } from "node:timers/promises";
+import { isWithin, previewFileResponse, readSessionFile, replaceSessionFile, sameDirectory } from "./project-files.ts";
 import { REMOVED, redactSession, type RedactTarget } from "./redact.ts";
 import { detectWebApp, isLocalUrl } from "./webapp.ts";
+
+import { UPDATE_FEED_URL, UPDATE_PUBLIC_KEY } from "./update-config.ts";
+import { checkDesktopUpdate, updateOffer, type VerifiedUpdate } from "./update.ts";
+import { checkFastUpdate, fastInstall, fastUpdateLogFolder, FAST_UPDATE_SITE, startFastInstaller, type FastRelease } from "./fast-update.ts";
 
 // ---- types ----
 // A pi RPC record (pi docs/rpc.md): an event, a response, or an extension_ui_request. main.ts reads only some fields.
@@ -21,7 +27,7 @@ interface RpcRecord { type: string; id?: string; [field: string]: any }
 interface RpcResponse { type: "response"; success: boolean; error?: string; data?: any }
 // The renderer state for the application menu ("menu-state"). The options (ta, sandbox, ste) are booleans.
 interface MenuState {
-  mode?: string; busy?: boolean; chat?: boolean; tree?: boolean; webApp?: unknown; canUndo?: boolean;
+  mode?: string; busy?: boolean; queued?: boolean; chat?: boolean; tree?: boolean; webApp?: unknown; canUndo?: boolean;
   thinkingLevels?: string[]; thinking?: string; [option: string]: unknown;
 }
 // The data of an open feedback form. Only the ticked parts go out (feedback-send).
@@ -35,6 +41,7 @@ interface WindowCtx {
   modeRestored: boolean;
   menuState: MenuState | undefined;
   openSession: string | undefined; // a session to open after the start
+  preview?: { project: string; root: string; origin: string; partition: string };
   lastCrash?: string;
   feedback?: FeedbackDraft;
 }
@@ -53,7 +60,8 @@ interface AppState {
 // A session from pi SessionManager.list and listAll: the fields that main.ts reads.
 interface SessionInfo { path: string; cwd: string; name?: string; firstMessage?: string; allMessagesText?: string; modified: Date | string; messageCount: number }
 // The options of the right-click menu of the tree (fileMenu in preload.cjs).
-interface FileMenuOptions { folder?: boolean; onlyNew?: boolean; canAudit?: boolean; canLaunch?: boolean; canDiff?: boolean; canRollback?: boolean; git?: boolean; hasChanges?: boolean }
+// x, y: the place of the menu in CSS pixels, for a menu from the keyboard (Shift+F10). Else the menu opens at the mouse.
+interface FileMenuOptions { folder?: boolean; onlyNew?: boolean; canAudit?: boolean; canLaunch?: boolean; canDiff?: boolean; canRollback?: boolean; git?: boolean; hasChanges?: boolean; x?: number; y?: number }
 // A kind of "New" in the tree menu (NEW_KINDS in newfile.ts). undefined is a separator.
 interface NewKind { kind: string; label: string }
 // A recent project for the project lists and File > Open Recent Project.
@@ -64,11 +72,15 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 // - The old installers (docs/catai/install.ps1, install.sh) write root.json with the installed package.
 // - A packaged app (build.ts) has the package in its resources folder: <resources>/cli.
 // - In development it is the repository.
-const ROOT = (() => {
-  try { return JSON.parse(readFileSync(join(HERE, "root.json"), "utf8")).root; } catch {}
-  if (app.isPackaged) return join(process.resourcesPath, "cli");
-  return join(HERE, "..");
+const installMetadata = (() => {
+  try { return JSON.parse(readFileSync(join(HERE, "root.json"), "utf8")); }
+  catch { return undefined; }
 })();
+const ROOT = typeof installMetadata?.root === "string" && installMetadata.root
+  ? installMetadata.root : app.isPackaged ? join(process.resourcesPath, "cli") : join(HERE, "..");
+const fastChannel = installMetadata?.channel === "fast";
+const fastInstallation = fastInstall(installMetadata);
+const checkUpdates = fastChannel ? !!fastInstallation : !!(UPDATE_FEED_URL && UPDATE_PUBLIC_KEY);
 // The CatChat CLI program.
 const CATCHAT_BIN = join(ROOT, "bin", "catchat.js");
 
@@ -96,7 +108,7 @@ const { createJiti } = await import(pathToFileURL(JITI).href);
 const jiti = createJiti(import.meta.url);
 const auth = await jiti.import(join(ROOT, "src", "catchat", "auth.ts"));
 const store = await jiti.import(join(ROOT, "src", "catchat", "store.ts"));
-const { CHANGE_TOOLS, CATCHAT_API, DEFAULT_MODEL, toolPaths } = await jiti.import(join(ROOT, "src", "catchat", "config.ts"));
+const { CHANGE_TOOLS, CATCHAT_API, DEVICE_LINK_APPS, MAIN_MODELS, deviceLinkApi, keyPage, pickModelId, ssoOn, toolPaths } = await jiti.import(join(ROOT, "src", "catchat", "config.ts"));
 // git from the dugite package (git.ts), with the safety settings. The student does not need to install git.
 const { gitSync, git: gitAsync } = await jiti.import(join(ROOT, "src", "catchat", "git.ts"));
 // The CatChat Desktop GitHub sign-in (a pasted token) for the git tools.
@@ -116,7 +128,14 @@ const isFolder = (p: string) => { try { return statSync(p).isDirectory(); } catc
 // Chats: each chat has its own folder under Documents/CatChat/Chats. The student does not see these folders.
 // A chat is a project in a hidden folder: the same tools, but the app shows no file tree.
 const CHATS_ROOT = join(homedir(), "Documents", "CatChat", "Chats");
-const inside = (root: string, p: string | undefined) => !!p && (p === root || p.startsWith(`${root}/`) || p.startsWith(`${root}\\`));
+function inside(root: string, path: string) {
+  if (!path || resolve(path) !== path || !isWithin(root, path)) return false;
+  try {
+    const canonicalRoot = join(realpathSync.native(homedir()), relative(homedir(), root));
+    const canonicalPath = join(canonicalRoot, relative(root, path));
+    return realpathSync.native(path) === canonicalPath;
+  } catch { return false; }
+}
 const isPlainChat = (p: string) => inside(CHATS_ROOT, p);
 // Advising: one folder for all advising sessions. CatChat CLI starts there with the advisor prompt and tools (advising.ts).
 const ADVISING_ROOT = join(homedir(), "Documents", "CatChat", "Advising");
@@ -178,6 +197,116 @@ let signIn: AbortController | undefined;
 
 const toRenderer = (c: WindowCtx | undefined, channel: string, data?: unknown) => { if (c?.win && !c.win.isDestroyed()) c.win.webContents.send(channel, data); };
 const toAll = (channel: string, data?: unknown) => { for (const c of windows.values()) toRenderer(c, channel, data); };
+
+// Desktop update checks are app-wide, independent of the agent and its projects.
+const DAY = 24 * 60 * 60_000;
+let verifiedUpdate: VerifiedUpdate | undefined;
+let fastRelease: FastRelease | undefined;
+let fastInstalling = false;
+
+function desktopUpdateOffer() {
+  if (!fastChannel) return updateOffer(verifiedUpdate);
+  return fastRelease ? { id: fastRelease.commit, version: fastRelease.date, label: "Update", channel: "fast" as const } : undefined;
+}
+let pendingUpdateCheck: Promise<boolean> | undefined;
+
+function checkForDesktopUpdate(): Promise<boolean> {
+  if (pendingUpdateCheck) return pendingUpdateCheck;
+  pendingUpdateCheck = (async () => {
+    try {
+      if (fastChannel) {
+        fastRelease = fastInstallation && await checkFastUpdate(fastInstallation);
+      } else {
+        verifiedUpdate = await checkDesktopUpdate(
+          UPDATE_FEED_URL, UPDATE_PUBLIC_KEY, app.getVersion(), `${process.platform}-${process.arch}`,
+        );
+      }
+      return true;
+    } catch (error) {
+      verifiedUpdate = undefined;
+      console.error("CatChat Desktop update check failed", error instanceof Error ? error.message : error);
+      return false;
+    } finally {
+      toAll("desktop-update", desktopUpdateOffer());
+      pendingUpdateCheck = undefined;
+    }
+  })();
+  return pendingUpdateCheck;
+}
+
+async function openDesktopUpdate(id: string) {
+  const url = fastChannel
+    ? fastRelease?.commit === id && new URL("update.html", FAST_UPDATE_SITE).href
+    : verifiedUpdate?.version === id && verifiedUpdate.url;
+  if (!url) return false;
+  try {
+    await shell.openExternal(url);
+    return true;
+  } catch (error) {
+    console.error("CatChat Desktop could not open the update in the browser", error);
+    return false;
+  }
+}
+
+async function installFastUpdate(id: string): Promise<{ error?: string }> {
+  if (!fastChannel || !fastRelease || fastRelease.commit !== id) return { error: "Check for the latest update again." };
+  if (fastInstalling) return { error: "CatChat Desktop is already preparing an update." };
+  const busy = "Finish the answer and queued messages before updating.";
+  const allWindows = [...windows.values()];
+  if (allWindows.some((c) => c.menuState?.busy || c.menuState?.queued)) return { error: busy };
+
+  fastInstalling = true;
+  let launched = false;
+  const timeout = new AbortController();
+  try {
+    // Ask the agent as well. Its state can change before the renderer updates the menu.
+    const states = await Promise.race([
+      Promise.all(allWindows.filter((c) => c.child).map((c) => command(c, { type: "get_state" }))),
+      sleep(2_000, undefined, { signal: timeout.signal }).catch(() => undefined),
+    ]);
+    if (!states || states.some((state) => !state.success || state.data?.isStreaming || state.data?.pendingMessageCount > 0)) {
+      return { error: busy };
+    }
+
+    const logs = fastUpdateLogFolder(app.getPath("userData"));
+    launched = await startFastInstaller(realpathSync(HERE), id, logs);
+    if (!launched) {
+      return await openDesktopUpdate(id) ? {} : { error: "CatChat Desktop could not open the installer instructions." };
+    }
+    app.quit();
+    return {};
+  } catch (error) {
+    console.error("CatChat Desktop could not start the fast-channel installer", error);
+    return await openDesktopUpdate(id) ? {} : { error: "CatChat Desktop could not start the update or open the installer instructions." };
+  } finally {
+    timeout.abort();
+    if (!launched) fastInstalling = false;
+  }
+}
+
+async function showDesktopUpdate() {
+  const ok = await checkForDesktopUpdate();
+  const available = desktopUpdateOffer();
+  const options: Electron.MessageBoxOptions = {
+    type: "info",
+    message: available ? (fastChannel ? `Update ready · ${available.version}` : `CatChat Desktop ${available.version} is available.`)
+      : ok ? "CatChat Desktop is up to date." : "CatChat Desktop could not verify an update. Try again later.",
+    buttons: available ? [available.label, "Later"] : ["OK"],
+    cancelId: available ? 1 : 0,
+  };
+  const win = BrowserWindow.getFocusedWindow();
+  const answer = await (win ? dialog.showMessageBox(win, options) : dialog.showMessageBox(options));
+  if (!available || answer.response !== 0) return;
+  if ("id" in available) {
+    const result = await installFastUpdate(available.id);
+    if (result.error) await dialog.showMessageBox({ type: "info", message: result.error });
+  } else await openDesktopUpdate(available.version);
+}
+
+ipcMain.handle("get-desktop-update", (event) => ctxOf(event) && desktopUpdateOffer());
+ipcMain.handle("open-desktop-update", (event, id: string) => ctxOf(event) && !fastChannel ? openDesktopUpdate(id) : false);
+ipcMain.handle("install-fast-update", (event, id: string) =>
+  ctxOf(event) ? installFastUpdate(id) : { error: "Open CatChat Desktop to start the update." });
 
 // ---- changed files ----
 
@@ -328,11 +457,14 @@ ipcMain.handle("file-menu", (e, path: string, opts?: FileMenuOptions) => new Pro
   if (!project || rel.startsWith("..") || isAbsolute(rel)) return done(undefined);
   let picked: string | undefined;
   const reveal = process.platform === "darwin" ? "Show in Finder" : process.platform === "win32" ? "Show in Explorer" : "Show in folder";
+  // A menu from the keyboard opens at the row. popup takes window points, so multiply by the zoom.
+  const zoom = e.sender.getZoomFactor();
+  const at = opts?.x !== undefined && opts?.y !== undefined ? { x: Math.round(opts.x * zoom), y: Math.round(opts.y * zoom) } : {};
   // "New" and "Open in Terminal" use the folder, or the folder of the file.
   const dir = opts?.folder ? full : dirname(full);
   const newItems = (newfile.NEW_KINDS as (NewKind | undefined)[]).map((k) => (k ? { label: k.label, click: () => { picked = `new:${k.kind}`; } } : { type: "separator" as const }));
   // The "New File" button of an empty project: only the kinds.
-  if (opts?.onlyNew) return Menu.buildFromTemplate(newItems).popup({ window: c.win, callback: () => done(picked) });
+  if (opts?.onlyNew) return Menu.buildFromTemplate(newItems).popup({ window: c.win, ...at, callback: () => done(picked) });
   const template: MenuItemConstructorOptions[] = [
     { label: "New", submenu: (newfile.NEW_KINDS as (NewKind | undefined)[]).map((k) => (k ? { label: k.label, click: () => { picked = `new:${k.kind}`; } } : { type: "separator" as const })) },
     { type: "separator" as const },
@@ -340,9 +472,8 @@ ipcMain.handle("file-menu", (e, path: string, opts?: FileMenuOptions) => new Pro
     ...(opts?.canAudit ? [{ label: "Audit accessibility", click: () => { picked = "audit"; } }, { type: "separator" as const }] : []),
     ...(opts?.folder ? [] : [
       // The same actions as the file buttons in the app (FileButtons). "Open" opens the file in CatChat Desktop (the editor,
-      // or a read-only view). "Open in Excel" (Word, PowerPoint) or "Open in Default App" opens it outside CatChat Desktop.
+      // or a read-only view).
       { label: "Open", click: () => { picked = "view"; } },
-      { label: openInLabel(full), click: () => shell.openPath(full) },
       ...(opts?.canLaunch ? [{ label: "Launch", click: () => { picked = "launch"; } }] : []),
       // Drag is the main way to add a file to the chat. This item is for the keyboard and screen readers.
       { label: "Add to Chat", click: () => { picked = "add"; } },
@@ -350,15 +481,20 @@ ipcMain.handle("file-menu", (e, path: string, opts?: FileMenuOptions) => new Pro
       ...(opts?.canRollback ? [{ label: "Roll Back to Last Commit...", click: async () => { if (await rollBack(c, rel)) toRenderer(c, "files-changed"); } }] : []),
       { type: "separator" as const },
     ]),
-    ...(rel ? [{ label: `Move to ${process.platform === "win32" ? "Recycle Bin" : "Trash"}...`, click: () => { picked = "trash"; } }, { type: "separator" as const }] : []),
-    { label: reveal, click: () => (rel ? shell.showItemInFolder(full) : shell.openPath(full)) },
+    ...(rel ? [
+      // The keyboard way to move an item to another folder (drag and drop in the tree is the mouse way).
+      { label: "Move to...", click: () => { picked = "move"; } },
+      { label: `Move to ${process.platform === "win32" ? "Recycle Bin" : "Trash"}...`, click: () => { picked = "trash"; } },
+      { type: "separator" as const },
+    ] : []),
+    { label: reveal, click: () => shell.showItemInFolder(full) },
     { label: "Open in Terminal", click: () => openTerminal(dir) },
     { type: "separator" as const },
     opts?.git ? { label: "Commit All Changes...", enabled: !!opts.hasChanges, click: () => { picked = "commit"; } } : { label: "Initialize Git...", click: () => { picked = "git-init"; } },
     { label: "Copy path", click: () => clipboard.writeText(full) },
     { label: "Copy relative path", click: () => clipboard.writeText(rel) },
   ];
-  Menu.buildFromTemplate(template).popup({ window: c.win, callback: () => done(picked) });
+  Menu.buildFromTemplate(template).popup({ window: c.win, ...at, callback: () => done(picked) });
 }));
 
 // Delete a file or a folder of the project: a warning first, then it goes to the Trash (Recycle Bin on Windows),
@@ -382,10 +518,6 @@ async function trashItem(c: WindowCtx, rel: string) {
   return { path: r.split(sep).join("/") };
 }
 ipcMain.handle("file-trash", (e, path: string) => { const c = ctxOf(e); return c?.project ? trashItem(c, path) : { error: "No project is open." }; });
-
-// The name of "open outside CatChat Desktop": the app for Office files, else the default app of the computer.
-const OPEN_IN: Record<string, string> = { xlsx: "Excel", xls: "Excel", csv: "Excel", docx: "Word", doc: "Word", pptx: "PowerPoint", ppt: "PowerPoint" };
-const openInLabel = (full: string) => `Open in ${OPEN_IN[full.split(".").pop()!.toLowerCase()] ?? "Default App"}`;
 
 // A terminal window in a folder. macOS: Terminal. Windows: PowerShell. Linux: the default terminal.
 function openTerminal(dir: string) {
@@ -420,6 +552,22 @@ ipcMain.handle("file-new", async (e, dirPath: string | undefined, name: string, 
 
 // Drag and drop in the tree: move a file or a folder into a folder of the project ("" is the project folder).
 // It does not replace an item, and it does not move a folder into itself.
+// "Move to..." in the tree menu: a folder dialog in the project. The folder relative to the project ("" is the
+// project folder), or undefined if the student cancels. A folder outside the project gives an error.
+ipcMain.handle("pick-move-folder", async (e, from: string) => {
+  const c = ctxOf(e);
+  if (!c?.project) return { error: "No project is open." };
+  const r = await dialog.showOpenDialog(c.win, {
+    title: `Move ${basename(String(from ?? ""))} to`, message: `Pick the folder for ${basename(String(from ?? ""))}.`, buttonLabel: "Move Here",
+    defaultPath: dirname(resolve(c.project, String(from ?? ""))), properties: ["openDirectory", "createDirectory"],
+  });
+  if (r.canceled || !r.filePaths[0]) return { cancelled: true };
+  const realOf = (p: string) => { try { return realpathSync(p); } catch { return p; } };
+  const rel = relative(realOf(c.project), realOf(r.filePaths[0]));
+  if (rel.startsWith("..") || isAbsolute(rel)) return { error: "Pick a folder in the project." };
+  return { dir: rel.split(sep).join("/") };
+});
+
 ipcMain.handle("file-move", (e, from: string | undefined, toDir: string | undefined) => {
   const project = ctxOf(e)?.project;
   if (!project) return { error: "No project is open." };
@@ -476,9 +624,16 @@ ipcMain.handle("git-commit", async (e, message: string) => {
   if (!c?.project) return { error: "No project is open." };
   const msg = String(message ?? "").trim();
   if (!msg) return { error: "Type a short message that says what changed." };
-  const add = await gitAsync(c.project, ["add", "--all"]);
+  const project = c.project;
+  const top = await gitAsync(project, ["rev-parse", "--show-toplevel"]);
+  if (top.code !== 0 || !sameDirectory(project, top.stdout.trimEnd())) {
+    return { error: "Open the Git repository’s top folder as the project before committing all changes." };
+  }
+  if (c.project !== project) return { error: "Open the project again before committing changes." };
+  const identity = commitIdentity(c);
+  const add = await gitAsync(project, ["add", "--all", "--", "."]);
   if (add.code !== 0) return { error: `git could not add the files: ${add.stderr.trim()}` };
-  const out = await gitAsync(c.project, [...commitIdentity(c), "commit", "-m", msg]);
+  const out = await gitAsync(project, [...identity, "commit", "-m", msg]);
   if (out.code !== 0) return { error: /nothing to commit/i.test(out.stdout + out.stderr) ? "There are no changes to commit." : `git could not commit: ${out.stderr.trim() || out.stdout.trim()}` };
   toRenderer(c, "files-changed");
   return { ok: true };
@@ -561,14 +716,50 @@ ipcMain.handle("file-rollback", async (e, path: string) => {
   return done;
 });
 
-// A project file as a URL for the web preview (file://). Only files in the project.
+// Static pages have a private session and origin. They only load files from this project.
+const PREVIEW_SCHEME = "catchat-preview";
+const SERVER_PREVIEW_PARTITION = "persist:catchat-preview";
+
+function resetPreview(c: WindowCtx) {
+  const preview = c.preview;
+  if (!preview) return;
+  c.preview = undefined;
+  session.fromPartition(preview.partition).protocol.unhandle(PREVIEW_SCHEME);
+}
+
 ipcMain.handle("file-url", (e, path: string) => {
-  const project = ctxOf(e)?.project;
-  if (!project) return undefined;
-  const full = resolve(project, path);
-  const rel = relative(project, full);
-  if (rel.startsWith("..") || isAbsolute(rel) || !existsSync(full)) return undefined;
-  return pathToFileURL(full).href;
+  const c = ctxOf(e);
+  if (!c?.project || typeof path !== "string") return undefined;
+  try {
+    const root = realpathSync.native(c.project);
+    const input = path.startsWith("file:") ? fileURLToPath(path) : path;
+    const full = resolve(root, relative(resolve(c.project), resolve(c.project, input)));
+    const rel = relative(root, full);
+    const file = realpathSync.native(full);
+    if (!rel || !isWithin(root, full) || !isWithin(root, file) || !statSync(file).isFile()) return undefined;
+    if (c.preview?.root !== root) {
+      resetPreview(c);
+      const id = randomUUID();
+      const origin = `${PREVIEW_SCHEME}://${id}`;
+      const partition = `${PREVIEW_SCHEME}-${id}`;
+      const preview = { project: c.project, root, origin, partition };
+      const isolated = session.fromPartition(partition);
+      isolated.webRequest.onBeforeRequest(({ url }, done) => done({
+        cancel: !url.startsWith(`${origin}/`) && !/^(data|blob):/i.test(url),
+      }));
+      isolated.setPermissionRequestHandler((_contents, _permission, done) => done(false));
+      isolated.setPermissionCheckHandler(() => false);
+      isolated.on("will-download", (event) => event.preventDefault());
+      isolated.protocol.handle(PREVIEW_SCHEME, (request) => {
+        if (c.preview !== preview || c.project !== preview.project || !request.url.startsWith(`${origin}/`)) {
+          return new Response(null, { status: 404 });
+        }
+        return previewFileResponse(root, new URL(request.url).pathname, request.method);
+      });
+      c.preview = preview;
+    }
+    return `${c.preview.origin}/${rel.split(sep).map(encodeURIComponent).join("/")}`;
+  } catch { return undefined; }
 });
 
 // A dropped file: its path in the project. Files outside the project are refused, because the sandbox blocks them.
@@ -693,6 +884,10 @@ function agentCommand(folder: string): [string, string[], Record<string, string>
 }
 
 function spawnEntry(folder: string): PoolEntry {
+  if (osSandbox.unsafeProject(folder)) throw new Error(UNSAFE_PROJECT);
+  if (resolve(folder) !== folder || !isFolder(folder) || realpathSync.native(folder) !== folder) {
+    throw new Error("Open the project’s original folder before starting CatChat.");
+  }
   const [program, args, sandboxEnv] = agentCommand(folder);
   const proc = spawn(program, args, {
     cwd: folder,
@@ -814,7 +1009,7 @@ function warmOther(c: WindowCtx) {
       folder = ((await SessionManager.listAll()) as SessionInfo[]).sort((a, b) => new Date(b.modified).getTime() - new Date(a.modified).getTime()).find((s) => isChat(s.cwd) && (DEMO || !isDemoArea(s.cwd)) && isFolder(s.cwd))?.cwd;
     }
     if (!folder || folder === project || pool.has(folder) || !isFolder(folder)) return;
-    spawnEntry(folder).used = Date.now() - 1;
+    try { spawnEntry(folder).used = Date.now() - 1; } catch (err) { console.error(err); }
   }, 2000);
 }
 
@@ -837,6 +1032,7 @@ const command = (c: WindowCtx | undefined, cmd: RpcRecord) => commandTo(c?.child
 // ---- IPC from the renderer ----
 
 ipcMain.handle("rpc-command", async (e, cmd: RpcRecord) => {
+  if (fastInstalling) return { type: "response", success: false, error: "CatChat Desktop is preparing an update." };
   const c = ctxOf(e);
   // The thinking level: keep it in state.json, so each CatChat CLI start gets it (restoreMode).
   if (cmd?.type === "set_thinking_level" || cmd?.type === "cycle_thinking_level") {
@@ -941,7 +1137,13 @@ ipcMain.handle("diag-read", (e) => {
   const c = ctxOf(e);
   return { dir: diag.logDir(), requests: diag.readRequests(200), live: diag.readLive(), samples: diag.readSamples(), mainErrors, crash: c?.lastCrash };
 });
-ipcMain.on("diag-open-folder", () => { mkdirSync(diag.logDir(), { recursive: true }); shell.openPath(diag.logDir()); });
+ipcMain.on("diag-open-folder", () => {
+  const dir = diag.logDir();
+  try {
+    mkdirSync(dir, { recursive: true });
+    if (lstatSync(dir).isDirectory()) shell.showItemInFolder(dir);
+  } catch { /* The log folder is unavailable. */ }
+});
 // The network test: the time for a model list (no model work), then for a 1-token answer from the model (the queue
 // time on the model server). Nothing from the chat goes in the test request.
 ipcMain.handle("diag-network", async (_e, model: string | undefined) => {
@@ -985,22 +1187,28 @@ ipcMain.handle("info", (e) => {
   const resumeProject = st.lastKind === "project" ? lastProject : undefined;
   return {
     project, chat: isChat(project), kind: kindOf(project), resumeProject, lastProject, openSession, signedIn: !!cred, user: cred?.user, expiryDays: store.expiryDays(cred),
+    // The sign-in screen: the browser button for the device link (config.ts deviceLinkApi, from the MindRouter switch)
+    // or the old SSO (CATCHAT_SSO=1, config.ts ssoOn), else only a pasted key from the key page.
+    sso: !!deviceLinkApi() || ssoOn(), link: !!deviceLinkApi(), keyPage: keyPage(), keyPageName: auth.keyPageName(), keySteps: auth.keySteps(),
     demo: DEMO, profile: DEMO ? profileData.PROFILE : undefined,
   };
 });
 
 // Start CatChat CLI, or start it again so that pi reads a new sign-in. Resolves when CatChat CLI answers.
 ipcMain.handle("start", async (e) => {
+  if (fastInstalling) return { type: "response", success: false, error: "CatChat Desktop is preparing an update." };
   const c = ctxOf(e);
   if (!c?.project) return { type: "response", success: false, error: "Open a project folder first." };
   c.modeRestored = false;
-  await activate(c);
+  try { await activate(c); } catch (err) {
+    return { type: "response", success: false, error: (err as Error).message };
+  }
   await restoreMode(c);
   warmOther(c);
   return command(c, { type: "get_state" });
 });
 
-// CatChat CLI keeps the mode (ask, plan, auto, yolo) and ta for one session only. The app starts CatChat CLI again for each
+// CatChat CLI keeps the mode (ask, plan, auto, accept-edits) and ta for one session only. The app starts CatChat CLI again for each
 // chat and project, so it keeps the last mode and ta in state.json and sets them again after each start.
 // Before the restore, CatChat CLI sends its start state (ask). The app does not save that.
 function rememberMode(c: WindowCtx, rec: RpcRecord) {
@@ -1014,25 +1222,29 @@ async function restoreMode(c: WindowCtx) {
   const saved = readState().agentMode;
   // A parked process can have an old mode, so set the mode and ta each time.
   if (saved) {
-    await command(c, { type: "prompt", message: `/mode ${(["ask", "plan", "auto", "yolo"] as (string | undefined)[]).includes(saved.mode) ? saved.mode : "ask"}` });
+    // "yolo" is the old word for accept-edits.
+    const mode = saved.mode === "yolo" ? "accept-edits" : saved.mode;
+    await command(c, { type: "prompt", message: `/mode ${(["ask", "plan", "auto", "accept-edits"] as (string | undefined)[]).includes(mode) ? mode : "ask"}` });
     await command(c, { type: "prompt", message: `/mode ta ${saved.ta ? "on" : "off"}` });
     if (saved.thinking) await command(c, { type: "set_thinking_level", level: saved.thinking });
   }
   c.modeRestored = true;
 }
 
-// MSU SSO (CatChat App Connect), the same flow as the CLI. The renderer shows the URL in case no browser opens.
+// The browser sign-in, the same flow as the CLI: the MindRouter device link (from the switch), else MSU SSO
+// (CatChat App Connect). The renderer shows the URL in case no browser opens.
 ipcMain.handle("sign-in-sso", async (e) => {
   const c = ctxOf(e);
   const win = c?.win;
   signIn?.abort();
   signIn = new AbortController();
   try {
-    const cred = await auth.ssoLogin({
-      onAuth: ({ url }: { url: string }) => { shell.openExternal(url); toRenderer(c, "sign-in-url", url); },
-      onProgress: (m: string) => toRenderer(c, "sign-in-progress", m),
-      signal: signIn.signal,
-    });
+    const open = (url: string) => { shell.openExternal(url); toRenderer(c, "sign-in-url", url); };
+    const progress = (m: string) => toRenderer(c, "sign-in-progress", m);
+    const api = deviceLinkApi();
+    const cred = api
+      ? await auth.linkLogin({ onUrl: open, onProgress: progress, signal: signIn.signal }, { api, app: DEVICE_LINK_APPS.desktop, version: app.getVersion() })
+      : await auth.ssoLogin({ onAuth: ({ url }: { url: string }) => open(url), onProgress: progress, signal: signIn.signal });
     store.saveCredential(cred);
     // The student was in the browser. Bring the app to the front for the "signed in" animation.
     if (win) {
@@ -1054,10 +1266,11 @@ ipcMain.on("sign-in-cancel", () => signIn?.abort());
 // A key that the student made at catchat access and pasted.
 ipcMain.handle("sign-in-key", async (_e, raw: unknown) => {
   try {
-    const cred = await auth.pastedKey(String(raw ?? ""));
-    // A pasted key has no name. CatChat knows the key alias (<NetID>_<name>) and the user id (the NetID).
+    const cred = await auth.pastedKey(String(raw ?? ""), deviceLinkApi() ?? CATCHAT_API);
+    // A pasted key has no name. LiteLLM knows the key alias (<NetID>_<name>) and the user id (the NetID).
+    // MindRouter (from 2026-12-21) has no key info for users, so the app shows "MSU account".
     try {
-      const res = await fetch("https://catchat-api.msu.montana.edu/key/info", { headers: { Authorization: `Bearer ${cred.access}` }, signal: AbortSignal.timeout(10_000) });
+      const res = await fetch(`${CATCHAT_API}/key/info`, { headers: { Authorization: `Bearer ${cred.access}` }, signal: AbortSignal.timeout(10_000) });
       const info = (await res.json())?.info;
       cred.user = info?.key_alias ?? info?.user_id;
     } catch {
@@ -1120,13 +1333,12 @@ ipcMain.handle("clone-project", async (e, parent: unknown, input: string, name: 
   }
   return { path: dest };
 });
-// Open a changed file in its normal app (for example Excel for .xlsx). Only files in the project.
+// Reveal a project file in the file manager.
 ipcMain.on("open-path", (e, path: string) => {
   const project = ctxOf(e)?.project;
   if (!project) return;
   const full = resolve(project, path);
-  const rel = relative(project, full);
-  if (project && !rel.startsWith("..") && !isAbsolute(rel)) shell.openPath(full);
+  if (isWithin(project, full)) shell.showItemInFolder(full);
 });
 
 // ---- projects and sessions ----
@@ -1221,12 +1433,12 @@ ipcMain.handle("redact-session", async (e, target: RedactTarget | undefined) => 
   const c = ctxOf(e);
   const st = await command(c, { type: "get_state" });
   const file = st.data?.sessionFile;
-  if (!file || !existsSync(file)) return { ok: false, error: "This conversation is not saved yet." };
+  if (!c || typeof file !== "string") return { ok: false, error: "This conversation is not saved yet." };
   if (st.data?.isStreaming) return { ok: false, error: "Wait until the agent is done." };
   const what = target?.text ? `"${target.text.length > 40 ? `${target.text.slice(0, 40)}...` : target.text}"` : "this message";
   if (target?.text !== undefined && target.text.length < 3) return { ok: false, error: "Select at least 3 characters." };
   // For tests: CATCHAT_DESKTOP_YES=<button index> answers the question.
-  const r = process.env.CATCHAT_DESKTOP_YES ? { response: Number(process.env.CATCHAT_DESKTOP_YES) } : await dialog.showMessageBox(c!.win, {
+  const r = process.env.CATCHAT_DESKTOP_YES ? { response: Number(process.env.CATCHAT_DESKTOP_YES) } : await dialog.showMessageBox(c.win, {
     type: "warning",
     message: `Remove ${what} from this conversation?`,
     detail: `CatChat Desktop replaces ${target?.text ? "each copy of the text" : "the message"} with "${REMOVED}" on this computer, and the agent does not see it again. ` +
@@ -1234,11 +1446,21 @@ ipcMain.handle("redact-session", async (e, target: RedactTarget | undefined) => 
     buttons: ["Remove", "Cancel"], defaultId: 1, cancelId: 1,
   });
   if (r.response !== 0) return { ok: false, cancelled: true };
-  const { text, count } = redactSession(readFileSync(file, "utf8"), target);
-  if (!count) return { ok: false, error: "CatChat Desktop did not find the text in this conversation." };
-  const tmp = `${file}.tmp`;
-  writeFileSync(tmp, text);
-  renameSync(tmp, file);
+  let count: number;
+  try {
+    const agentDir = resolve(process.env.PI_CODING_AGENT_DIR!);
+    if (!lstatSync(agentDir).isDirectory()) return { ok: false, error: "The CatChat data folder is unavailable." };
+    const sessions = join(realpathSync.native(agentDir), "sessions");
+    const saved = resolve(sessions, relative(join(agentDir, "sessions"), file));
+    const original = readSessionFile(sessions, saved);
+    if (original === undefined) return { ok: false, error: "This conversation is not saved in the sessions folder." };
+    const redacted = redactSession(original, target);
+    count = redacted.count;
+    if (!count) return { ok: false, error: "CatChat Desktop did not find the text in this conversation." };
+    replaceSessionFile(saved, redacted.text);
+  } catch {
+    return { ok: false, error: "CatChat Desktop could not update the saved conversation." };
+  }
   // The title came from the old text. Make a new one.
   if (readTitles()[file]) { delete titles![file]; try { writeFileSync(titlesPath(), JSON.stringify(titles, null, 1)); } catch { /* No file. */ } }
   await command(c, { type: "switch_session", sessionPath: file });
@@ -1326,7 +1548,7 @@ async function makeTitle(text: string): Promise<string | undefined> {
     method: "POST",
     headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
     body: JSON.stringify({
-      model: DEFAULT_MODEL, max_tokens: 800, temperature: 0.2,
+      model: pickModelId(store.knownModelIds(), MAIN_MODELS), max_tokens: 800, temperature: 0.2,
       messages: [
         { role: "system", content: "Write a short title (3 to 6 words) for the conversation that the user gives. Reply with the title only, no quotes. Think very briefly." },
         { role: "user", content: text },
@@ -1452,6 +1674,8 @@ ipcMain.handle("pick-folder", async (e) => {
   return r.canceled ? undefined : r.filePaths[0];
 });
 
+const UNSAFE_PROJECT = "Open a project folder, not your home folder, a folder above it, or a disk root.";
+
 // Change the project of a window. The renderer then calls "start", which starts CatChat CLI in the new folder.
 // sessionPath: an old chat to open there.
 ipcMain.handle("open-project", async (e, path: string, sessionPath: string | undefined) => {
@@ -1462,6 +1686,7 @@ ipcMain.handle("open-project", async (e, path: string, sessionPath: string | und
 // Move a window to a folder. If another window has the folder, bring that window to the front (and open the
 // session there). The renderer gets { moved: true } and does nothing.
 function moveTo(c: WindowCtx | undefined, path: string, sessionPath?: string) {
+  if (osSandbox.unsafeProject(path)) return { ok: false, error: UNSAFE_PROJECT };
   const other = windowFor(path);
   if (other && other !== c) {
     focusWindow(other);
@@ -1469,6 +1694,7 @@ function moveTo(c: WindowCtx | undefined, path: string, sessionPath?: string) {
     return { ok: false, moved: true };
   }
   if (!c) return { ok: false, error: "No window." };
+  if (c.project !== path) resetPreview(c);
   c.project = path;
   saveState(isChat(path) ? { lastKind: kindOf(path) } : { lastProject: path, lastKind: "project" });
   c.win.setTitle(titleFor(path));
@@ -1487,6 +1713,10 @@ function focusWindow(c: WindowCtx) {
 // sessionPath: an old chat to open in the window.
 ipcMain.handle("open-in-window", async (_e, path: string | undefined, sessionPath: string | undefined) => {
   if (path && !isFolder(path)) return { ok: false, error: `The folder ${path} does not exist.` };
+  if (path && osSandbox.unsafeProject(path)) {
+    dialog.showErrorBox("CatChat Desktop", UNSAFE_PROJECT);
+    return { ok: false, error: UNSAFE_PROJECT };
+  }
   const other = path && windowFor(path);
   if (other) {
     focusWindow(other);
@@ -1515,10 +1745,13 @@ function saveState(data: AppState) {
 // Without one, the windows from the last run open again (each folder must still exist). Else a new chat.
 async function startWindows() {
   const arg = process.argv.slice(app.isPackaged ? 1 : 2).find((a) => !a.startsWith("-") && a !== ".");
-  if (arg && isFolder(arg)) return [{ project: resolve(arg), bounds: SNAPSHOT ? undefined : fitBounds(readState().window) }];
+  if (arg && isFolder(arg)) {
+    if (!osSandbox.unsafeProject(arg)) return [{ project: resolve(arg), bounds: SNAPSHOT ? undefined : fitBounds(readState().window) }];
+    dialog.showErrorBox("CatChat Desktop", UNSAFE_PROJECT);
+  }
   if (!SNAPSHOT) {
     const seen = new Set<string>();
-    const saved = (readState().windows ?? []).filter((w): w is SavedWindow & { project: string } => !!(w?.project && isFolder(w.project) && (DEMO || !isDemoArea(w.project)) && !seen.has(w.project) && seen.add(w.project)));
+    const saved = (readState().windows ?? []).filter((w): w is SavedWindow & { project: string } => !!(w?.project && isFolder(w.project) && !osSandbox.unsafeProject(w.project) && (DEMO || !isDemoArea(w.project)) && !seen.has(w.project) && seen.add(w.project)));
     if (saved.length) return saved.map((w) => ({ project: w.project, bounds: fitBounds(w) }));
   }
   return [{ project: await newChatFolder(), bounds: SNAPSHOT ? undefined : fitBounds(readState().window) }];
@@ -1598,7 +1831,7 @@ async function buildMenu() {
           submenu: recent.length ? recent.map((p) => ({ label: p.name, sublabel: p.display, click: act(`open:${p.path}`) })) : [{ label: "None", enabled: false }],
         },
         { type: "separator" as const },
-        { label: mac ? "Show Project in Finder" : "Show Project in Explorer", enabled: !!inProject, click: () => shell.openPath(project!) },
+        { label: mac ? "Show Project in Finder" : "Show Project in Explorer", enabled: !!inProject, click: () => shell.showItemInFolder(project!) },
         { label: "Close Project", accelerator: "CmdOrCtrl+Shift+W", enabled: !st.busy && !!inProject, click: act("close-project") },
         { type: "separator" as const },
         // On macOS, Settings is in the CatChat Desktop menu.
@@ -1630,7 +1863,7 @@ async function buildMenu() {
         { label: "Undo Last Request", accelerator: "CmdOrCtrl+Alt+Z", enabled: !st.busy && !!st.canUndo, click: act("undo") },
         { type: "separator" as const },
         { label: "Permissions", enabled: false },
-        perm("ask", "Ask"), perm("plan", "Plan"), perm("auto", "Auto"), perm("yolo", "Yolo"),
+        perm("ask", "Ask"), perm("plan", "Plan"), perm("auto", "Auto"), perm("accept-edits", "Accept Edits"),
         { type: "separator" as const },
         { label: "Options", enabled: false },
         option("ta", "Teaching Assistant"), option("sandbox", "Sandbox"), option("ste", "Simple English"),
@@ -1652,6 +1885,15 @@ async function buildMenu() {
         { label: "What CatChat Desktop Can Do", click: act("help") },
         { label: "Send Feedback...", click: act("feedback") },
         { label: "Diagnostics", click: act("diagnostics") },
+        ...(checkUpdates ? [{ label: "Check for Updates…", click: () => void showDesktopUpdate() }] : []),
+        ...(fastChannel ? [{
+          label: "Show Update Logs",
+          click: () => {
+            const logs = fastUpdateLogFolder(app.getPath("userData"));
+            mkdirSync(logs, { recursive: true });
+            void shell.openPath(logs);
+          },
+        }] : []),
         { label: "CatChat Desktop Website", click: () => shell.openExternal(SITE) },
       ],
     },
@@ -1726,6 +1968,7 @@ function createWindow(project: string, { bounds, openSession, cascade }: { bound
   win.on("closed", () => {
     // The window's CatChat CLI process stays parked (a fast start if the folder opens again).
     const wasLast = windows.size === 1;
+    resetPreview(c);
     windows.delete(id);
     if (!wasLast) saveWindows(true);
     buildMenu();
@@ -1758,7 +2001,10 @@ app.setName("CatChat Desktop");
 // HTML widgets (show_widget type "html"): the model's page is served at catchat-widget://frame/<id>, with a strict
 // Content-Security-Policy: inline scripts and styles only, no network. The renderer shows it in a sandboxed iframe
 // (allow-scripts only), so it cannot reach the app. The page sends its answer with catchat.submit(data) (postMessage).
-protocol.registerSchemesAsPrivileged([{ scheme: "catchat-widget", privileges: { standard: true, secure: true } }]);
+protocol.registerSchemesAsPrivileged([
+  { scheme: "catchat-widget", privileges: { standard: true, secure: true } },
+  { scheme: PREVIEW_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
+]);
 const widgetPages = new Map<string, string>();
 const WIDGET_CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:";
 const WIDGET_BRIDGE = `<script>window.catchat = { submit: (data) => parent.postMessage({ catchatWidget: true, data }, "*") };
@@ -1793,32 +2039,53 @@ if (!process.env.CATCHAT_DESKTOP_USER_DATA) {
   }
 }
 
-// The web preview (<webview> in the side panel): no preload, no Node, sandboxed, and only http, https, and file
-// pages. Links to other sites and links that open a new window go to the normal browser.
+// Each preview guest is sandboxed and can only navigate within its assigned preview session.
 app.on("web-contents-created", (_e, contents) => {
-  // Errors and crashes go to stdout, so a blank window has a cause in the log.
   contents.on("render-process-gone", (_ev, d) => console.error(`CatChat Desktop: ${contents.getType()} renderer gone: ${d.reason} (exit ${d.exitCode}) ${contents.getURL()}`));
   contents.on("console-message", (ev) => { if (ev.level === "error") console.error(`CatChat Desktop: ${contents.getType()} console: ${ev.message} (${ev.sourceId}:${ev.lineNumber})`); });
   contents.on("will-attach-webview", (ev, prefs, params) => {
+    const c = windows.get(contents.id);
+    const src = params.src ?? "";
+    const preview = c?.preview;
+    const staticPage = preview && params.partition === preview.partition && src.startsWith(`${preview.origin}/`);
+    const serverPage = params.partition === SERVER_PREVIEW_PARTITION && isLocalUrl(src);
+    if (!c || (!staticPage && !serverPage)) {
+      ev.preventDefault();
+      return;
+    }
     delete prefs.preload;
     prefs.nodeIntegration = false;
+    prefs.nodeIntegrationInSubFrames = false;
     prefs.contextIsolation = true;
     prefs.sandbox = true;
-    if (!/^(https?|file):/i.test(params.src ?? "")) ev.preventDefault();
+    prefs.webSecurity = true;
+    prefs.allowRunningInsecureContent = false;
   });
-  if (contents.getType() === "webview") {
-    // The preview shows only this project. A link to another site opens in the normal browser.
-    contents.on("will-navigate", (ev, url) => {
-      if (/^https?:/i.test(url) && !isLocalUrl(url)) { ev.preventDefault(); shell.openExternal(url); }
+  contents.on("did-attach-webview", (_event, guest) => {
+    const c = windows.get(contents.id);
+    const preview = c?.preview && guest.session === session.fromPartition(c.preview.partition) ? c.preview : undefined;
+    const allowed = (url: string) => preview
+      ? c?.preview === preview && url.startsWith(`${preview.origin}/`)
+      : isLocalUrl(url);
+    guest.on("will-frame-navigate", (event) => {
+      if (allowed(event.url)) return;
+      event.preventDefault();
+      if (event.isMainFrame && !preview && /^https?:/i.test(event.url)) shell.openExternal(event.url);
     });
-    contents.setWindowOpenHandler(({ url }) => {
-      if (/^https?:/.test(url)) shell.openExternal(url);
+    guest.on("will-redirect", (event) => {
+      if (!allowed(event.url)) event.preventDefault();
+    });
+    guest.setWindowOpenHandler(({ url }) => {
+      if (!preview && /^https?:/i.test(url)) shell.openExternal(url);
       return { action: "deny" };
     });
-  }
+  });
 });
 
 app.whenReady().then(async () => {
+  session.fromPartition(SERVER_PREVIEW_PARTITION).webRequest.onBeforeRequest(({ url, resourceType }, done) => {
+    done({ cancel: /^file:/i.test(url) || (resourceType === "mainFrame" && !isLocalUrl(url)) });
+  });
   protocol.handle("catchat-widget", (req) => {
     const id = new URL(req.url).pathname.replace(/^\//, "");
     const html = widgetPages.get(id);
@@ -1830,6 +2097,10 @@ app.whenReady().then(async () => {
   const first = (await startWindows()).map((w) => createWindow(w.project, { bounds: w.bounds }))[0];
   buildMenu();
   if (SNAPSHOT) snapshot(first.win);
+  else if (checkUpdates) {
+    void checkForDesktopUpdate();
+    setInterval(() => void checkForDesktopUpdate(), DAY).unref();
+  }
 });
 
 async function snapshot(win: BrowserWindow) {

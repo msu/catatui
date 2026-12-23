@@ -1,12 +1,13 @@
 // store.ts: the CatChat key on disk (auth.json), sign-out, and the expiry warning. A temporary PI_CODING_AGENT_DIR.
 
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, test } from "node:test";
 import { PROVIDER_ID } from "../src/catchat/config.ts";
-import { clearSignIn, expiryDays, readCredential, saveCredential, savedDefaultProvider } from "../src/catchat/store.ts";
+import { readSettings, writeSetting } from "../src/catchat/settings.ts";
+import { clearSignIn, expiryDays, knownModelIds, readCredential, saveCredential, savedDefaultProvider } from "../src/catchat/store.ts";
 
 let dir = "";
 let old: string | undefined;
@@ -23,6 +24,7 @@ describe("store", () => {
   afterEach(() => {
     if (old === undefined) delete process.env.PI_CODING_AGENT_DIR;
     else process.env.PI_CODING_AGENT_DIR = old;
+    rmSync(dirname(dir), { recursive: true, force: true });
   });
 
   test("no auth.json: no credential, no default provider", () => {
@@ -79,6 +81,28 @@ describe("store", () => {
     assert.equal(existsSync(join(dir, "settings.json")), false);
   });
 
+  test("settings and sign-in require regular data files", { skip: process.platform === "win32" }, () => {
+    mkdirSync(dir);
+    const fixture = join(dirname(dir), "fixture.json");
+    writeFileSync(fixture, '{"original":true}');
+    symlinkSync(fixture, join(dir, "catchat.json"));
+    symlinkSync(fixture, join(dir, "auth.json"));
+
+    assert.deepEqual(readSettings(), {});
+    assert.throws(() => writeSetting("suggest", true), /regular files/);
+    assert.throws(() => saveCredential({ access: "test", expires: 1 }), /regular files/);
+    assert.throws(() => clearSignIn(), /regular files/);
+    assert.equal(readFileSync(fixture, "utf8"), '{"original":true}');
+  });
+
+  test("sign-in and settings require a real data directory", { skip: process.platform === "win32" }, () => {
+    const fixture = join(dirname(dir), "fixture");
+    mkdirSync(fixture);
+    symlinkSync(fixture, dir, "dir");
+    assert.throws(() => writeSetting("suggest", true), /regular directory/);
+    assert.throws(() => saveCredential({ access: "test", expires: 1 }), /regular directory/);
+  });
+
   test("expiryDays: no warning before the last 14 days, then the days left, then 0 or less", () => {
     const day = 86_400_000;
     const cred = (ms: number) => ({ type: "oauth" as const, access: "a", refresh: "", expires: Date.now() + ms });
@@ -90,8 +114,25 @@ describe("store", () => {
     assert.equal(expiryDays({ access: "a" } as never), undefined);
   });
 
+  test("knownModelIds: the ids of the saved CatChat model list", () => {
+    assert.deepEqual(knownModelIds(), []);
+    saveCredential({ access: "sk-1", expires: 1 });
+    write("models-store.json", { [PROVIDER_ID]: { models: [{ id: "qwen-newest" }, { id: "gpt-oss:120b" }, {}], checkedAt: 1 }, other: { models: [{ id: "x" }] } });
+    assert.deepEqual(knownModelIds(), ["qwen-newest", "gpt-oss:120b"]);
+  });
+
   test("expiryDays reads the saved key", () => {
     saveCredential({ access: "sk-1", expires: Date.now() + 3 * 86_400_000 - 60_000 });
     assert.equal(expiryDays(), 3);
   });
+});
+
+test("modelsOrSaved: no network gives the saved list; a refused key, no saved list, or a cancel still fails", async () => {
+  const { modelsOrSaved, NO_LIST_TEXT } = await import("../src/catchat/models.ts");
+  const offline = async () => { throw new TypeError("fetch failed"); };
+  assert.deepEqual(await modelsOrSaved(async () => [1], true), [1]);
+  assert.equal(await modelsOrSaved(offline, true), undefined);
+  await assert.rejects(modelsOrSaved(offline, false), /fetch failed/);
+  await assert.rejects(modelsOrSaved(async () => { throw new Error(NO_LIST_TEXT); }, true), /Run \/login again/);
+  await assert.rejects(modelsOrSaved(offline, true, AbortSignal.abort()), /fetch failed/);
 });

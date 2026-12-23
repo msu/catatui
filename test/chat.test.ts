@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 // @ts-ignore: plain JavaScript module of the desktop app
-import { closeDialog, explainError, initialState, itemsFromMessages, plain, reduce, toolSummary, widgetAnswer } from "../desktop/src/chat.ts";
+import { closeDialog, explainError, initialState, itemsFromMessages, KEY_ERROR, keyRejected, networkFailed, plain, RESTART_WINDOW_MS, shouldRestart, reduce, toolSummary, widgetAnswer } from "../desktop/src/chat.ts";
 
 const run = (records: any[], state: any = initialState) => records.reduce(reduce, state);
 
@@ -164,4 +164,37 @@ test("a retried error is not final; Stop makes it final again", () => {
   const stopped = reduce(s, { type: "agent_settled", aborted: true });
   assert.equal(stopped.items[0].error, "503");
   assert.equal(stopped.items[0].retry, undefined);
+});
+
+test("a refused key (401): the error says to sign in again, and App shows the Sign In banner", () => {
+  const msg = { role: "assistant", content: [], stopReason: "error", errorMessage: '401 {"detail":"Missing or invalid API key"}', timestamp: 1 };
+  const [item] = itemsFromMessages([msg] as never) as { error?: string }[];
+  assert.equal(item.error, KEY_ERROR);
+  assert.equal(keyRejected("503 Service Unavailable"), false);
+  assert.equal(explainError("401 Unauthorized"), KEY_ERROR);
+});
+
+test("networkFailed: connection errors and timeouts, not a 401 or a context error", () => {
+  assert.equal(networkFailed("Connection error."), true);
+  assert.equal(networkFailed("read ECONNRESET"), true);
+  assert.equal(networkFailed("401 Invalid API key"), false);
+  assert.equal(networkFailed("400 maximum context length is 262144 tokens"), false);
+});
+
+test("shouldRestart: the first stop restarts the agent; a second stop in 60 s does not", () => {
+  assert.equal(shouldRestart(undefined, 1000), true);
+  assert.equal(shouldRestart(1000, 1000 + RESTART_WINDOW_MS - 1), false);
+  assert.equal(shouldRestart(1000, 1000 + RESTART_WINDOW_MS), true);
+});
+
+test("5 failed tries of one message show one error row, not one row for each try", () => {
+  const fail = (s) => reduce(reduce(s, { type: "message_start", message: { role: "assistant", timestamp: 1 } }),
+    { type: "message_end", message: { role: "assistant", content: [], stopReason: "error", errorMessage: "Connection error.", timestamp: 1 } });
+  let s = reduce(initialState, { type: "agent_start" });
+  for (let n = 1; n <= 5; n++) s = reduce(fail(s), { type: "auto_retry_start", attempt: n, maxAttempts: 5, delayMs: 0, errorMessage: "Connection error." });
+  s = reduce(fail(s), { type: "auto_retry_end", success: false, attempt: 5 });
+  s = reduce(s, { type: "agent_settled", aborted: false });
+  const errors = s.items.filter((it) => it.kind === "assistant" && it.error);
+  assert.equal(errors.length, 1);
+  assert.equal(s.items.at(-1).error, "Connection error.");
 });

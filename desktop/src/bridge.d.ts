@@ -3,6 +3,7 @@
 // The IPC payloads are `any` for now. main.ts has the handlers.
 
 type Unsubscribe = () => void;
+type DesktopUpdateOffer = { version: string; label: string; id?: string; channel?: "fast" };
 type On = (fn: (data: any) => void) => Unsubscribe;
 
 interface CatChatBridge {
@@ -20,6 +21,7 @@ interface CatChatBridge {
   signInKey(key: string): Promise<any>;
   signOut(): Promise<any>;
   onSignInUrl: On;
+  onSignInProgress: On;
   openExternal(url: string): void;
   gitHubState(): Promise<any>;
   gitHubTokenPage(): void;
@@ -53,6 +55,7 @@ interface CatChatBridge {
   makeFolder(parent: string, name: string): Promise<any>;
   newFile(dir: string, name: string, kind: string): Promise<any>;
   moveFile(from: string, toDir: string): Promise<any>;
+  pickMoveFolder(from: string): Promise<{ dir?: string; cancelled?: boolean; error?: string }>;
   // changed files
   changedFiles(): Promise<any>;
   fileTree(): Promise<any>;
@@ -83,6 +86,10 @@ interface CatChatBridge {
   // the application menu
   menuState(st: object): void;
   onMenu: On;
+  getDesktopUpdate(): Promise<DesktopUpdateOffer | undefined>;
+  openDesktopUpdate(id: string): Promise<boolean>;
+  installFastUpdate(id: string): Promise<{ error?: string }>;
+  onDesktopUpdate(fn: (offer: DesktopUpdateOffer | undefined) => void): Unsubscribe;
 }
 
 interface Window {

@@ -5,9 +5,10 @@ import logo from "./logo.png";
 import { FileIcon, FolderIcon } from "./icons.tsx";
 import { PlanCard, Widget } from "./widgets.tsx";
 import { isLocalUrl } from "../webapp.ts";
-import { closeDialog, EDITOR_PREFIX, explainError, initialState, itemsFromMessages, notice, plain, reduce, resultText, toolSummary, WIDGET_PREFIX, widgetAnswer, type ChatState, type Compacting, type Item as ChatItem } from "./chat.ts";
+import { closeDialog, EDITOR_PREFIX, explainError, initialState, KEY_ERROR, keyRejected, networkFailed, shouldRestart, itemsFromMessages, notice, plain, reduce, resultText, toolSummary, WIDGET_PREFIX, widgetAnswer, type ChatState, type Compacting, type Item as ChatItem } from "./chat.ts";
 import { editors, isEditable, TextEditor, type EditSpec } from "./editor.tsx";
 import type { PlanSpec, WidgetSpec } from "./widgets.tsx";
+import { announce, ErrorText, fieldError, tabKeys, useModal } from "./a11y.tsx";
 
 // The shapes that the app reads from main.ts (the IPC handlers). The pi RPC records stay `any` (bridge.d.ts).
 type Rec = any;
@@ -47,6 +48,8 @@ interface Profile {
 interface AppInfo {
   project: string; chat?: boolean; kind?: string; resumeProject?: string; lastProject?: string; openSession?: string;
   signedIn?: boolean; user?: string; expiryDays?: number; demo?: boolean; profile?: Profile;
+  // The sign-in screen (config.ts ssoOn and keyPage, auth.ts keySteps).
+  sso?: boolean; link?: boolean; keyPage?: string; keyPageName?: string; keySteps?: string[];
 }
 // The model of the agent (pi get_state, get_available_models).
 interface Model { id: string; provider: string; name?: string }
@@ -127,13 +130,26 @@ function noteError(text: string) {
   }
 }
 
+// The screen reader hears the start of a turn and each finished answer (message_end), not each token.
+// Errors are role="alert" items in the chat (noticeRow, assistantError).
+function sayEvent(rec: Rec) {
+  if (rec.type === "agent_start") return announce("CatChat is working.");
+  if (rec.type !== "message_end" || rec.message?.role !== "assistant" || rec.message.stopReason === "error") return;
+  const content = rec.message.content;
+  const text = (Array.isArray(content) ? content : []).filter((b: Rec) => b?.type === "text").map((b: Rec) => b.text).join(" ")
+    .replace(/[`*_#>|\[\]]/g, "").replace(/\s+/g, " ").trim();
+  if (!text) return;
+  const first = /^.{1,200}?[.!?](\s|$)/.exec(text)?.[0] ?? text.slice(0, 200);
+  announce(`CatChat replied: ${first.trim()}`);
+}
+
 function reducer(state: ChatState, action: Action): ChatState {
   if (action.type === "local") return action.fn(state);
   return reduce(state, action.rec);
 }
 
-// The thinking level (pi): off ... high, as the model supports. Shift+Tab in the message box and
-// Agent > Next Thinking Level go to the next level, like Shift+Tab in the terminal.
+// The thinking level (pi): off ... high, as the model supports. Agent > Next Thinking Level (Cmd+Shift+T or
+// Ctrl+Shift+T) goes to the next level. Not Shift+Tab: in the message box, Shift+Tab moves the focus back.
 function useThinking() {
   const [thinking, setThinking] = useState<Thinking>({ level: undefined, levels: [] });
   async function refreshThinking() {
@@ -263,7 +279,7 @@ const focusTree = () => (document.querySelector<HTMLElement>(".tree-row.current"
 function moveArea(step: number) {
   const areas = [
     { el: ".tree", focus: focusTree },
-    { el: ".side-panel", focus: () => (document.querySelector<HTMLElement>(".side-panel .cm-content") ?? document.querySelector<HTMLElement>(".side-panel .side-tab"))?.focus() },
+    { el: ".side-panel", focus: () => (document.querySelector<HTMLElement>(".side-panel .cm-content") ?? document.querySelector<HTMLElement>(".side-panel [role=tab][aria-selected=true]"))?.focus() },
     { el: "main.chat", focus: () => document.querySelector<HTMLElement>("main.chat")?.focus() },
     { el: ".composer", focus: focusComposer },
   ].filter((a) => document.querySelector(a.el));
@@ -307,6 +323,39 @@ export function App() {
   const [state, dispatch] = useReducer(reducer, initialState);
   // "loading", "signin", or "chat"
   const [phase, setPhase] = useState("loading");
+  // CatChat refused the key (401) in this window. The banner asks the student to sign in again.
+  const [keyFailed, setKeyFailed] = useState(false);
+  // The network state of the computer (online and offline events). netBack: the network came back after a network
+  // error, so the banner offers "Try Again".
+  const [online, setOnline] = useState(navigator.onLine);
+  const [netBack, setNetBack] = useState(false);
+  // The agent process: the time of its last stop, and agentDown when it stopped twice in a minute (a "Restart Agent" banner).
+  const lastExit = useRef<number | undefined>(undefined);
+  const [agentDown, setAgentDown] = useState(false);
+  // A new value after each agent restart: the Conversation menu loads the open chat again (it showed the new, empty one).
+  const [agentRun, setAgentRun] = useState(0);
+  const lastItem = useRef<ChatItem | undefined>(undefined);
+  lastItem.current = state.items[state.items.length - 1];
+  useEffect(() => {
+    const up = () => {
+      setOnline(true);
+      const it = lastItem.current;
+      if (it?.kind === "assistant" && networkFailed(it.error)) setNetBack(true);
+    };
+    const down = () => { setOnline(false); setNetBack(false); };
+    window.addEventListener("online", up);
+    window.addEventListener("offline", down);
+    return () => { window.removeEventListener("online", up); window.removeEventListener("offline", down); };
+  }, []);
+  const [desktopUpdate, setDesktopUpdate] = useState<DesktopUpdateOffer>();
+  const [updateDismissed, setUpdateDismissed] = useState<string>();
+  useEffect(() => {
+    let current = true;
+    let changed = false;
+    const off = api.onDesktopUpdate((offer) => { changed = true; setDesktopUpdate(offer); });
+    void api.getDesktopUpdate().then((offer) => { if (current && !changed) setDesktopUpdate(offer); });
+    return () => { current = false; off(); };
+  }, []);
   const [info, setInfo] = useState<AppInfo>({ project: "" });
   const [model, setModel] = useState<Model | undefined>(undefined);
   const [log, setLog] = useState("");
@@ -326,12 +375,24 @@ export function App() {
         const now = Date.now();
         if (rec.type === "agent_start") activity.since = now;
         activity.last = now;
-        if (rec.type === "message_end" && rec.message?.stopReason === "error") noteError(`Model error: ${rec.message.errorMessage ?? "(no text)"}`);
+        if (rec.type === "message_end" && rec.message?.stopReason === "error") {
+          noteError(`Model error: ${rec.message.errorMessage ?? "(no text)"}`);
+          if (keyRejected(rec.message.errorMessage)) setKeyFailed(true);
+        }
         if (rec.type === "extension_error") noteError(`Extension error (${rec.event}): ${rec.error}`);
+        sayEvent(rec);
         dispatch({ type: "event", rec });
       }),
       api.onStderr((t) => setLog((l) => (l + t).slice(-20_000))),
-      api.onExit(({ code }) => local((s) => notice({ ...s, busy: false, compacting: undefined }, "error", `The agent stopped (exit code ${code}). Close the app and open it again.`, { report: { crash: true } }))),
+      api.onExit(({ code }) => {
+        const now = Date.now();
+        const again = shouldRestart(lastExit.current, now);
+        lastExit.current = now;
+        const text = again ? `The agent stopped (exit code ${code}). CatChat Desktop started it again.` : `The agent stopped again (exit code ${code}). Use Restart Agent.`;
+        local((s) => notice({ ...s, busy: false, compacting: undefined }, "error", text, { report: { crash: true } }));
+        if (again) restartAgent();
+        else setAgentDown(true);
+      }),
       // App errors: a notice with "Report this error". Nothing opens and nothing is sent automatically.
       api.onAppError((msg) => appError(`CatChat Desktop had an error: ${msg}`, { main: true })),
     ];
@@ -432,6 +493,20 @@ export function App() {
     setScrollTick((t) => t + 1);
     refreshNames();
     refreshModel();
+  }
+
+  // Start the agent process again after it stopped, and open the last chat of this folder (the chat that was open).
+  // The chat file has all the messages up to the stop.
+  async function restartAgent() {
+    const last = ((await api.listSessions()) ?? []).find((x: Session) => x.cwd === PROJECT);
+    const r = await api.start();
+    if (!r.success) return local((s) => notice(s, "error", r.error ?? "The agent did not start."));
+    if (last) await api.command({ type: "switch_session", sessionPath: last.path });
+    const m = await api.command({ type: "get_messages" });
+    // Keep the notices of this window (the stop notice) after the chat.
+    local((s) => ({ ...s, items: [...itemsFromMessages(m.data?.messages), ...s.items.filter((it) => it.kind === "notice")], busy: false, dialogs: [] }));
+    refreshModel();
+    setAgentRun((n) => n + 1);
   }
 
   // "New chat in this project" (Project menu): a new chat in the same project folder.
@@ -537,7 +612,8 @@ export function App() {
       for (let i = 0; i < 600 && (await api.command({ type: "get_state" })).data?.isCompacting; i++) await new Promise((ok) => setTimeout(ok, 500));
     }
     const r = await api.command(cmd);
-    if (!r.success) local((s) => notice({ ...s, queued: queue ? s.queued.filter((q) => q !== text) : s.queued }, "error", r.error ?? "The agent did not accept the message."));
+    // The message box is empty now. If the agent did not take the message, put the text back, so it is not lost.
+    if (!r.success) local((s) => ({ ...notice({ ...s, queued: queue ? s.queued.filter((q) => q !== text) : s.queued }, "error", r.error ?? "The agent did not accept the message."), editorText: text }));
     if (text.startsWith("/model")) refreshModel();
   }
 
@@ -579,6 +655,10 @@ export function App() {
   async function previewFile(path: string) {
     const url = await api.fileUrl(path);
     if (url) openSide({ type: "web", url, at: Date.now() });
+  }
+  function openPreview(url: string) {
+    if (isLocalUrl(url)) openSide({ type: "web", url, at: Date.now() });
+    else if (url.startsWith("file:")) void previewFile(url);
   }
   // The file actions (FileButtons, the tree menu): Launch, Open, View, and Diff.
   const fileActions: FileActionSet = {
@@ -660,8 +740,14 @@ export function App() {
   };
   const askAboutFile = (path: string) => addFiles([path]);
 
+  // A widget or a plan card waits for the student: say it.
+  const widgetCount = useRef(0);
+  useEffect(() => {
+    if (state.widgets.length > widgetCount.current) announce("CatChat is waiting for your answer in the chat.");
+    widgetCount.current = state.widgets.length;
+  }, [state.widgets.length]);
   // show_preview (preview.ts) opens the web preview.
-  useEffect(() => { if (state.preview) openSide({ type: "web", url: state.preview.url, at: state.preview.at }); }, [state.preview?.at]);
+  useEffect(() => { if (state.preview) openPreview(state.preview.url); }, [state.preview?.at]);
   const wasBusy = useRef(false);
   useEffect(() => {
     if (wasBusy.current && !state.busy) setReloadTick((t) => t + 1);
@@ -691,8 +777,8 @@ export function App() {
   // The application menu (main.ts buildMenu). Send the state, so the menu shows the permissions and options.
   const agentState = parseState(state.status.catchat);
   useEffect(() => {
-    api.menuState({ ...agentState, busy: state.busy, chat: !!info.chat, tree: showTree, webApp: !!tree.webApp, canUndo: undoSteps > 0, thinking: thinking.level, thinkingLevels: thinking.levels });
-  }, [state.status.catchat, state.busy, info.chat, showTree, undoSteps, thinking]);
+    api.menuState({ ...agentState, busy: state.busy, queued: state.queued.length > 0, chat: !!info.chat, tree: showTree, webApp: !!tree.webApp, canUndo: undoSteps > 0, thinking: thinking.level, thinkingLevels: thinking.levels });
+  }, [state.status.catchat, state.busy, state.queued.length, info.chat, showTree, undoSteps, thinking]);
   // The menu actions do the same thing as the buttons. The ref has the newest functions.
   const menuActions = useRef<(a: string) => unknown>(undefined);
   menuActions.current = (action) => {
@@ -781,12 +867,15 @@ export function App() {
       <header className="top">
         <img src={logo} alt="" className="logo big" />
         <div className="title">
-          <strong className="app-name">CatChat Desktop</strong>
+          <h1 className="app-name">CatChat Desktop</h1>
         </div>
         <SessionMenu info={info} name={names.chat} busy={state.busy} onNewChat={startChat} onNewProject={() => setPicking(true)}
           onNewChatHere={newChat} onAdvising={goAdvising} onClasses={() => goClasses()} onOpen={openAnySession} onAllProjects={() => setPhase("projects")} onHistory={() => setHistory(true)} />
         <div className="actions">
-          {Object.entries(state.status).filter(([k]) => !CONTROLLED.includes(k)).map(([k, v]) => <span key={k} className="chip">{plain(v)}</span>)}
+          {/* The status chips from CatChat CLI: a status region, so a screen reader hears a change. */}
+          <span className="status-chips" role="status">
+            {Object.entries(state.status).filter(([k]) => !CONTROLLED.includes(k)).map(([k, v]) => <span key={k} className="chip">{plain(v)}</span>)}
+          </span>
           <AccountMenu user={info.user} expiryDays={info.expiryDays} profile={info.profile} onSignOut={signOut} />
         </div>
       </header>
@@ -796,10 +885,44 @@ export function App() {
         <FolderIcon open />
         <button className="project" title={`${info.project}\nClick to open a different project`} onClick={() => setPhase("projects")}><bdi>{info.project}</bdi></button>
         <span className="pathbar-label conversation-label">Conversation:</span>
-        <ConversationMenu project={info.project} busy={state.busy} tick={state.items.length} onNew={newChat} onOpen={openSession} />
+        <ConversationMenu key={agentRun} project={info.project} busy={state.busy} tick={state.items.length} onNew={newChat} onOpen={openSession} />
       </div>}
 
-      {info.expiryDays !== undefined && (
+      {desktopUpdate && (desktopUpdate.id ?? desktopUpdate.version) !== updateDismissed && (
+        <div className="banner">
+          <span role="status">
+            {desktopUpdate.channel === "fast" ? `Update ready · ${desktopUpdate.version}` : `CatChat Desktop ${desktopUpdate.version} is available.`}
+            {desktopUpdate.channel === "fast" && (state.busy || state.queued.length > 0) && " You can update when the answer finishes."}
+          </span>
+          <button disabled={desktopUpdate.channel === "fast" && (state.busy || state.queued.length > 0)} onClick={async () => {
+            const error = desktopUpdate.id
+              ? (await api.installFastUpdate(desktopUpdate.id)).error
+              : await api.openDesktopUpdate(desktopUpdate.version) ? undefined : "CatChat Desktop could not open the download.";
+            if (error) local((s) => notice(s, "error", error));
+          }}>{desktopUpdate.label}</button>
+          <button onClick={() => setUpdateDismissed(desktopUpdate.id ?? desktopUpdate.version)}>Later</button>
+        </div>
+      )}
+
+      {agentDown ? (
+        <div className="banner" role="alert">
+          The agent stopped.
+          <button onClick={async () => { setAgentDown(false); await restartAgent(); focusComposer(); }}>Restart Agent</button>
+        </div>
+      ) : !online ? (
+        <div className="banner" role="status">No network connection. CatChat Desktop waits for the network.</div>
+      ) : netBack && !state.busy ? (
+        <div className="banner" role="status">
+          The network is back.
+          <TryAgainButton onDone={() => setNetBack(false)} />
+          <button onClick={() => setNetBack(false)}>Close</button>
+        </div>
+      ) : keyFailed ? (
+        <div className="banner" role="alert">
+          {KEY_ERROR}
+          <button onClick={() => { setKeyFailed(false); setPhase("signin"); }}>Sign In</button>
+        </div>
+      ) : info.expiryDays !== undefined && (
         <div className="banner">
           Your CatChat key expires in {info.expiryDays} day{info.expiryDays === 1 ? "" : "s"}.
           <button onClick={() => setPhase("signin")}>Get a new key</button>
@@ -815,8 +938,8 @@ export function App() {
         )}
         {info.chat ? null : showTree
           ? <FileTree tree={tree} selected={selectedFile} onEscape={focusComposer} onSelect={selectFile} onOpen={(p) => openSide({ type: "file", path: p })} onAdd={askAboutFile} onTrash={trashItem} onDiff={showChanges} onRefresh={() => setTreeTick((t) => t + 1)} onCollapse={() => setShowTree(false)}
-            onPin={(p) => openSide({ type: "file", path: p })} onPreview={previewFile} onMove={moveItem} onImport={importItems} reveal={reveal} />
-          : <button className="tree-strip" onClick={() => setShowTree(true)} title="Show the files">»</button>}
+            onPin={(p) => openSide({ type: "file", path: p })} onPreview={previewFile} onMove={moveItem} onImport={importItems} onError={(m) => local((s) => notice(s, "error", m))} reveal={reveal} />
+          : <button className="tree-strip" onClick={() => setShowTree(true)} title="Show the files" aria-label="Show the files">»</button>}
         <div className={`main-col ${dropping ? "dropping" : ""}`}
           onDragOver={(e) => { e.preventDefault(); if (!dropping) setDropping(true); }}
           onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDropping(false); }}
@@ -826,7 +949,7 @@ export function App() {
             widgets={state.widgets} onWidgetAnswer={(req, data) => { api.respond({ id: req.id, value: JSON.stringify(data) }); local((st) => closeDialog(st, req.id)); }}
             resume={info.kind === "chat" ? info.resumeProject : undefined} onResume={openProject} advising={info.kind === "advising"} onAsk={send}
             kind={info.kind} project={info.project} onOpenSession={openAnySession} onRemove={removeFromChat}
-            onPin={(p) => openSide({ type: "file", path: p })} onOpenWeb={(url) => openSide({ type: "web", url, at: Date.now() })}
+            onPin={(p) => openSide({ type: "file", path: p })} onOpenWeb={openPreview}
             onOpenView={(view, course) => (view === "advising" ? goAdvising() : goClasses(course))}
             onReport={(err, ts) => openFeedback("error", ts, err)} model={model?.id}
             onFixA11y={fixA11y} queued={state.queued} onUnqueue={unqueue} />
@@ -834,8 +957,7 @@ export function App() {
             clearEditorText={() => local((s) => ({ ...s, editorText: undefined }))}
             canUndo={undoSteps > 0} onUndo={() => send("/undo")}
             below={<AgentMenu model={model} busy={state.busy} onPick={pickModel} state={parseState(state.status.catchat)} onCommand={send}
-              thinking={thinking} onThinking={setThinkingLevel} />}
-            onCycleThinking={thinking.levels.length > 1 ? cycleThinking : undefined} />
+              thinking={thinking} onThinking={setThinkingLevel} />} />
         </div>
         {side.tabs.length > 0 && (
           <SidePanel side={side} width={sideWidth} setWidth={setSideWidth} onActivate={(id) => setSide((st) => ({ ...st, active: id }))}
@@ -855,7 +977,7 @@ export function App() {
       {picking && <FolderPicker onCancel={() => setPicking(false)} onPick={async (p) => { setPicking(false); const err = await openProject(p); if (err) local((st) => notice(st, "error", err as string)); }} />}
 
       {state.dialogs[0] && (
-        <Dialog req={state.dialogs[0]} onAnswer={(resp) => { api.respond(resp); local((s) => closeDialog(s, state.dialogs[0].id)); }} />
+        <Dialog key={state.dialogs[0].id} req={state.dialogs[0]} onAnswer={(resp) => { api.respond(resp); local((s) => closeDialog(s, state.dialogs[0].id)); }} />
       )}
 
       {log && (state.items.at(-1) as { text?: string } | undefined)?.text?.startsWith("The agent stopped") && <pre className="log">{log}</pre>}
@@ -1011,8 +1133,9 @@ interface FileTreeProps {
   onSelect: (p: string) => void; onOpen: (p: string) => void; onAdd: (p: string) => void; onTrash: (p: string) => unknown;
   onDiff: (p: string) => void; onRefresh: () => void; onCollapse: () => void; onEscape: () => void; onPin: (p: string) => void;
   onPreview: (p: string) => unknown; onMove: (from: string, toDir: string) => unknown; onImport: (paths: string[], toDir: string) => unknown;
+  onError: (message: string) => unknown;
 }
-function FileTree({ tree, selected, onSelect, onOpen, onAdd, onTrash, onDiff, onRefresh, onCollapse, onEscape, onPin, onPreview, onMove, onImport, reveal }: FileTreeProps) {
+function FileTree({ tree, selected, onSelect, onOpen, onAdd, onTrash, onDiff, onRefresh, onCollapse, onEscape, onPin, onPreview, onMove, onImport, onError, reveal }: FileTreeProps) {
   const [changedOnly, setChangedOnly] = useState(false);
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(() => new Set<string>());
@@ -1024,18 +1147,25 @@ function FileTree({ tree, selected, onSelect, onOpen, onAdd, onTrash, onDiff, on
     .filter((p) => !changedOnly || mark(p))
     .filter((p) => words.every((w) => p.toLowerCase().includes(w)));
   const expandAll = changedOnly || words.length > 0;
-  // The right-click menu (native, from main.ts).
+  // The right-click menu (native, from main.ts). Shift+F10 and the Menu key open it too (at: the row, in CSS pixels).
   const actions = useContext(FileActions);
-  const menu = async (e: React.MouseEvent, p: string, folder: boolean) => {
-    e.preventDefault();
+  // A menu key also makes a contextmenu event on some systems. The time of the key, so the menu does not open twice.
+  const keyMenuAt = useRef(0);
+  const fromKey = () => Date.now() - keyMenuAt.current < 500;
+  const menu = async (p: string, folder: boolean, at?: { x: number; y: number }) => {
     if (!folder) onSelect(p);
     const m = mark(p);
     const isText = !/\.(xlsx?|docx?|pptx?|pdf|png|jpe?g|gif|webp|ico|zip|gz)$/i.test(p);
     const canAudit = folder || /\.(pdf|docx|html?)$/i.test(p);
     const hasChanges = Object.keys(tree.status ?? {}).length > 0;
-    const picked = await api.fileMenu(p, { folder, git: !!tree.git, hasChanges, canAudit: canAudit && p !== "", canDiff: !folder && isText && (m === "M" || m === "R"), canRollback: !folder && !!m, canLaunch: !folder && !!actions?.canLaunch(p) });
+    const picked = await api.fileMenu(p, { folder, git: !!tree.git, hasChanges, canAudit: canAudit && p !== "", canDiff: !folder && isText && (m === "M" || m === "R"), canRollback: !folder && !!m, canLaunch: !folder && !!actions?.canLaunch(p), ...at });
     if (picked === "add") onAdd(p);
     if (picked === "trash") onTrash(p);
+    if (picked === "move") {
+      const r = await api.pickMoveFolder(p);
+      if (r.error) onError(r.error);
+      else if (r.dir !== undefined) onMove(p, r.dir);
+    }
     if (picked === "git-init") initGit();
     if (picked === "commit") setCommitting(true);
     if (picked === "diff") onDiff(p);
@@ -1115,47 +1245,94 @@ function FileTree({ tree, selected, onSelect, onOpen, onAdd, onTrash, onDiff, on
     else if (e.key === "Enter" && path) onOpen(path);
     else if (e.key === "Escape") onEscape();
     else if (e.key === "Delete" || e.key === "Backspace") onTrash((dir ?? path)!.replace(/\/$/, ""));
+    else if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) {
+      keyMenuAt.current = Date.now();
+      const r = rows[i].getBoundingClientRect();
+      menu(dir ? dir.slice(0, -1) : path!, !!dir, { x: Math.round(r.left + 24), y: Math.round(r.bottom) });
+    }
     else return;
     e.preventDefault();
   };
+  // Roving tabindex: one row is in the Tab order (the last focused row, else the selected file, else the first row).
+  const [focusKey, setFocusKey] = useState<string | undefined>(undefined);
+  const shownKeys: string[] = [];
+  const walk = (node: TreeNode, prefix: string) => {
+    for (const name of [...node.dirs.keys()].sort()) {
+      const dir = `${prefix}${name}/`;
+      shownKeys.push(dir);
+      if (expandAll || open.has(dir)) walk(node.dirs.get(name)!, dir);
+    }
+    for (const p of [...node.files].sort()) shownKeys.push(p);
+  };
 
-  const renderNode = (node: TreeNode, prefix: string, depth: number) => (
-    <>
-      {[...node.dirs.keys()].sort().map((name) => {
-        const dir = `${prefix}${name}/`;
-        const isOpen = expandAll || open.has(dir);
-        return (
-          <div key={dir}>
-            <button className={`tree-row dir ${dropDir === dir.slice(0, -1) ? "drop" : ""}`} data-dir={dir} style={{ paddingLeft: `${0.4 + depth * 1.1}rem` }} onClick={() => toggle(dir)}
-              onContextMenu={(e) => menu(e, dir.slice(0, -1), true)} {...dragProps(dir.slice(0, -1))} {...dropProps(dir.slice(0, -1))}>
-              <span className="tree-caret">{isOpen ? "▾" : "▸"}</span>
-              <FolderIcon open={isOpen} />
-              <span className={`tree-name ${hasChange(dir) ? "git-M" : ""}`}>{name}</span>
-            </button>
-            {isOpen && renderNode(node.dirs.get(name)!, dir, depth + 1)}
-          </div>
-        );
-      })}
-      {node.files.sort().map((p) => {
-        const m = mark(p);
-        return (
-          <button key={p} data-path={p} className={`tree-row ${p === selected ? "current" : ""} ${p === flash ? "flash" : ""}`} style={{ paddingLeft: `${1.4 + depth * 1.1}rem` }}
-            title={`${p}\nDouble-click to open the file in CatChat Desktop. Drag it into the chat to add it to the chat.`}
-            draggable onDragStart={(e) => { e.dataTransfer.setData("text/x-catchat-path", p); e.dataTransfer.setData(TREE_MOVE_TYPE, p); e.dataTransfer.effectAllowed = "copyMove"; }}
-            {...dropProps(prefix.replace(/\/$/, ""))}
-            onClick={() => onSelect(p)} onDoubleClick={() => onOpen(p)} onContextMenu={(e) => menu(e, p, false)}>
-            <FileIcon name={p.slice(prefix.length)} />
-            <span className={`tree-name ${m ? gitClass(m) : ""}`} title={m ? STATUS_NAMES[m] ?? m : undefined}>{p.slice(prefix.length)}</span>
-          </button>
-        );
-      })}
-    </>
+  walk(root, "");
+  const tabKey = focusKey && shownKeys.includes(focusKey) ? focusKey : selected && shownKeys.includes(selected) ? selected : shownKeys[0];
+  const onRowMenu = (e: React.MouseEvent, p: string, folder: boolean) => {
+    e.preventDefault();
+    if (!fromKey()) menu(p, folder);
+  };
+  // The "..." on the hovered or focused row (M15): the same menu, under the dots. Not a separate button (the row is a
+  // button). The keyboard uses Shift+F10 or the Menu key (aria-keyshortcuts on the row).
+  const moreDots = (p: string, folder: boolean) => (
+    <span className="tree-more" aria-hidden="true" title="More actions (Shift+F10)"
+      onClick={(e) => { e.stopPropagation(); e.preventDefault(); const r = e.currentTarget.getBoundingClientRect(); menu(p, folder, { x: Math.round(r.left), y: Math.round(r.bottom) }); }}
+      onDoubleClick={(e) => e.stopPropagation()}>
+      <svg viewBox="0 0 20 20"><circle cx="4.5" cy="10" r="1.6" /><circle cx="10" cy="10" r="1.6" /><circle cx="15.5" cy="10" r="1.6" /></svg>
+    </span>
   );
+
+  // The rows are tree items (role="treeitem") with a level and a position, so a screen reader knows the tree.
+  // The git status is a letter after the name (M, A, D, R, U) and words for the screen reader, not only a color.
+  const renderNode = (node: TreeNode, prefix: string, depth: number) => {
+    const dirNames = [...node.dirs.keys()].sort();
+    const files = [...node.files].sort();
+    const size = dirNames.length + files.length;
+    return (
+      <>
+        {dirNames.map((name, i) => {
+          const dir = `${prefix}${name}/`;
+          const isOpen = expandAll || open.has(dir);
+          const changed = hasChange(dir);
+          return (
+            <div key={dir} role="none">
+              <button className={`tree-row dir ${dropDir === dir.slice(0, -1) ? "drop" : ""}`} data-dir={dir} style={{ paddingLeft: `${0.4 + depth * 1.1}rem` }} onClick={() => toggle(dir)}
+                role="treeitem" aria-keyshortcuts="Shift+F10" aria-expanded={isOpen} aria-level={depth + 1} aria-setsize={size} aria-posinset={i + 1} tabIndex={dir === tabKey ? 0 : -1}
+                onContextMenu={(e) => onRowMenu(e, dir.slice(0, -1), true)} {...dragProps(dir.slice(0, -1))} {...dropProps(dir.slice(0, -1))}>
+                <span className="tree-caret" aria-hidden="true">{isOpen ? "▾" : "▸"}</span>
+                <FolderIcon open={isOpen} />
+                <span className={`tree-name ${changed ? "git-M" : ""}`}>{name}</span>
+                {changed && <><span className="tree-status git-M" aria-hidden="true">&bull;</span><span className="sr-only">, has changes</span></>}
+                {moreDots(dir.slice(0, -1), true)}
+              </button>
+              {isOpen && <div role="group">{renderNode(node.dirs.get(name)!, dir, depth + 1)}</div>}
+            </div>
+          );
+        })}
+        {files.map((p, j) => {
+          const m = mark(p);
+          return (
+            <button key={p} data-path={p} className={`tree-row ${p === selected ? "current" : ""} ${p === flash ? "flash" : ""}`} style={{ paddingLeft: `${1.4 + depth * 1.1}rem` }}
+              role="treeitem" aria-keyshortcuts="Shift+F10" aria-selected={p === selected} aria-level={depth + 1} aria-setsize={size} aria-posinset={dirNames.length + j + 1} tabIndex={p === tabKey ? 0 : -1}
+              title={`${p}\nDouble-click to open the file in CatChat Desktop. Drag it into the chat to add it to the chat.`}
+              draggable onDragStart={(e) => { e.dataTransfer.setData("text/x-catchat-path", p); e.dataTransfer.setData(TREE_MOVE_TYPE, p); e.dataTransfer.effectAllowed = "copyMove"; }}
+              {...dropProps(prefix.replace(/\/$/, ""))}
+              onClick={() => onSelect(p)} onDoubleClick={() => onOpen(p)} onContextMenu={(e) => onRowMenu(e, p, false)}>
+              <FileIcon name={p.slice(prefix.length)} />
+              <span className={`tree-name ${m ? gitClass(m) : ""}`} title={m ? STATUS_NAMES[m] ?? m : undefined}>{p.slice(prefix.length)}</span>
+              {m && <><span className={`tree-status ${gitClass(m)}`} aria-hidden="true">{STATUS_LETTERS[m] ?? m}</span><span className="sr-only">, {(STATUS_NAMES[m] ?? m).split(",")[0].toLowerCase()}</span></>}
+              {moreDots(p, false)}
+            </button>
+          );
+        })}
+      </>
+    );
+  };
 
   const emptyText = emptyTreeText(words, changedOnly, tree.emptyDirs);
   return (
-    <aside className="tree" ref={treeRef} style={width ? { width } : undefined}>
+    <aside className="tree" ref={treeRef} style={width ? { width } : undefined} aria-label="Files">
       <div className="tree-resize" role="separator" aria-orientation="vertical" aria-label="Width of the files" tabIndex={0}
+        aria-valuenow={width ?? treeRef.current?.offsetWidth} aria-valuemin={TREE_MIN_WIDTH_PX} aria-valuemax={Math.round(window.innerWidth * 0.5)}
         onMouseDown={dragWidth} onKeyDown={keyWidth} onDoubleClick={resetWidth}
         title="Drag to change the width. Double-click for the default width." />
       <div className="tree-head">
@@ -1174,7 +1351,7 @@ function FileTree({ tree, selected, onSelect, onOpen, onAdd, onTrash, onDiff, on
       </div>
       <div className="tree-search">
         <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5" /><path d="M13 13l4.5 4.5" /></svg>
-        <input type="search" value={query} placeholder="Search files" onChange={(e) => setQuery(e.target.value)}
+        <input type="search" value={query} placeholder="Search files" aria-label="Search files" onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Escape") { if (query) setQuery(""); else onEscape(); }
             if (e.key === "Enter" && paths.length === 1) onOpen(paths[0]);
@@ -1182,7 +1359,9 @@ function FileTree({ tree, selected, onSelect, onOpen, onAdd, onTrash, onDiff, on
           }} />
       </div>
       {/* A right click on the empty part of the tree: the menu of the project folder. */}
-      <div ref={body} className={`tree-body ${dropDir === "" ? "drop" : ""}`} onKeyDown={onTreeKeys} onContextMenu={(e) => { if (!e.defaultPrevented) menu(e, "", true); }} {...dropProps("")}>
+      <div ref={body} className={`tree-body ${dropDir === "" ? "drop" : ""}`} onKeyDown={onTreeKeys} {...dropProps("")}
+        onFocus={(e) => { const k = (e.target as HTMLElement).dataset; if (k.dir ?? k.path) setFocusKey(k.dir ?? k.path); }}
+        onContextMenu={(e) => { if (!e.defaultPrevented) { e.preventDefault(); if (!fromKey()) menu("", true); } }}>
         {paths.length === 0 && (emptyText
           ? <p className="muted small pad">{emptyText}</p>
           : (
@@ -1196,7 +1375,10 @@ function FileTree({ tree, selected, onSelect, onOpen, onAdd, onTrash, onDiff, on
               <p className="small muted">Or ask CatChat Desktop to make something.</p>
             </div>
           ))}
-        {renderNode(root, "", 0)}
+        {shownKeys.length > 0 && (
+          <div role="tree" aria-label="Project files" aria-describedby="tree-keys">{renderNode(root, "", 0)}</div>
+        )}
+        <span id="tree-keys" className="sr-only">Up and Down move. Right opens a folder, Left closes it. Enter opens the file. Shift+F10 opens the menu of the row. Delete moves it to the Trash. Escape goes to the message box.</span>
       </div>
       {creating && <NewFileDialog {...creating} onDone={created} onCancel={() => setCreating(undefined)} />}
       {committing && <CommitDialog count={changedCount} onDone={() => { setCommitting(false); onRefresh(); }} onCancel={() => setCommitting(false)} />}
@@ -1215,16 +1397,18 @@ function CommitDialog({ count, onDone, onCancel }: { count: number; onDone: () =
     setBusy(false);
     if (r.error) setError(r.error); else onDone();
   };
+  const ref = useModal(() => { if (!busy) onCancel(); });
   return (
     <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && !busy && onCancel()}>
-      <div className="window new-file" role="dialog" aria-modal="true" aria-label="Commit all changes">
+      <div className="window new-file" role="dialog" aria-modal="true" aria-label="Commit all changes" ref={ref}>
         <div className="window-title"><img src={logo} alt="" /><span>Commit All Changes</span></div>
         <div className="new-file-body">
           <label htmlFor="commit-msg">A commit saves a version of the {count} changed file{count === 1 ? "" : "s"}. What changed?</label>
           <input id="commit-msg" className="input-field" autoFocus value={message} disabled={busy} placeholder="For example: Add the quiz page"
+            {...fieldError("commit-error", error)}
             onChange={(e) => { setMessage(e.target.value); setError(""); }}
-            onKeyDown={(e) => { if (e.key === "Enter") commit(); if (e.key === "Escape") { e.stopPropagation(); onCancel(); } }} />
-          {error && <p className="error">{error}</p>}
+            onKeyDown={(e) => { if (e.key === "Enter") commit(); }} />
+          <ErrorText id="commit-error" text={error} />
         </div>
         <div className="window-buttons">
           <span className="spacer" />
@@ -1250,19 +1434,21 @@ function NewFileDialog({ kind, dir, onDone, onCancel }: { kind: string; dir: str
     const r = await api.newFile(dir, name, kind);
     if (r.error) setError(r.error); else onDone(r);
   };
+  const ref = useModal(onCancel);
   return (
     <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onCancel()}>
-      <div className="window new-file" role="dialog" aria-modal="true" aria-label={`New ${what}`}>
+      <div className="window new-file" role="dialog" aria-modal="true" aria-label={`New ${what}`} ref={ref}>
         <div className="window-title"><img src={logo} alt="" /><span>New {what}</span></div>
         <div className="new-file-body">
           <label htmlFor="new-file-name">Name{dir ? <> in <bdi>{dir}</bdi></> : ""}</label>
           <div className="new-folder">
             <input id="new-file-name" className="input-field" autoFocus value={name} onChange={(e) => { setName(e.target.value); setError(""); }}
               placeholder={kind === "folder" ? "Folder name" : `File name, for example ${kind === "html" ? "index" : "notes"}`}
-              onKeyDown={(e) => { if (e.key === "Enter") create(); if (e.key === "Escape") { e.stopPropagation(); onCancel(); } }} />
+              {...fieldError("new-file-error", error)}
+              onKeyDown={(e) => { if (e.key === "Enter") create(); }} />
             {NEW_EXT[kind] && <span className="new-ext">{NEW_EXT[kind]}</span>}
           </div>
-          {error && <p className="error">{error}</p>}
+          <ErrorText id="new-file-error" text={error} />
         </div>
         <div className="window-buttons">
           <span className="spacer" />
@@ -1275,6 +1461,8 @@ function NewFileDialog({ kind, dir, onDone, onCancel }: { kind: string; dir: str
 }
 
 const STATUS_NAMES: Record<string, string> = { M: "Modified", A: "Added", D: "Deleted", R: "Renamed", "?": "New file, not in git (untracked)" };
+// The letter after a changed file name in the tree. U: untracked (a new file, not in git).
+const STATUS_LETTERS: Record<string, string> = { M: "M", A: "A", D: "D", R: "R", "?": "U" };
 
 
 // The project screen: a traditional list of recent projects (from the CatChat CLI sessions), and buttons to open one.
@@ -1317,6 +1505,8 @@ function Projects({ onOpen, onCancel }: { onOpen: (path: string) => Promise<Open
     if (e.key === "Enter") open(selected);
   };
   useEffect(() => { document.querySelector<HTMLElement>(".list-row.selected")?.scrollIntoView({ block: "nearest" }); }, [selected]);
+  const selIndex = shown?.findIndex((p) => p.path === selected) ?? -1;
+  const activeId = selIndex >= 0 ? `project-opt-${selIndex}` : undefined;
   return (
     <div className="projects-screen">
       {picking && <FolderPicker onPick={(path) => { setPicking(false); open(path); }} onCancel={() => setPicking(false)} />}
@@ -1329,10 +1519,14 @@ function Projects({ onOpen, onCancel }: { onOpen: (path: string) => Promise<Open
           <p>The agent works in one folder: your project. It can read and change the files in this folder.</p>
           <div><button className="btn" onClick={() => setPicking(true)}>Open a folder...</button></div>
           <div className="list-label">Or open a recent project</div>
+          {/* A combobox: the focus stays in the search field, and aria-activedescendant points to the selected project. */}
           <input className="input-field project-search" type="search" autoFocus placeholder="Search projects by name or location"
+            role="combobox" aria-label="Search recent projects" aria-expanded={true} aria-autocomplete="list" aria-controls="projects-list"
+            aria-activedescendant={activeId}
             value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={onKeys} />
-          <div className="listbox" role="listbox" tabIndex={0} onKeyDown={onKeys}>
-            <div className="list-row list-header">
+          <div className="listbox" role="listbox" id="projects-list" aria-label="Recent projects" tabIndex={0} onKeyDown={onKeys} aria-activedescendant={activeId}>
+            {/* The column names are for the eyes. Each option has the same text. */}
+            <div className="list-row list-header" aria-hidden="true">
               <span className="col-name">Name</span>
               <span className="col-path">Location</span>
               <span className="col-when">Last used</span>
@@ -1341,8 +1535,8 @@ function Projects({ onOpen, onCancel }: { onOpen: (path: string) => Promise<Open
             {projects === undefined && <div className="list-empty">Loading...</div>}
             {projects?.length === 0 && <div className="list-empty">No recent projects. Click "Open a folder..." to start.</div>}
             {projects?.length! > 0 && shown!.length === 0 && <div className="list-empty">No project matches "{query}".</div>}
-            {shown?.map((p) => (
-              <div key={p.path} role="option" aria-selected={p.path === selected} className={`list-row ${p.path === selected ? "selected" : ""}`}
+            {shown?.map((p, i) => (
+              <div key={p.path} id={`project-opt-${i}`} role="option" aria-selected={p.path === selected} className={`list-row ${p.path === selected ? "selected" : ""}`}
                 title={p.path} onClick={() => setSelected(p.path)} onDoubleClick={() => open(p.path)}>
                 <span className="col-name"><FolderIcon open={false} /> {p.name}</span>
                 {/* rtl puts the ellipsis on the left. bdi keeps the path itself in normal order. */}
@@ -1352,7 +1546,7 @@ function Projects({ onOpen, onCancel }: { onOpen: (path: string) => Promise<Open
               </div>
             ))}
           </div>
-          {error && <p className="error">{error}</p>}
+          <ErrorText text={error} />
         </div>
         <div className="window-buttons">
           <span className="spacer" />
@@ -1464,12 +1658,14 @@ function ConversationMenu({ project, busy, tick, onNew, onOpen }: { project: str
   }
   return (
     <span className="menu-wrap conversation-menu" {...keys}>
-      <button className={`btn small conversation-btn ${open ? "pressed" : ""}`} disabled={busy} onClick={async () => { if (!open) await load(); setOpen(!open); }}
+      {/* aria-disabled, not disabled: the button keeps the focus, and a screen reader says the reason (title). */}
+      <button className={`btn small conversation-btn ${open ? "pressed" : ""}`} aria-disabled={busy} onClick={async () => { if (busy) return; if (!open) await load(); setOpen(!open); }}
+        aria-expanded={open} aria-controls={open ? "conversation-menu" : undefined}
         title={busy ? "Wait until the agent is done" : "The conversations in this project"}>
         <ChatIcon /> <span className="split-label">{label}</span> <Caret />
       </button>
       {open && (
-        <div className="menu conversations" tabIndex={-1} onMouseLeave={() => { if (!editing) close(); }}>
+        <div className="menu conversations" id="conversation-menu" tabIndex={-1}>
           <button className="menu-strong menu-icon-row" onClick={() => { close(); onNew(); }}>
             <ChatIcon /> <span className="grow">New Conversation</span> <Shortcut k={MAC ? "Cmd+Ctrl+N" : "Ctrl+Alt+Shift+N"} />
           </button>
@@ -1479,7 +1675,7 @@ function ConversationMenu({ project, busy, tick, onNew, onOpen }: { project: str
           {list.map((s) => (
             <div key={s.path} className={`conv-row ${s.path === current ? "current" : ""}`}>
               {editing === s.path ? (
-                <input className="input-field conv-edit" autoFocus value={draft} onChange={(e) => setDraft(e.target.value)}
+                <input className="input-field conv-edit" autoFocus aria-label="Conversation name" value={draft} onChange={(e) => setDraft(e.target.value)}
                   onBlur={() => rename(s)}
                   onKeyDown={(e) => { if (e.key === "Enter") rename(s); if (e.key === "Escape") { e.stopPropagation(); setEditing(undefined); } }} />
               ) : (
@@ -1490,10 +1686,10 @@ function ConversationMenu({ project, busy, tick, onNew, onOpen }: { project: str
               )}
               {editing !== s.path && (
                 <span className="conv-actions">
-                  <button className="icon-btn" data-tip="Rename" aria-label="Rename" onClick={() => { setDraft(sessionTitle(s)); setEditing(s.path); }}>
+                  <button className="icon-btn" data-tip="Rename" aria-label={`Rename ${sessionTitle(s)}`} onClick={() => { setDraft(sessionTitle(s)); setEditing(s.path); }}>
                     <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 14.5V16h1.5l8.6-8.6-1.5-1.5zM15.3 6.2l-1.5-1.5 1.1-1.1a1 1 0 0 1 1.4 0l.1.1a1 1 0 0 1 0 1.4z" /></svg>
                   </button>
-                  <button className="icon-btn" data-tip="Delete" aria-label="Delete" onClick={() => remove(s)}>
+                  <button className="icon-btn" data-tip="Delete" aria-label={`Delete ${sessionTitle(s)}`} onClick={() => remove(s)}>
                     <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 6h10M8 6V4.5h4V6M6.5 6l.7 9.5h5.6l.7-9.5" /></svg>
                   </button>
                 </span>
@@ -1548,28 +1744,44 @@ function SidePanel({ side, width, setWidth, onActivate, onClose, onOpenWeb, file
     window.addEventListener("mousemove", move);
     window.addEventListener("mouseup", up);
   };
+  // The arrow keys on the left edge: Left makes the panel wider, Right makes it narrower.
+  const maxW = () => window.innerWidth * 0.75;
+  const keyWidth = (e: React.KeyboardEvent) => {
+    const step = e.key === "ArrowLeft" ? 16 : e.key === "ArrowRight" ? -16 : 0;
+    if (!step) return;
+    e.preventDefault();
+    const w = Math.round(Math.max(240, Math.min(maxW(), width + step)));
+    setWidth(w);
+    try { localStorage.setItem("sideWidth", String(w)); } catch { /* No storage. */ }
+  };
   const id = (t: SideTab) => (t.type === "web" ? "web" : `file:${t.path}`);
   const active = side.tabs.find((t) => id(t) === side.active) ?? side.tabs[0];
+  const name = (t: SideTab) => (t.type === "web" ? "Preview" : t.path.split("/").pop());
+  // The ids for aria-controls and aria-labelledby. A path can have any letter, so use the index.
+  const tabId = (i: number) => `side-tab-${i}`;
+  const activeIndex = side.tabs.indexOf(active!);
   return (
-    <aside className="side-panel" style={{ width }}>
-      <div className="side-resize" onMouseDown={drag} title="Drag to change the width" />
-      <div className="side-tabs" role="tablist">
-        {side.tabs.map((t) => (
-          <span key={id(t)} className={`side-tab ${t === active ? "on" : ""}`}>
-            <button role="tab" aria-selected={t === active} onClick={() => onActivate(id(t))} title={t.type === "web" ? t.url ?? "Web preview" : t.path}>
+    <aside className="side-panel" style={{ width }} aria-label="Side panel">
+      <div className="side-resize" onMouseDown={drag} title="Drag to change the width" role="separator" aria-orientation="vertical" aria-label="Width of the side panel"
+        tabIndex={0} onKeyDown={keyWidth} aria-valuenow={Math.round(width)} aria-valuemin={240} aria-valuemax={Math.round(maxW())} />
+      <div className="side-tabs" role="tablist" aria-label="Open files" onKeyDown={tabKeys}>
+        {side.tabs.map((t, i) => (
+          <span key={id(t)} className={`side-tab ${t === active ? "on" : ""}`} role="presentation">
+            <button role="tab" id={tabId(i)} aria-selected={t === active} aria-controls="side-tabpanel" tabIndex={t === active ? 0 : -1}
+              onClick={() => onActivate(id(t))} title={t.type === "web" ? t.url ?? "Web preview" : t.path}>
               {t.type === "web" ? <GlobeIcon /> : <FileIcon name={t.path} />}
               {/* A changed file: the same colors as the tree (green new, blue modified), and a dot. */}
               {(() => {
                 const m = t.type === "file" ? markOf?.(t.path) : undefined;
                 const cls = m ? gitClass(m) : "";
-                return <span className={`side-tab-name ${cls}`} title={m ? STATUS_NAMES[m] ?? "Changed" : undefined}>{t.type === "web" ? "Preview" : t.path.split("/").pop()}{m && <span className="tab-dot" aria-label=" (changed)"> &bull;</span>}</span>;
+                return <span className={`side-tab-name ${cls}`} title={m ? STATUS_NAMES[m] ?? "Changed" : undefined}>{name(t)}{m && <><span className="tab-dot" aria-hidden="true"> &bull;</span><span className="sr-only">, {(STATUS_NAMES[m] ?? "changed").split(",")[0].toLowerCase()}</span></>}</span>;
               })()}
             </button>
-            <button className="side-tab-close" onClick={() => onClose(id(t))} aria-label="Close" title="Close">&times;</button>
+            <button className="side-tab-close" onClick={() => onClose(id(t))} aria-label={`Close ${name(t)}`} title="Close">&times;</button>
           </span>
         ))}
       </div>
-      <div className="side-body">
+      <div className="side-body" id="side-tabpanel" role="tabpanel" aria-labelledby={activeIndex >= 0 ? tabId(activeIndex) : undefined}>
         {active?.type === "file" && <FilePane key={active.path} path={active.path} changesAt={active.changes} tick={fileTick} onReveal={onReveal} onPreview={onOpenWeb} busy={busy} onEdited={onEdited} onEditorFocus={onEditorFocus} />}
         {/* The web preview stays mounted (hidden) when another tab is on, so the page keeps its state. */}
         {side.tabs.some((t) => t.type === "web") && (
@@ -1595,10 +1807,9 @@ function changesSince(diff?: FileDiff) {
 }
 
 // The note for a file that the pane cannot show as text, with the name of the button that opens it.
-function notTextNote(f: FileData, ext: string) {
+function notTextNote(f: FileData) {
   const reason = f.big ? "This file is too large to show." : "This file is not text.";
-  const button = OPEN_IN[ext] ? `"Open in ${OPEN_IN[ext]}"` : "\"Open\"";
-  return <p className="muted pad">{reason} Click {button}.</p>;
+  return <p className="muted pad">{reason} Choose “Show in Folder” to find it.</p>;
 }
 
 // The note above the changes. A diff that the editor cannot show inline gets a Roll back button.
@@ -1659,12 +1870,12 @@ function FilePane({ path, changesAt, tick, onReveal, onPreview, busy, onEdited, 
             title={`Show the changes ${since}`}>Changes</button>
         )}
         <button className="btn small" onClick={() => onReveal(path)}>Show In Project</button>
-        <FileButtons path={path} except={["view", "diff"]} primaryOpen />
+        <FileButtons path={path} except={["view", "diff"]} />
       </div>
       {f?.error && <p className="error pad">{f.error}</p>}
       {f?.image && <div className="pane-image"><img src={f.image} alt={path} /></div>}
       {f?.sheets && <ExcelGrid sheets={f.sheets} />}
-      {(f?.binary || f?.big) && notTextNote(f, ext)}
+      {(f?.binary || f?.big) && notTextNote(f)}
       {showDiff && changed && diffNote({ diff, since, original, rollBack })}
       {editable && <TextEditor path={path} text={f!.text} busy={busy} onSaved={onEdited} onFocusInfo={onEditorFocus} original={original} />}
       {!editable && f?.text !== undefined && (
@@ -1713,14 +1924,16 @@ function ExcelGrid({ sheets }: { sheets: Sheet[] }) {
   const uncalculated = sheet.cells.some((r) => r.some((c) => c?.f && c.v === ""));
   return (
     <div className="xl">
-      <div className={`xl-readonly ${note ? "show" : ""}`} role="status" aria-live="polite">{note ? <>Read-only view. To edit, click &quot;Open in Excel&quot;.</> : ""}</div>
+      <div className={`xl-readonly ${note ? "show" : ""}`} role="status" aria-live="polite">{note ? <>Read-only view. Choose “Show in Folder” to find the spreadsheet.</> : ""}</div>
       {sheets.length > 1 && (
-        <div className="xl-tabs" role="tablist">
-          {sheets.map((s, i) => <button key={s.name} role="tab" aria-selected={i === tab} className={i === tab ? "on" : ""} onClick={() => setTab(i)}>{s.name}</button>)}
+        <div className="xl-tabs" role="tablist" aria-label="Sheets" onKeyDown={tabKeys}>
+          {sheets.map((s, i) => <button key={s.name} id={`xl-tab-${i}`} role="tab" aria-selected={i === tab} aria-controls="xl-sheet" tabIndex={i === tab ? 0 : -1} className={i === tab ? "on" : ""} onClick={() => setTab(i)}>{s.name}</button>)}
         </div>
       )}
       {uncalculated && <p className="xl-note">Gray cells are formulas with no result yet. Excel calculates them when you open the file.</p>}
-      <div className="xl-scroll" tabIndex={0} ref={scroll}>
+      {/* With sheet tabs: the tab panel of the sheet. With one sheet: a region with the sheet name. */}
+      <div className="xl-scroll" tabIndex={0} ref={scroll} id="xl-sheet"
+        {...(sheets.length > 1 ? { role: "tabpanel", "aria-labelledby": `xl-tab-${Math.min(tab, sheets.length - 1)}` } : { role: "region", "aria-label": `Sheet ${sheet.name}` })}>
         <table className="xl-grid">
           <thead><tr><th className="xl-corner" />{Array.from({ length: cols }, (_, i) => <th key={i} scope="col">{colName(i)}</th>)}</tr></thead>
           <tbody>
@@ -1756,14 +1969,13 @@ function previewUrl(input: string) {
   return t;
 }
 
-// The project path of a file:// URL in the preview, or undefined (a server page or a file outside the project).
-function projectFileOf(url?: string) {
-  if (!url?.startsWith("file:") || !PROJECT) return undefined;
-  let p: string;
-  try { p = decodeURIComponent(new URL(url).pathname); } catch { return undefined; }
-  if (/^\/[A-Za-z]:\//.test(p)) p = p.slice(1); // Windows: /C:/x -> C:/x
-  const root = PROJECT.replace(/\\/g, "/").replace(/\/$/, "");
-  return p.startsWith(`${root}/`) ? p.slice(root.length + 1) : undefined;
+// Static previews use an isolated session issued by the main process.
+function staticPreview(url?: string) {
+  if (!url?.startsWith("catchat-preview://")) return undefined;
+  try {
+    const parsed = new URL(url);
+    return { partition: `catchat-preview-${parsed.hostname}`, path: decodeURIComponent(parsed.pathname.slice(1)) };
+  } catch { return undefined; }
 }
 
 // The web preview: an embedded browser for a local server or a project HTML file. It reloads after each agent turn.
@@ -1774,7 +1986,9 @@ function WebPane({ hidden, tab, reloadTick, webApp, onOpen, onStartServer }: {
   const [address, setAddress] = useState(tab?.url ?? "");
   const [failed, setFailed] = useState<string | undefined>(undefined);
   const url = tab?.url;
-  useEffect(() => { setAddress(url ?? ""); setFailed(undefined); }, [url, tab?.at]);
+  const staticPage = staticPreview(url);
+  const partition = staticPage?.partition ?? "persist:catchat-preview";
+  useEffect(() => { setAddress(staticPage?.path ?? url ?? ""); setFailed(undefined); }, [url, tab?.at]);
   // The webview methods throw until the webview gives "dom-ready" (for example a reload just after Launch).
   // So call them only after dom-ready. A new url makes a new page, so it is not ready again.
   const ready = useRef(false);
@@ -1786,7 +2000,7 @@ function WebPane({ hidden, tab, reloadTick, webApp, onOpen, onStartServer }: {
     if (!v) return;
     const onReady = () => { ready.current = true; };
     v.addEventListener("dom-ready", onReady);
-    const nav = (e: DidNavigate) => { setAddress(e.url); setFailed(undefined); };
+    const nav = (e: DidNavigate) => { setAddress(staticPreview(e.url)?.path ?? e.url); setFailed(undefined); };
     const fail = (e: DidFailLoad) => { if (e.errorCode !== -3 && e.isMainFrame !== false) setFailed(e.errorDescription || "The page did not load."); };
     // The webview events are not in the DOM types, so the listeners are cast to EventListener.
     v.addEventListener("did-navigate", nav as EventListener);
@@ -1798,7 +2012,7 @@ function WebPane({ hidden, tab, reloadTick, webApp, onOpen, onStartServer }: {
   async function go(input: string) {
     let u = previewUrl(input);
     if (/^https?:/i.test(u) && !isLocalUrl(u)) return setFailed("The preview shows only this project: a local server (localhost) or a project file. Open other sites in the browser.");
-    if (!/^(https?|file):/i.test(u)) u = await api.fileUrl(u);
+    if (!isLocalUrl(u)) u = await api.fileUrl(u);
     if (u) onOpen(u); else setFailed(`There is no file ${input} in the project.`);
   }
   const server = webApp?.server;
@@ -1808,15 +2022,15 @@ function WebPane({ hidden, tab, reloadTick, webApp, onOpen, onStartServer }: {
         <button className="icon-btn" onClick={() => call("goBack")} aria-label="Back" title="Back">&larr;</button>
         <button className="icon-btn" onClick={() => call("goForward")} aria-label="Forward" title="Forward">&rarr;</button>
         <button className="icon-btn" onClick={() => { setFailed(undefined); call("reload"); }} aria-label="Reload" title="Reload">&#x21bb;</button>
-        <input className="input-field pane-address" value={address} placeholder={webApp?.server ? `localhost:${webApp.server.port}` : webApp?.pages?.[0] ?? "A project file"} spellCheck={false}
+        <input className="input-field pane-address" aria-label="Page address" value={address} placeholder={webApp?.server ? `localhost:${webApp.server.port}` : webApp?.pages?.[0] ?? "A project file"} spellCheck={false}
           onChange={(e) => setAddress(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") go(address); }} />
-        <FileButtons path={projectFileOf(url)} except={["launch"]} />
+        <FileButtons path={staticPage?.path} except={["launch"]} />
         {url && <button className="btn small" onClick={() => call("openDevTools")} title="Developer tools for the page">Tools</button>}
         {url && /^https?:/.test(url) && <button className="btn small" onClick={() => api.openExternal(address || url)} title="Open in the browser">Browser</button>}
       </div>
       {url ? (
         <div className="web-frame">
-          <webview ref={view} src={url} partition="persist:catchat-preview" />
+          <webview key={partition} ref={view} src={url} partition={partition} />
           {failed && (
             <div className="web-failed">
               <strong>The page did not load.</strong>
@@ -1847,9 +2061,9 @@ function WebPane({ hidden, tab, reloadTick, webApp, onOpen, onStartServer }: {
 }
 
 // The small button that opens a recent item in a new window.
-function NewWindowButton({ onClick }: { onClick: () => void }) {
+function NewWindowButton({ onClick, name }: { onClick: () => void; name?: string }) {
   return (
-    <button className="icon-btn new-window-btn" onClick={onClick} aria-label="Open in a new window" data-tip="Open in a new window">
+    <button className="icon-btn new-window-btn" onClick={onClick} aria-label={name ? `Open ${name} in a new window` : "Open in a new window"} data-tip="Open in a new window">
       <WindowIcon />
     </button>
   );
@@ -1941,14 +2155,15 @@ function ClassesPanel({ kind, busy, onAsk, onClass, onOpenProject, onLink, tick 
 }) {
   const [data, setData] = useState<ClassData | undefined>(undefined);
   useEffect(() => { api.classInfo().then(setData); }, [kind, tick]);
-  if (!data) return <aside className="tree advising-tasks" />;
+  if (!data) return <aside className="tree advising-tasks" aria-label="Classes" />;
   const me = data.classes.find((c) => c.code === data.code);
   const tasks = kind === "class" ? CLASS_TASKS : CLASSES_TASKS;
   return (
-    <aside className="tree advising-tasks classes-panel">
+    <aside className="tree advising-tasks classes-panel" aria-label="Classes">
+      <BusyNote id="classes-busy" busy={busy} text="Wait until the agent is done." />
       {kind === "class" && me ? (
         <div className="class-card current">
-          <button className="link-btn" onClick={() => onClass()} disabled={busy}>&larr; All classes</button>
+          <button className="link-btn" onClick={() => { if (!busy) onClass(); }} {...busyProps(busy, "classes-busy")}>&larr; All classes</button>
           <div className="class-code">{me.code}</div>
           <div className="class-title">{me.title}</div>
           <div className="class-meta">{me.instructor}<br />{me.meets} {"\u00b7"} {me.room}</div>
@@ -1959,7 +2174,7 @@ function ClassesPanel({ kind, busy, onAsk, onClass, onOpenProject, onLink, tick 
           <div className="tree-head"><span className="small muted">My classes {"\u00b7"} {data.term.name}</span></div>
           <div className="class-list">
             {data.classes.map((c) => (
-              <button key={c.code} className="class-card" disabled={busy} onClick={() => onClass(c.code)} title={`Open the ${c.code} chat`}>
+              <button key={c.code} className="class-card" {...busyProps(busy, "classes-busy")} onClick={() => { if (!busy) onClass(c.code); }} title={`Open the ${c.code} chat`}>
                 <span className="class-row"><span className="class-code">{c.code}</span><span className="class-letter">{c.letter}</span></span>
                 <span className="class-title">{c.title}</span>
                 {c.next && <span className={`class-next ${c.next.in_days < 0 ? "late" : c.next.in_days <= 2 ? "soon" : ""}`}>{c.next.name} {"\u00b7"} {dueText(c.next.in_days)}</span>}
@@ -1971,7 +2186,7 @@ function ClassesPanel({ kind, busy, onAsk, onClass, onOpenProject, onLink, tick 
       <div className="tree-head"><span className="small muted">Tasks</span></div>
       <div className="tree-body">
         {tasks.map(([title, q]) => (
-          <button key={title} className="advising-task" disabled={busy} onClick={() => onAsk(q)} title={busy ? "Wait until the agent is done" : q}>
+          <button key={title} className="advising-task" {...busyProps(busy, "classes-busy")} onClick={() => { if (!busy) onAsk(q); }} title={q}>
             <strong>{title}</strong>
             <span>{q}</span>
           </button>
@@ -2042,14 +2257,22 @@ const ADVISING_EXAMPLES = [
   ["Send my plan", "Send my plan for next semester to my advisor for approval."],
 ];
 
+// A button that waits for the agent: aria-disabled (not disabled), so it keeps the focus, and the visible reason
+// (BusyNote) is its description for a screen reader.
+const busyProps = (busy: boolean, noteId: string) => ({ "aria-disabled": busy, "aria-describedby": busy ? noteId : undefined });
+function BusyNote({ id, busy, text }: { id: string; busy: boolean; text: string }) {
+  return busy ? <p id={id} className="busy-note">{text}</p> : null;
+}
+
 // The left panel of the advising view: the advising tasks. A click sends the task. It is always there.
 function AdvisingTasks({ busy, onAsk }: { busy: boolean; onAsk: (q: string) => unknown }) {
   return (
-    <aside className="tree advising-tasks">
+    <aside className="tree advising-tasks" aria-label="Advising tasks">
       <div className="tree-head"><span className="small muted">Advising tasks</span></div>
+      <BusyNote id="advising-busy" busy={busy} text="Wait until the advisor is done." />
       <div className="tree-body">
         {ADVISING_EXAMPLES.map(([title, q]) => (
-          <button key={title} className="advising-task" disabled={busy} onClick={() => onAsk(q)} title={busy ? "Wait until the advisor is done" : q}>
+          <button key={title} className="advising-task" {...busyProps(busy, "advising-busy")} onClick={() => { if (!busy) onAsk(q); }} title={q}>
             <strong>{title}</strong>
             <span>{q}</span>
           </button>
@@ -2133,12 +2356,13 @@ function SessionMenu({ info, name, busy, onNewChat, onNewProject, onNewChatHere,
   );
   return (
     <span className="menu-wrap session-menu" {...keys}>
-      <button className={`btn session-btn kind-${kind} ${open ? "pressed" : ""}`} onClick={toggle} disabled={busy}
+      <button className={`btn session-btn kind-${kind} ${open ? "pressed" : ""}`} onClick={() => { if (!busy) toggle(); }} aria-disabled={busy}
+        aria-expanded={open} aria-controls={open ? "session-menu" : undefined}
         title={busy ? "Wait until the agent is done" : info.project}>
         <KindIcon kind={kind} open /> <span className="split-label">{label}</span> <Caret />
       </button>
       {open && (
-        <div className="menu session" tabIndex={-1} onMouseLeave={close}>
+        <div className="menu session" id="session-menu" tabIndex={-1}>
           <div className="session-col">
             {item(<ChatIcon />, "New Chat", "Cmd+N", onNewChat, "menu-strong")}
             {item(<FolderIcon open={false} />, "New Project...", "Cmd+Shift+N", onNewProject, "menu-strong")}
@@ -2155,7 +2379,7 @@ function SessionMenu({ info, name, busy, onNewChat, onNewProject, onNewChatHere,
                 <HistoryRow icon={s.kind} title={sessionTitle(s)} sub={sessionSub(s)}
                   current={s.cwd === info.project} hint={`${s.kind === "project" ? s.cwd : "Chat"}\n${MAC ? "\u2318" : "Ctrl+"}click: open in a new window`}
                   onClick={(e) => { close(); if (e.metaKey || e.ctrlKey) api.openInWindow(s.cwd, s.path); else onOpen(s); }} />
-                <NewWindowButton onClick={() => { close(); api.openInWindow(s.cwd, s.path); }} />
+                <NewWindowButton name={sessionTitle(s)} onClick={() => { close(); api.openInWindow(s.cwd, s.path); }} />
               </div>
             ))}
             <div className="menu-sep" />
@@ -2205,9 +2429,10 @@ function SettingsWindow({ onClose }: { onClose: () => void }) {
         onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLElement).blur(); }} />
     </label>
   );
+  const ref = useModal(onClose);
   return (
-    <div className="overlay" onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); onClose(); } }}>
-      <div className="window settings-window" role="dialog" aria-modal="true" aria-label="Settings">
+    <div className="overlay">
+      <div className="window settings-window" role="dialog" aria-modal="true" aria-label="Settings" ref={ref}>
         <div className="window-title"><img src={logo} alt="" /><span>Settings</span></div>
         {s === undefined ? <div className="list-empty">Loading...</div> : (
           <div className="settings-grid">
@@ -2265,28 +2490,49 @@ function HistoryWindow({ info, onClose, onOpen, onDeleted }: { info: AppInfo; on
   useEffect(() => setSel(0), [query, type]);
   useEffect(() => { document.querySelector<HTMLElement>(".history-list .history-row.selected")?.scrollIntoView({ block: "nearest" }); }, [sel]);
   const openNew = (s: Session) => { onClose(); api.openInWindow(s.cwd, s.path); };
+  // The keys of the search field. Up and Down select a row. The focus stays in the field, so the screen reader
+  // hears the selected row from the live region.
+  const select = (i: number) => {
+    const j = Math.max(0, Math.min(shown.length - 1, i));
+    setSel(j);
+    const s = shown[j];
+    if (s) announce(`${sessionTitle(s)}, ${sessionSub(s)}${s.exists ? "" : ", folder does not exist"}, ${j + 1} of ${shown.length}`);
+  };
   const onKey = (e: React.KeyboardEvent) => {
     if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && shown[sel]?.exists) { e.preventDefault(); return openNew(shown[sel]); }
-    if (e.key === "Escape") { e.preventDefault(); onClose(); }
-    else if (e.key === "ArrowDown") { e.preventDefault(); setSel((i) => Math.min(shown.length - 1, i + 1)); }
-    else if (e.key === "ArrowUp") { e.preventDefault(); setSel((i) => Math.max(0, i - 1)); }
+    if (e.key === "ArrowDown") { e.preventDefault(); select(sel + 1); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); select(sel - 1); }
     else if (e.key === "Enter" && shown[sel]?.exists) { e.preventDefault(); onOpen(shown[sel]); }
+  };
+  // The type filter: a radio group. Left and Right move and select. Only the checked radio is in the Tab order.
+  const typeKeys = (e: React.KeyboardEvent) => {
+    const i = TYPES.findIndex(([k]) => k === type);
+    const j = e.key === "ArrowRight" || e.key === "ArrowDown" ? i + 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? i - 1 : -99;
+    if (j === -99) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const k = TYPES[(j + TYPES.length) % TYPES.length][0];
+    setType(k);
+    e.currentTarget.querySelector<HTMLElement>(`[data-type="${k}"]`)?.focus();
   };
   // Classes and Advising are only in the demo (--demo-mode).
   const TYPES = [["all", "All"], ["chat", "Chats"], ["project", "Projects"], ...(info.demo ? [["class", "Classes"], ["advising", "Advising"]] : [])];
+  const ref = useModal(onClose);
   return (
-    <div className="overlay" onKeyDown={onKey}>
-      <div className="window history-window" role="dialog" aria-modal="true" aria-label="History">
+    <div className="overlay">
+      <div className="window history-window" role="dialog" aria-modal="true" aria-label="History" ref={ref}>
         <div className="window-title"><img src={logo} alt="" /><span>History</span></div>
         <div className="history-tools">
-          <input className="input-field" type="search" autoFocus placeholder="Search chats and projects" value={query} onChange={(e) => setQuery(e.target.value)} />
-          <div className="segmented" role="radiogroup" aria-label="Type">
+          <input className="input-field" type="search" autoFocus placeholder="Search chats and projects" aria-label="Search chats and projects"
+            aria-describedby="history-keys" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={onKey} />
+          <span id="history-keys" className="sr-only">Up and Down select a chat or a project. Enter opens it.</span>
+          <div className="segmented" role="radiogroup" aria-label="Type" onKeyDown={typeKeys}>
             {TYPES.map(([k, t]) => (
-              <button key={k} role="radio" aria-checked={type === k} className={type === k ? "on" : ""} onClick={() => setType(k)}>{t}</button>
+              <button key={k} data-type={k} role="radio" aria-checked={type === k} tabIndex={type === k ? 0 : -1} className={type === k ? "on" : ""} onClick={() => setType(k)}>{t}</button>
             ))}
           </div>
         </div>
-        <div className="history-list">
+        <div className="history-list" role="region" aria-label="Chats and projects">
           {sessions === undefined && <div className="list-empty">Loading...</div>}
           {sessions && shown.length === 0 && <div className="list-empty">Nothing matches.</div>}
           {shown.map((s, i) => {
@@ -2295,14 +2541,14 @@ function HistoryWindow({ info, onClose, onOpen, onDeleted }: { info: AppInfo; on
             return (
               <div key={s.path} className="row-with-action">
                 {head && <div className="menu-head">{day}</div>}
-                <button className="icon-btn history-delete" data-tip="Delete" aria-label="Delete" onClick={async () => {
+                <button className="icon-btn history-delete" data-tip="Delete" aria-label={`Delete ${sessionTitle(s)}`} onClick={async () => {
                   const r = await api.deleteSession(s.path);
                   setErr(r.error ?? "");
                   if (r.ok) { setSessions(await api.listSessions()); onDeleted(s.path); }
                 }}>
                   <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 6h12M8 6V4.5h4V6M6 6l.8 10h6.4L14 6" /></svg>
                 </button>
-                {s.exists && <NewWindowButton onClick={() => openNew(s)} />}
+                {s.exists && <NewWindowButton name={sessionTitle(s)} onClick={() => openNew(s)} />}
                 <button className={`history-row ${i === sel ? "selected" : ""} ${s.cwd === info.project ? "current" : ""}`} disabled={!s.exists}
                   title={s.exists ? s.cwd : `${s.cwd} does not exist now`} onMouseEnter={() => setSel(i)} onClick={() => onOpen(s)}>
                   <span className={`history-icon is-${s.kind}`}><KindIcon kind={s.kind} open={false} /></span>
@@ -2316,7 +2562,7 @@ function HistoryWindow({ info, onClose, onOpen, onDeleted }: { info: AppInfo; on
           })}
         </div>
         <div className="window-buttons">
-          <span className="picker-target">{err ? <span className="error">{err}</span> : sessions ? `${shown.length} of ${sessions.length}` : ""}</span>
+          <span className="picker-target">{err ? <span className="error" role="alert">{err}</span> : sessions ? `${shown.length} of ${sessions.length}` : ""}</span>
           <span className="spacer" />
           <button className="btn" onClick={onClose}>Close</button>
           <button className="btn" disabled={!shown[sel]?.exists} onClick={() => openNew(shown[sel])} title={`${MAC ? "\u2318" : "Ctrl+"}Enter`}>Open in New Window</button>
@@ -2344,25 +2590,27 @@ function LinkProject({ code, onPick, onCancel }: { code?: string; onPick: (path:
     .sort((a, b) => Number(!!match(b)) - Number(!!match(a)));
   useEffect(() => setSel(0), [query]);
   useEffect(() => { document.querySelector<HTMLElement>(".link-list .list-row.selected")?.scrollIntoView({ block: "nearest" }); }, [sel]);
+  const ref = useModal(onCancel, !browsing);
   if (browsing) return <FolderPicker title={`Select A Folder For ${code}`} action="Link Project" createLabel="Create and Link" onCancel={() => setBrowsing(false)} onPick={onPick} />;
   const onKey = (e: React.KeyboardEvent) => {
-    if (e.key === "Escape") { e.preventDefault(); onCancel(); }
-    else if (e.key === "ArrowDown") { e.preventDefault(); setSel((i) => Math.min(shown.length - 1, i + 1)); }
+    if (e.key === "ArrowDown") { e.preventDefault(); setSel((i) => Math.min(shown.length - 1, i + 1)); }
     else if (e.key === "ArrowUp") { e.preventDefault(); setSel((i) => Math.max(0, i - 1)); }
     else if (e.key === "Enter" && shown[sel]) { e.preventDefault(); onPick(shown[sel].path); }
   };
   return (
-    <div className="overlay" onKeyDown={onKey}>
-      <div className="window history-window link-window" role="dialog" aria-modal="true" aria-label={`Link a project to ${code}`}>
+    <div className="overlay">
+      <div className="window history-window link-window" role="dialog" aria-modal="true" aria-label={`Link a project to ${code}`} ref={ref}>
         <div className="window-title"><img src={logo} alt="" /><span>Link a Project to {code}</span></div>
         <div className="history-tools">
-          <input className="input-field" type="search" autoFocus placeholder="Search your projects by name or location" value={query} onChange={(e) => setQuery(e.target.value)} />
+          <input className="input-field" type="search" autoFocus placeholder="Search your projects by name or location" value={query} onChange={(e) => setQuery(e.target.value)}
+            role="combobox" aria-label="Search your projects" aria-expanded={true} aria-autocomplete="list" aria-controls="link-list"
+            aria-activedescendant={shown[sel] ? `link-opt-${sel}` : undefined} onKeyDown={onKey} />
         </div>
-        <div className="history-list link-list">
+        <div className="history-list link-list" role="listbox" id="link-list" aria-label="Your projects">
           {projects === undefined && <div className="list-empty">Loading...</div>}
           {projects && shown.length === 0 && <div className="list-empty">{projects.length ? "No project matches." : "No projects yet. Click \"Browse...\" to pick a folder."}</div>}
           {shown.map((p, i) => (
-            <div key={p.path} className={`list-row ${i === sel ? "selected" : ""}`} title={p.path} onMouseEnter={() => setSel(i)} onClick={() => setSel(i)} onDoubleClick={() => onPick(p.path)}>
+            <div key={p.path} id={`link-opt-${i}`} role="option" aria-selected={i === sel} className={`list-row ${i === sel ? "selected" : ""}`} title={p.path} onMouseEnter={() => setSel(i)} onClick={() => setSel(i)} onDoubleClick={() => onPick(p.path)}>
               <span className="col-name"><FolderIcon open={false} /> {p.name}{match(p) && <span className="match-badge">{code}</span>}</span>
               <span className="col-path"><bdi>{p.display ?? p.path}</bdi></span>
               <span className="col-when">{ago(p.modified)}</span>
@@ -2395,11 +2643,12 @@ function FolderPicker({ onPick, onCancel, title = "Start Or Open A Project", act
   const [error, setError] = useState("");
   const go = async (path?: string) => { setSelected(undefined); setError(""); setDir(await api.listFolders(path)); };
   useEffect(() => { go(undefined); }, []);
+  const ref = useModal(onCancel, !!dir);
+  // After a move to another folder, the focus goes to the first row of the list (not into a text field).
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onCancel();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
+    if (!dir || naming || document.activeElement?.matches("input, textarea")) return;
+    document.querySelector<HTMLElement>(".picker-list [role=option]")?.focus();
+  }, [dir?.path]);
   if (!dir) return null;
   const join = (a: string, b: string) => `${a.replace(/[\\/]$/, "")}${dir.sep}${b}`;
   const target = selected ? join(dir.path, selected) : dir.path;
@@ -2416,46 +2665,75 @@ function FolderPicker({ onPick, onCancel, title = "Start Or Open A Project", act
   const nameBox = (
     <div className="new-folder">
       <input className="input-field" autoFocus value={name} placeholder="Project name, for example Budget Planner" aria-label="Project name"
+        {...fieldError("picker-error", error)}
         onChange={(e) => { setName(e.target.value); setError(""); }}
         onKeyDown={(e) => { if (e.key === "Enter") makeFolder(); if (e.key === "Escape" && dir.folders.length) { e.stopPropagation(); setNaming(false); } }} />
       <button className="btn primary" onClick={makeFolder}>{createLabel}</button>
     </div>
   );
+  // The folder list is a list box. Up and Down select, Home and End go to the ends, Enter opens the folder
+  // (or "New project"), Backspace goes up one folder. One row is in the Tab order (roving tabindex).
+  const NEW_ROW = "";
+  const active = selected ?? NEW_ROW;
+  // The row in the Tab order. While the name field shows, the "New project" row is not there.
+  const tabRow = naming && active === NEW_ROW ? dir.folders[0] : active;
+  const onListKeys = (e: React.KeyboardEvent<HTMLElement>) => {
+    const rows = [...e.currentTarget.querySelectorAll<HTMLElement>("[role=option]")];
+    const i = rows.indexOf(document.activeElement as HTMLElement);
+    const to = (j: number) => {
+      const r = rows[Math.max(0, Math.min(rows.length - 1, j))];
+      if (!r) return;
+      r.focus();
+      const f = r.dataset.folder ?? NEW_ROW;
+      setSelected(f === NEW_ROW ? undefined : f);
+    };
+    if (e.key === "ArrowDown") to(i + 1);
+    else if (e.key === "ArrowUp") to(i - 1);
+    else if (e.key === "Home") to(0);
+    else if (e.key === "End") to(rows.length - 1);
+    else if (e.key === "Enter" && i >= 0) { const f = rows[i].dataset.folder; if (f) go(join(dir.path, f)); else setNaming(true); }
+    else if (e.key === "Backspace" && dir.parent) go(dir.parent);
+    else return;
+    e.preventDefault();
+  };
   return (
     <div className="overlay">
-      <div className="window picker" role="dialog" aria-modal="true" aria-label={title}>
+      <div className="window picker" role="dialog" aria-modal="true" aria-label={title} ref={ref}>
         <div className="window-title"><img src={logo} alt="" /><span>{title}</span></div>
         <div className="picker-body">
-          <nav className="picker-places">
+          <nav className="picker-places" aria-label="Places">
             {dir.places.map((p) => (
-              <button key={p.path} className={dir.path === p.path ? "current" : ""} onClick={() => go(p.path)}><FolderIcon open={dir.path === p.path} /> {p.name}</button>
+              <button key={p.path} className={dir.path === p.path ? "current" : ""} aria-current={dir.path === p.path ? "location" : undefined} onClick={() => go(p.path)}><FolderIcon open={dir.path === p.path} /> {p.name}</button>
             ))}
           </nav>
           <div className="picker-main">
             <div className="picker-crumbs">
-              {dir.parent && <button className="icon-btn" onClick={() => go(dir.parent)} title="Up one folder" aria-label="Up one folder">↑</button>}
+              {dir.parent && <button className="icon-btn" onClick={() => go(dir.parent)} title="Up one folder (Backspace)" aria-label="Up one folder" aria-keyshortcuts="Backspace">↑</button>}
               <span className="crumbs"><bdi>{crumbs.slice(-3).join(` ${dir.sep} `)}</bdi></span>
             </div>
-            <div className="listbox picker-list">
+            {/* The list box gets the keys only from its rows, not from the name field in it. */}
+            <div className="listbox picker-list" {...(dir.folders.length ? { role: "listbox", "aria-label": `Folders in ${crumbs.at(-1) ?? dir.path}` } : {})}
+              onKeyDown={(e) => { if ((e.target as HTMLElement).matches("[role=option]")) onListKeys(e); }}>
               {dir.folders.length === 0 && (
                 <div className="picker-start">
                   <strong>Start a new project</strong>
                   <span>Enter a project name and CatChat Desktop will make a folder for it!</span>
                   {nameBox}
-                  {error && <p className="error">{error}</p>}
+                  <ErrorText id="picker-error" text={error} />
                   <button className="link-btn picker-gh-link" onClick={() => setCloning(true)}>Or get a project from GitHub</button>
                 </div>
               )}
               {dir.folders.length > 0 && (naming ? (
-                <div className="picker-new-row">{nameBox}{error && <p className="error">{error}</p>}</div>
+                <div className="picker-new-row">{nameBox}<ErrorText id="picker-error" text={error} /></div>
               ) : (
-                <div className="list-row folder-row new-row" role="button" tabIndex={0} onClick={() => { setNaming(true); setSelected(undefined); }}
-                  onKeyDown={(e) => e.key === "Enter" && setNaming(true)}>
+                <div className="list-row folder-row new-row" role="option" aria-selected={active === NEW_ROW} tabIndex={active === NEW_ROW ? 0 : -1}
+                  onFocus={() => setSelected(undefined)} onClick={() => { setNaming(true); setSelected(undefined); }}>
                   <span className="col-name"><span className="new-plus" aria-hidden="true">+</span> New project</span>
                 </div>
               ))}
               {dir.folders.map((f) => (
-                <div key={f} className={`list-row folder-row ${f === selected ? "selected" : ""}`} onClick={() => setSelected(f)} onDoubleClick={() => go(join(dir.path, f))}>
+                <div key={f} data-folder={f} role="option" aria-selected={f === selected} tabIndex={f === tabRow ? 0 : -1}
+                  className={`list-row folder-row ${f === selected ? "selected" : ""}`} onClick={() => setSelected(f)} onDoubleClick={() => go(join(dir.path, f))}>
                   <span className="col-name"><FolderIcon open={false} /> {f}</span>
                 </div>
               ))}
@@ -2492,12 +2770,8 @@ function GitHubClone({ parent, onCancel, onDone }: { parent: string; onCancel: (
   const [progress, setProgress] = useState<{ percent: number; label: string } | undefined>(undefined); // { percent, label } from git clone --progress
   useEffect(() => { api.githubRepos().then(setRepos); }, []);
   useEffect(() => api.onCloneProgress((p) => setProgress(p)), []);
-  // Escape closes this dialog only, not the picker under it.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !busy) { e.stopImmediatePropagation(); onCancel(); } };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [busy]);
+  // Escape closes this dialog only, not the picker under it (useModal: only the top dialog gets the keys).
+  const ref = useModal(() => { if (!busy) onCancel(); });
   // The folder name follows the address until the student types a name.
   const guess = (t: string) => {
     const m = /([\w.-]+?)(?:\.git)?\/*(?:\/tree\/.*)?$/.exec(t.trim().replace(/\/(tree|blob)\/.*$/, ""));
@@ -2519,11 +2793,11 @@ function GitHubClone({ parent, onCancel, onDone }: { parent: string; onCancel: (
   const shown = Array.isArray(repos) ? repos.filter((r) => words.every((w) => r.fullName.toLowerCase().includes(w))) : [];
   return (
     <div className="overlay">
-      <div className="window gh-clone" role="dialog" aria-modal="true" aria-label="Get a project from GitHub">
+      <div className="window gh-clone" role="dialog" aria-modal="true" aria-label="Get a project from GitHub" ref={ref}>
         <div className="window-title"><img src={logo} alt="" /><span>Get A Project From GitHub</span></div>
         <div className="gh-body">
           <label htmlFor="gh-url">GitHub address</label>
-          <input id="gh-url" className="input-field" autoFocus value={input} disabled={busy} placeholder="https://github.com/user/repo, or user/repo"
+          <input id="gh-url" className="input-field" autoFocus value={input} disabled={busy} placeholder="https://github.com/user/repo, or user/repo" {...fieldError("gh-error", error)}
             onChange={(e) => setAddress(e.target.value)} onKeyDown={(e) => e.key === "Enter" && clone()} />
           {Array.isArray(repos) && repos.length > 0 && (
             <>
@@ -2551,7 +2825,7 @@ function GitHubClone({ parent, onCancel, onDone }: { parent: string; onCancel: (
           <input id="gh-name" className="input-field" value={name} disabled={busy} placeholder="The repository name"
             onChange={(e) => { setName(e.target.value); setNameEdited(true); }} onKeyDown={(e) => e.key === "Enter" && clone()} />
           <p className="small muted">CatChat Desktop copies the repository into <bdi>{parent.split(/[\\/]/).slice(-2).join("/")}</bdi>, then opens it.</p>
-          {error && <p className="error">{error}</p>}
+          <ErrorText id="gh-error" text={error} />
           {busy && progress && (
             <div className="gh-progress">
               <div className="gh-progress-label"><span>{progress.label}<Dots /></span><span>{progress.percent}%</span></div>
@@ -2598,15 +2872,16 @@ const OPTION_NAMES: Record<string, string> = { ta: "Teaching assistant", sandbox
 // The mode and options, like the /mode panel in the terminal. Changes go to CatChat CLI as /mode commands.
 function ModeMenu({ state, onCommand }: { state?: AgentState; onCommand: (cmd: string) => void }) {
   const [open, setOpen] = useState(false);
+  const keys = useMenuKeys(open, setOpen);
   if (!state) return null;
   const on = state.flags.filter((f) => state[f]);
   return (
-    <span className="menu-wrap">
-      <button className={`btn mode-${state.mode} ${open ? "pressed" : ""}`} onClick={() => setOpen(!open)} title="Mode and options">
+    <span className="menu-wrap" {...keys}>
+      <button className={`btn mode-${state.mode} ${open ? "pressed" : ""}`} onClick={() => setOpen(!open)} title="Mode and options" aria-expanded={open}>
         <span className="btn-label">Mode</span> {state.mode}{state.ta ? " + ta" : ""}{state.sandbox ? "" : " (no sandbox)"} <Caret />
       </button>
       {open && (
-        <div className="menu wide up" onMouseLeave={() => setOpen(false)}>
+        <div className="menu wide up">
           <div className="menu-head">Mode</div>
           {state.modes.map((m) => (
             <label key={m} className="menu-row">
@@ -2628,7 +2903,7 @@ function ModeMenu({ state, onCommand }: { state?: AgentState; onCommand: (cmd: s
 }
 
 // One button for the model and the permissions: "Qwen3.8-27B · ask ▾". The menu opens upward.
-// "Permissions" is the app name for the CatChat CLI modes (ask, plan, auto, yolo). The CLI command is still /mode.
+// "Permissions" is the app name for the CatChat CLI modes (ask, plan, auto, accept-edits). The CLI command is still /mode.
 const THINKING_NOTES: Record<string, string> = {
   off: "No thinking. The fastest answers.",
   minimal: "Very little thinking.",
@@ -2655,38 +2930,43 @@ function AgentMenu({ model, busy, onPick, state, onCommand, thinking, onThinking
   const keys = useMenuKeys(open, setOpen);
   return (
     <span className="menu-wrap agent-menu" {...keys}>
-      <button className={`btn mode-${perm} ${open ? "pressed" : ""}`} onClick={toggle} title="Permissions, options, and model">
+      <button className={`btn mode-${perm} ${open ? "pressed" : ""}`} onClick={toggle} title="Permissions, options, and model"
+        aria-expanded={open} aria-controls={open ? "agent-menu" : undefined}>
         <span className="agent-model">{model?.id ?? "No model"}</span>
         <span className="agent-perm">{perm}{state?.ta ? " + ta" : ""}{thinking?.level && thinking.levels.length > 1 && thinking.level !== "medium" ? ` \u00b7 ${thinking.level}` : ""}</span> <Caret />
       </button>
       {open && (
-        <div className="menu up agent" tabIndex={-1} onMouseLeave={() => setOpen(false)}>
+        <div className="menu up agent" id="agent-menu" tabIndex={-1}>
           {/* Left: permissions and options. They can change while the agent works. */}
           <div className="agent-col">
             {state && (
               <>
-                <div className="menu-head">Permissions</div>
-                {state.modes.map((m) => (
-                  <label key={m} className="menu-row">
-                    <input type="radio" name="perm" checked={state.mode === m} onChange={() => onCommand(`/mode ${m}`)} />
-                    <span><span className="menu-id">{m}</span><span className="menu-note">{state.help[m]}</span></span>
-                  </label>
-                ))}
-                <div className="menu-head">Options</div>
-                {state.flags.map((f) => (
-                  <label key={f} className="menu-row">
-                    <input type="checkbox" checked={!!state[f]} onChange={(e) => onCommand(`/mode ${f} ${e.target.checked ? "on" : "off"}`)} />
-                    <span><span className="menu-id">{OPTION_NAMES[f] ?? f}</span><span className="menu-note">{state.help[f]}</span></span>
-                  </label>
-                ))}
+                <div className="menu-head" id="agent-perm-head">Permissions</div>
+                <div role="radiogroup" aria-labelledby="agent-perm-head">
+                  {state.modes.map((m) => (
+                    <label key={m} className="menu-row">
+                      <input type="radio" name="perm" checked={state.mode === m} onChange={() => onCommand(`/mode ${m}`)} />
+                      <span><span className="menu-id">{m}</span><span className="menu-note">{state.help[m]}</span></span>
+                    </label>
+                  ))}
+                </div>
+                <div className="menu-head" id="agent-opt-head">Options</div>
+                <div role="group" aria-labelledby="agent-opt-head">
+                  {state.flags.map((f) => (
+                    <label key={f} className="menu-row">
+                      <input type="checkbox" checked={!!state[f]} onChange={(e) => onCommand(`/mode ${f} ${e.target.checked ? "on" : "off"}`)} />
+                      <span><span className="menu-id">{OPTION_NAMES[f] ?? f}</span><span className="menu-note">{state.help[f]}</span></span>
+                    </label>
+                  ))}
+                </div>
               </>
             )}
           </div>
           {/* Right: the models, Qwen first. The model cannot change while the agent works. */}
           <div className="agent-col models">
            <div className="models-inner">
-            <div className="menu-head">Model{busy ? " (wait until the agent is done)" : ""}</div>
-            <div className="model-list">
+            <div className="menu-head" id="agent-model-head">Model{busy ? " (wait until the agent is done)" : ""}</div>
+            <div className="model-list" role="radiogroup" aria-labelledby="agent-model-head">
             {models.map((m) => (
               <label key={`${m.provider}/${m.id}`} className={`menu-row ${busy ? "disabled" : ""}`}>
                 <input type="radio" name="model" disabled={busy} checked={m.id === model?.id} onChange={() => onPick(m)} />
@@ -2697,7 +2977,7 @@ function AgentMenu({ model, busy, onPick, state, onCommand, thinking, onThinking
             </div>
             {thinking?.levels.length > 1 && (
               <div className="thinking-section">
-                    <div className="menu-head">Thinking <span className="menu-head-key">{MAC ? "\u21e7Tab" : "Shift+Tab"}</span></div>
+                    <div className="menu-head">Thinking <span className="menu-head-key" aria-label="Shortcut: Command or Control, Shift, T">{keyText("Cmd+Shift+T")}</span></div>
                     {/* A slider: one stop for each level that the model supports. */}
                     <div className="thinking-slider">
                       <input type="range" min={0} max={thinking.levels.length - 1} step={1}
@@ -2724,8 +3004,8 @@ function AgentMenu({ model, busy, onPick, state, onCommand, thinking, onThinking
 }
 
 // Qwen first, then the other recommended models, then the rest in the CatChat order.
-// The same order as PREFERRED_MODELS in src/catchat/config.ts.
-const MODEL_ORDER = [/^qwen/i, /^gpt-oss:120b$/, /^gemma4/i];
+// The same order as PREFERRED_MODELS in src/catchat/config.ts: the -newest aliases (MindRouter), then the old ids (LiteLLM).
+const MODEL_ORDER = [/^qwen-newest$/, /^gpt-newest$/, /^gemma-newest$/, /^qwen/i, /^gpt-oss:120b$/, /^gemma4/i];
 function sortModels(models: Model[]) {
   const rank = (m: Model) => { const i = MODEL_ORDER.findIndex((re) => re.test(m.id)); return i < 0 ? MODEL_ORDER.length : i; };
   return [...models].sort((a, b) => rank(a) - rank(b));
@@ -2733,22 +3013,34 @@ function sortModels(models: Model[]) {
 
 // The first screen when there is no sign-in, and the screen to get a new key.
 function SignIn({ info, onDone }: { info: AppInfo; onDone: () => void }) {
-  // "start", "waiting" (for the browser), or "key" (paste a key)
-  const [step, setStep] = useState("start");
+  // "start", "waiting" (for the browser), or "key" (paste a key). Without SSO, the key step is the first step.
+  const [step, setStep] = useState(info.sso ? "start" : "key");
   const [error, setError] = useState("");
   const [url, setUrl] = useState("");
   const [key, setKey] = useState("");
   const [checking, setChecking] = useState(false);
+  // A state change from the device link (for example "No connection"), shown while the app waits.
+  const [progress, setProgress] = useState("");
 
   useEffect(() => api.onSignInUrl(setUrl), []);
+  useEffect(() => api.onSignInProgress((m: string) => { setProgress(m); announce(m); }), []);
 
   async function sso() {
     setError("");
+    setProgress("");
     setStep("waiting");
     const r = await api.signInSso();
     if (r.ok) return success(r.user);
-    setStep("start");
+    // A cancel from "Paste a key instead" already moved to the key step.
+    setStep((s) => (s === "key" ? s : "start"));
     if (!/cancelled/.test(r.error)) setError(r.error);
+  }
+
+  // Stop the browser sign-in and show the key step.
+  function pasteInstead() {
+    api.signInCancel();
+    setError("");
+    setStep("key");
   }
 
   // Show the "signed in" animation, then go on.
@@ -2756,6 +3048,7 @@ function SignIn({ info, onDone }: { info: AppInfo; onDone: () => void }) {
   function success(user?: string) {
     setWho(netId(user) ?? "");
     setStep("done");
+    announce(`Signed in${netId(user) ? ` as ${netId(user)}` : ""}. Starting the agent.`);
     setTimeout(onDone, 1800);
   }
 
@@ -2777,9 +3070,9 @@ function SignIn({ info, onDone }: { info: AppInfo; onDone: () => void }) {
 
         {step === "start" && (
           <>
-            <p className="muted">CatChat Desktop uses the free MSU CatChat models. Sign in with your MSU account, then click "Create key" in the browser.</p>
+            <p className="muted">CatChat Desktop uses the free MSU CatChat models. Sign in with your MSU account, then click {info.link ? "Approve" : "\"Create key\""} in the browser.</p>
             <button className="big" onClick={sso}>Sign in with your MSU account</button>
-            <button className="link" onClick={() => setStep("key")}>Use a key from catchat access instead</button>
+            <button className="link" onClick={() => setStep("key")}>{info.link ? "Paste a key instead" : `Use a key from ${info.keyPageName ?? "catchat access"} instead`}</button>
           </>
         )}
 
@@ -2796,27 +3089,27 @@ function SignIn({ info, onDone }: { info: AppInfo; onDone: () => void }) {
 
         {step === "waiting" && (
           <>
-            <p>Finish the sign-in in your browser.</p>
+            <p>{info.link ? "Sign in with your MSU account in your browser, then click Approve." : "Finish the sign-in in your browser."}</p>
             <p className="muted">If the browser did not open, <button className="link inline" onClick={() => api.openExternal(url)} disabled={!url}>open the page again</button>.</p>
+            {progress && <p className="muted" role="status">{progress}</p>}
             <button className="secondary" onClick={() => api.signInCancel()}>Cancel</button>
+            {info.link && <button className="link" onClick={pasteInstead}>Paste a key instead</button>}
           </>
         )}
 
         {step === "key" && (
           <>
             <ol className="steps">
-              <li>Open <button className="link inline" onClick={() => api.openExternal("https://catchat-access.msu.montana.edu")}>catchat access</button>.</li>
-              <li>Click "API Keys", then "+ Free Key".</li>
-              <li>Give the key a name, select "Student" as your Team, then click "Create Key".</li>
-              <li>Copy the key and paste it here.</li>
+              <li>Open <button className="link inline" onClick={() => api.openExternal(info.keyPage ?? "https://catchat-access.msu.montana.edu")}>{info.keyPageName ?? "catchat access"}</button>.</li>
+              {(info.keySteps ?? []).map((s) => <li key={s}>{s}</li>)}
             </ol>
-            <textarea rows={2} value={key} placeholder="sk-..." onChange={(e) => setKey(e.target.value)} autoFocus />
+            <textarea rows={2} value={key} placeholder="Paste your key here" aria-label="CatChat key" {...fieldError("signin-error", error)} onChange={(e) => setKey(e.target.value)} autoFocus />
             <button className="big" onClick={useKey} disabled={!key.trim() || checking}>{checking ? "Checking..." : "Use this key"}</button>
-            <button className="link" onClick={() => setStep("start")}>Back</button>
+            {info.sso && <button className="link" onClick={() => setStep("start")}>Back</button>}
           </>
         )}
 
-        {error && <p className="error">{error}</p>}
+        <ErrorText id="signin-error" text={error} />
         {step !== "done" && <p className="muted small">The sign-in works only on the MSU network. If you are off campus, connect to the MSU VPN first.</p>}
       </div>
     </div>
@@ -2834,13 +3127,14 @@ function ModelMenu({ model, busy, onPick }: { model?: Model; busy: boolean; onPi
     }
     setOpen(!open);
   }
+  const keys = useMenuKeys(open, setOpen);
   return (
-    <span className="menu-wrap">
-      <button className={`btn ${open ? "pressed" : ""}`} onClick={toggle} disabled={busy} title={busy ? "Wait until the agent is done" : "Pick a model"}>
+    <span className="menu-wrap" {...keys}>
+      <button className={`btn ${open ? "pressed" : ""}`} onClick={toggle} disabled={busy} title={busy ? "Wait until the agent is done" : "Pick a model"} aria-expanded={open}>
         {model?.id ?? "No model"} <Caret />
       </button>
       {open && (
-        <div className="menu up" onMouseLeave={() => setOpen(false)}>
+        <div className="menu up">
           {models.map((m) => (
             <button key={`${m.provider}/${m.id}`} className={m.id === model?.id ? "current" : ""} onClick={() => { setOpen(false); onPick(m); }}>
               <span className="menu-id">{m.id}</span>
@@ -2933,12 +3227,13 @@ function AccountMenu({ user, expiryDays, profile, onSignOut }: { user?: string; 
   </>;
   return (
     <span className="menu-wrap" {...keys}>
-      <button className={`btn ${open ? "pressed" : ""}`} onClick={() => setOpen(!open)} title={id ? `Signed in to CatChat as ${id}` : "Account"}>
+      <button className={`btn ${open ? "pressed" : ""}`} onClick={() => setOpen(!open)} title={id ? `Signed in to CatChat as ${id}` : "Account"}
+        aria-expanded={open} aria-controls={open ? "account-menu" : undefined}>
         <svg className="person" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="7" r="4" /><path d="M2.5 18c.8-4 4-6 7.5-6s6.7 2 7.5 6z" /></svg>
         {profile ? `${profile.first_name} ${profile.last_name}` : id ?? "MSU account"} <Caret />
       </button>
       {open && (
-        <div className={`menu ${profile ? "account-menu" : ""}`} tabIndex={-1} onMouseLeave={() => setOpen(false)}>
+        <div className={`menu ${profile ? "account-menu" : ""}`} id="account-menu" tabIndex={-1}>
           {profile ? <ProfilePanel profile={profile}>
             <div className="profile-signin">
               <span className="signin-label">CatChat:</span>
@@ -2970,9 +3265,11 @@ function GitHubSignIn({ onDone }: { onDone: (state: GitHubState | null | undefin
     setBusy(false);
     if (r?.error) setError(r.error); else onDone(r);
   };
+  // The overlay stops all keys, so the account menu under it does not get them. So Escape is here, not in useModal.
+  const ref = useModal();
   return (
     <div className="overlay" onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Escape") { e.preventDefault(); onDone(undefined); } }}>
-      <div className="window github-window" role="dialog" aria-modal="true" aria-label="Sign in to GitHub">
+      <div className="window github-window" role="dialog" aria-modal="true" aria-label="Sign in to GitHub" ref={ref}>
         <div className="window-title"><img src={logo} alt="" /><span>Sign In to GitHub</span></div>
         <div className="window-body">
           <p>CatChat Desktop uses a GitHub token to push, pull, and clone your repositories. It uses only this token, not your other GitHub sign-ins or SSH keys.</p>
@@ -2981,9 +3278,10 @@ function GitHubSignIn({ onDone }: { onDone: (state: GitHubState | null | undefin
             <li>Pick an expiry, then click <b>Generate token</b>.</li>
             <li>Copy the token and paste it here.</li>
           </ol>
-          <input className="input-field" type="password" autoFocus placeholder="ghp_..." value={token} spellCheck={false}
+          <input className="input-field" type="password" autoFocus placeholder="ghp_..." aria-label="GitHub token" value={token} spellCheck={false}
+            {...fieldError("gh-token-error", error)}
             onChange={(e) => setToken(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") submit(); }} />
-          {error && <p className="error">{error}</p>}
+          <ErrorText id="gh-token-error" text={error} />
           <p className="muted small">To remove access later, sign out here, and delete the token on GitHub (Settings, Developer settings, Personal access tokens).</p>
         </div>
         <div className="window-buttons">
@@ -3020,14 +3318,29 @@ function Chat({ items, busy, onShowChanges, changed, scrollTick, fileTick, resum
     return () => ts.forEach(clearTimeout);
   }, [scrollTick]);
 
+  // Selected text: Copy, or Remove from this conversation (each copy). A right click, Shift+F10, or the Menu key.
+  // A menu key also makes a contextmenu event on some systems, so the menu does not open two times.
+  const keyMenuAt = useRef(0);
+  const selectionMenu = async () => {
+    const text = window.getSelection()?.toString().trim();
+    if (!text || busy) return false;
+    if ((await api.chatMenu(text)) === "remove") onRemove({ text });
+    return true;
+  };
   return (
-    <main className="chat" ref={box} tabIndex={-1} onKeyDown={(e) => { if (e.key === "Escape") document.querySelector<HTMLElement>(".composer textarea")?.focus(); }}
-      onContextMenu={async (e) => {
-        // Selected text: Copy, or Remove from this conversation (each copy).
-        const text = window.getSelection()?.toString().trim();
-        if (!text || busy) return;
+    <main className="chat" ref={box} tabIndex={-1} aria-label="Chat"
+      onKeyDown={(e) => {
+        if (e.key === "Escape") document.querySelector<HTMLElement>(".composer textarea")?.focus();
+        if ((e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) && window.getSelection()?.toString().trim() && !busy) {
+          e.preventDefault();
+          keyMenuAt.current = Date.now();
+          selectionMenu();
+        }
+      }}
+      onContextMenu={(e) => {
+        if (!window.getSelection()?.toString().trim() || busy) return;
         e.preventDefault();
-        if ((await api.chatMenu(text)) === "remove") onRemove({ text });
+        if (Date.now() - keyMenuAt.current > 500) selectionMenu();
       }}>
       {kind === "chat" && <RecentStrip hide={items.length > 0} current={project} onOpen={onOpenSession} onOpenNew={(s) => api.openInWindow(s.cwd, s.path)} />}
       {items.length === 0 && advising && <AdvisingIntro />}
@@ -3042,7 +3355,7 @@ function Chat({ items, busy, onShowChanges, changed, scrollTick, fileTick, resum
       {items.map((it, i) => {
         const item = <Item key={i} it={it} onShowChanges={onShowChanges} changed={changed} fileTick={fileTick} widgets={widgets} onWidgetAnswer={onWidgetAnswer}
           onPin={onPin} onRemove={busy ? undefined : onRemove} onOpenWeb={onOpenWeb} onOpenView={busy ? undefined : onOpenView}
-          onFixA11y={busy ? undefined : onFixA11y} onReport={onReport} model={model} live={busy && i === items.length - 1} />;
+          onFixA11y={busy ? undefined : onFixA11y} onReport={onReport} model={model} live={busy && i === items.length - 1} last={i === items.length - 1} />;
         // File cards have their own buttons. A removed message has nothing to remove.
         if (it.kind === "user" && (it.text.startsWith(FILE_PREFIX) || it.text === "[removed]")) return item;
         // "Remove" on a message or a tool call, when the agent is not working.
@@ -3086,6 +3399,8 @@ interface ItemProps {
   it: ChatItem; onShowChanges: (p: string) => void; changed: Tree; fileTick: string; widgets: Rec[]; onWidgetAnswer: OnWidgetAnswer;
   onPin: (p: string) => void; onRemove?: OnRemove; onOpenWeb: (url: string) => void; onOpenView?: OnOpenView;
   onFixA11y?: (paths: string[]) => unknown; onReport: OnReport; model?: string; live: boolean;
+  // last: the newest item. Only a new error is an alert, so an old chat does not say all its errors again.
+  last: boolean;
 }
 function A11yCard({ it, onFix }: { it: ToolItem; onFix?: (paths: string[]) => unknown }) {
   if (it.running) return <div className="a11y-card"><div className="a11y-head"><strong>Accessibility audit</strong><span className="a11y-sub">Checking the documents<Dots /></span></div></div>;
@@ -3118,16 +3433,14 @@ function A11yCard({ it, onFix }: { it: ToolItem; onFix?: (paths: string[]) => un
             const warnings = f.findings.length - errors;
             const what = st === "skipped" ? "Not checked" : st === "ok" ? "No problems found" : [errors && plural(errors, "error"), warnings && plural(warnings, "warning")].filter(Boolean).join(", ");
             return (
-              <li key={f.path}>
+              // The Fix button is next to the summary, not in it: a control in a summary is a problem for screen readers.
+              <li key={f.path} className="a11y-item">
                 <details>
                   <summary title={f.path}>
                     <span className={`a11y-dot ${st}`} aria-hidden="true" />
                     <bdi className="a11y-name">{name(f.path)}</bdi>
                     <span className="a11y-dir">{f.path.slice(0, -name(f.path).length).replace(/[\\/]$/, "")}</span>
                     <span className={`a11y-what ${st}`}>{what}</span>
-                    {(st === "error" || st === "warning") && (
-                      <button className="link-btn" disabled={!onFix} onClick={(e) => { e.preventDefault(); onFix?.([f.path]); }}>Fix</button>
-                    )}
                   </summary>
                   <ul className="a11y-findings">
                     {f.error && <li className="skipped">{f.error}</li>}
@@ -3135,6 +3448,9 @@ function A11yCard({ it, onFix }: { it: ToolItem; onFix?: (paths: string[]) => un
                     {st === "ok" && f.summary && <li className="ok">{f.summary}</li>}
                   </ul>
                 </details>
+                {(st === "error" || st === "warning") && (
+                  <button className="link-btn a11y-fix" disabled={!onFix} aria-label={`Fix ${name(f.path)}`} onClick={() => onFix?.([f.path])}>Fix</button>
+                )}
               </li>
             );
           })}
@@ -3259,12 +3575,14 @@ function toolCard(it: ToolItem, { widgets, onWidgetAnswer, onOpenWeb, onOpenView
 
 // A user message that attaches project files: one file card for each file.
 function fileCards(it: UserItem, { changed, fileTick, onShowChanges, onPin, onRemove }: ItemProps) {
+  // The hidden heading: a screen reader user can go from message to message with the heading keys.
   const paths = it.text.split("\n").filter((l) => l.startsWith(FILE_PREFIX)).map((l) => l.slice(FILE_PREFIX.length));
   // A diff only for a file that git shows as modified (not new or deleted). FileCard also checks that it is text.
   const isModified = (p: string) => changed?.git && ["M", "R"].includes(changed.status?.[p]);
   const canRemove = it.ts !== undefined && onRemove;
   return (
     <div className="file-cards">
+      <h2 className="sr-only">You added {paths.length === 1 ? "a file" : `${paths.length} files`}</h2>
       {paths.map((p) => <FileCard key={p} path={p} tick={fileTick} onShowChanges={isModified(p) ? () => onShowChanges(p) : undefined}
         onPin={() => onPin(p)} onRemove={canRemove ? () => onRemove({ ts: it.ts! }) : undefined} />)}
     </div>
@@ -3277,36 +3595,39 @@ function isRemoved(it: ChatItem) {
   return removedUser || removedAssistant;
 }
 
-function noticeRow(it: NoticeItem, onReport?: OnReport) {
+function noticeRow(it: NoticeItem, onReport: OnReport | undefined, last: boolean) {
+  const alert = it.level === "error" && last ? "alert" : undefined;
   if (it.level === "error" && onReport) {
     return (
       <div className="notice-row">
-        <pre className="notice error">{plain(it.text)}</pre>
+        <pre className="notice error" role={alert}>{plain(it.text)}</pre>
         <ReportButton onClick={() => onReport(it.report ?? { text: plain(it.text) })} />
       </div>
     );
   }
-  return <pre className={`notice ${it.level}`}>{plain(it.text)}</pre>;
+  return <pre className={`notice ${it.level}`} role={alert}>{plain(it.text)}</pre>;
 }
 
 // The error of an assistant turn. "Stopped." has no report button.
-function assistantError(it: AssistantItem, onReport: OnReport | undefined, model?: string) {
+function assistantError(it: AssistantItem, onReport: OnReport | undefined, model: string | undefined, last: boolean) {
   if (it.error === "Stopped." || !onReport) {
-    return <div className="notice error">{it.error}</div>;
+    return <div className="notice error" role={last ? "alert" : undefined}>{it.error}</div>;
   }
   const modelText = model ? ` (model ${model})` : "";
   return (
     <div className="notice-row">
-      <ModelError text={it.error ?? ""} />
+      <ModelError text={it.error ?? ""} alert={last} />
+      {last && networkFailed(it.error) && <TryAgainButton />}
       <ReportButton onClick={() => onReport({ text: `Model or server error${modelText}:\n${it.error}` }, it.ts)} />
     </div>
   );
 }
 
-function assistantMessage(it: AssistantItem, { onReport, model, live }: ItemProps) {
+function assistantMessage(it: AssistantItem, { onReport, model, live, last }: ItemProps) {
   const lastIndex = it.blocks.length - 1;
   return (
-    <div className="msg assistant">
+    <article className="msg assistant">
+      <h2 className="sr-only">CatChat said</h2>
       {it.blocks.map((b, i) =>
         b.type === "thinking" ? (
           <details key={i} className="thinking"><summary>Thinking{live && i === lastIndex && <Dots />}</summary><div>{b.text}</div></details>
@@ -3317,8 +3638,8 @@ function assistantMessage(it: AssistantItem, { onReport, model, live }: ItemProp
       {it.retry && (
         <div className="notice info">{it.retry}{it.retryError && <details className="error-details"><summary>Details</summary><pre>{it.retryError}</pre></details>}</div>
       )}
-      {it.error && assistantError(it, onReport, model)}
-    </div>
+      {it.error && assistantError(it, onReport, model, last)}
+    </article>
   );
 }
 
@@ -3334,10 +3655,10 @@ function Item(props: ItemProps) {
     return <div className={`msg removed ${it.kind}`}>Removed</div>;
   }
   if (it.kind === "user") {
-    return <div className="msg user">{it.text}</div>;
+    return <article className="msg user"><h2 className="sr-only">You said</h2>{it.text}</article>;
   }
   if (it.kind === "notice") {
-    return noticeRow(it, props.onReport);
+    return noticeRow(it, props.onReport, props.last);
   }
   return assistantMessage(it, props);
 }
@@ -3431,22 +3752,17 @@ export function FeedbackForm({ data, onClose }: { data: FeedbackData; onClose: (
       setError(r.error);
     } else {
       setSent(r.id);
+      announce(`Thank you. Report ${r.id} sent.`);
     }
   };
   // Escape closes the form, but not while it sends.
-  const onKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === "Escape" && !busy) {
-      e.preventDefault();
-      e.stopPropagation();
-      onClose();
-    }
-  };
+  const ref = useModal(() => { if (!busy) onClose(); });
   const title = isError ? "Report This Error" : "Send Feedback";
   const textLabel = isError ? "What did you do when the error came? (You can leave this empty.)" : "Your feedback for the course staff (what worked, what did not work):";
   const canSend = isError || text.trim();
   return (
-    <div className="overlay" onKeyDown={onKeyDown}>
-      <div className="window feedback" role="dialog" aria-modal="true" aria-label="Send feedback">
+    <div className="overlay">
+      <div className="window feedback" role="dialog" aria-modal="true" aria-label={title} ref={ref}>
         <div className="window-title"><img src={logo} alt="" /><span>{title}</span></div>
         {sent ? (
           <div className="window-body"><p>Thank you. Report {sent} sent.</p></div>
@@ -3467,7 +3783,7 @@ export function FeedbackForm({ data, onClose }: { data: FeedbackData; onClose: (
                   You can contact me (NetID: {data.netid})</label></div>
               )}
               <p className="muted small">Only the parts that you tick go to the course staff, with {isError ? "the error, " : ""}the CatChat Desktop version, your system, and the model.</p>
-              {error && <p className="error">{error}</p>}
+              <ErrorText text={error} />
             </div>
             {show && (
               <div className="feedback-preview" aria-label={FEEDBACK_PREVIEW_LABEL[show]}>
@@ -3503,37 +3819,30 @@ function serverEntry(server?: Server) {
 }
 const launchable = (p: string, webApp?: WebApp) => /\.html?$/i.test(p) || (!!webApp?.server && p === serverEntry(webApp.server));
 
-// primaryOpen: "Open in Excel" (Word, PowerPoint) is the gold button, because the preview is read-only.
-// compact (file cards): "Open in Default App" is an icon button, so the buttons fit in one row. Office files keep the name.
-function FileButtons({ path, except = [], primaryOpen = false, compact = false }: { path?: string; except?: string[]; primaryOpen?: boolean; compact?: boolean }) {
+function FileButtons({ path, except = [], compact = false }: { path?: string; except?: string[]; compact?: boolean }) {
   const a = useContext(FileActions);
   if (!a || !path) return null;
-  const ext = path.split(".").pop()!.toLowerCase();
   const show = (k: string) => !except.includes(k);
   return <>
     {show("launch") && a.canLaunch(path) && <button className="btn small" onClick={() => a.launch(path)} title="Run the page or app in the preview, next to the chat">Launch</button>}
     {show("view") && <button className="btn small" onClick={() => a.view(path)} title="Open the file in CatChat Desktop, in the side panel">Open</button>}
-    {show("open") && (compact && !OPEN_IN[ext]
-      ? <button className="btn small icon-only" onClick={() => a.open(path)} title="Open in Default App (outside CatChat Desktop)" aria-label="Open in Default App">
+    {show("open") && (compact
+      ? <button className="btn small icon-only" onClick={() => a.open(path)} title="Show in Folder" aria-label="Show in Folder">
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9 2.5h4.5V7M13.5 2.5 7.5 8.5M12 9.5v3.5a.5.5 0 0 1-.5.5h-8a.5.5 0 0 1-.5-.5v-8a.5.5 0 0 1 .5-.5H7" /></svg>
         </button>
-      : <button className={`btn small ${primaryOpen && OPEN_IN[ext] ? "primary" : ""}`} onClick={() => a.open(path)} title="Open the file in an app outside CatChat Desktop">Open in {OPEN_IN[ext] ?? "Default App"}</button>)}
+      : <button className="btn small" onClick={() => a.open(path)}>Show in Folder</button>)}
     {show("diff") && a.canDiff(path) && <button className="btn small" onClick={() => a.diff(path)} title="Show the changes since the last commit">Changes</button>}
   </>;
 }
 
-// Only Office files get a name. Other files get "Open".
-const OPEN_IN: Record<string, string> = { xlsx: "Excel", xls: "Excel", csv: "Excel", docx: "Word", doc: "Word", pptx: "PowerPoint", ppt: "PowerPoint" };
 const sizeText = (n: number) => (n < 1024 ? `${n} bytes` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`);
 
 // A file that the student selected: the type icon, the name, a preview of a text file, and buttons.
-// Binary files (Excel, Word, PDF) are not shown here. "Open in ..." opens them in their own app.
+// Binary files (Excel, Word, PDF) get a type icon.
 function FileCard({ path, tick, onShowChanges, onPin, onRemove }: { path: string; tick: string; onShowChanges?: () => void; onPin: () => void; onRemove?: () => void }) {
   const [p, setP] = useState<FileCardData | undefined>(undefined);
   useEffect(() => { api.filePreview(path).then(setP); }, [path, tick]);
   const name = path.split("/").pop()!;
-  const ext = name.includes(".") ? name.split(".").pop()!.toLowerCase() : "";
-  const app = OPEN_IN[ext];
   const meta = [path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "", p && !p.error ? sizeText(p.size) : ""].filter(Boolean).join(" - ");
   // A page: a small header, then the first lines of a text file (like a thumbnail), or a large icon.
   return (
@@ -3547,7 +3856,8 @@ function FileCard({ path, tick, onShowChanges, onPin, onRemove }: { path: string
       </div>
       <div className="file-card-page">
         {p?.error && <div className="file-card-msg">{p.error}</div>}
-        {p && !p.error && !p.binary && <pre className="file-card-text">{p.text}</pre>}
+        {/* The text is a small picture of the page (.55rem). The name and Open are the real content. */}
+        {p && !p.error && !p.binary && <pre className="file-card-text" aria-hidden="true">{p.text}</pre>}
         {p?.image && <img className="file-card-image" src={p.image} alt={name} />}
         {p?.binary && !p.image && <div className="file-card-big"><FileIcon name={name} /></div>}
       </div>
@@ -3579,9 +3889,9 @@ function Tool({ it }: { it: ToolItem }) {
 // The message box, with a toolbar under it: the model, the mode, and Undo (children), and Send or Stop.
 interface ComposerProps {
   busy: boolean; onSend: (text: string) => unknown; onStop: () => unknown; editorText?: string; clearEditorText: () => void;
-  canUndo: boolean; onUndo: () => void; below: ReactNode; context: string; onCycleThinking?: () => unknown;
+  canUndo: boolean; onUndo: () => void; below: ReactNode; context: string;
 }
-function Composer({ busy, onSend, onStop, editorText, clearEditorText, canUndo, onUndo, below, context, onCycleThinking }: ComposerProps) {
+function Composer({ busy, onSend, onStop, editorText, clearEditorText, canUndo, onUndo, below, context }: ComposerProps) {
   const [text, setText] = useState("");
   const ref = useRef<HTMLTextAreaElement>(null);
   // The suggestion: the rest of the message in gray after the text. Tab accepts it, Escape hides it.
@@ -3594,7 +3904,11 @@ function Composer({ busy, onSend, onStop, editorText, clearEditorText, canUndo, 
     if (text.trim().length < 3 || text.startsWith("/") || !el || el.selectionStart !== text.length) return;
     const t = setTimeout(async () => {
       const h = await api.suggest(text, context);
-      if (ref.current?.value === text && ref.current.selectionStart === text.length) setHint(h);
+      if (ref.current?.value === text && ref.current.selectionStart === text.length) {
+        setHint(h);
+        // The gray text is not read by a screen reader, so say it.
+        if (h) announce(`Suggestion: ${h}. Press Tab to accept it.`);
+      }
     }, 450);
     return () => clearTimeout(t);
   }, [text]);
@@ -3613,22 +3927,23 @@ function Composer({ busy, onSend, onStop, editorText, clearEditorText, canUndo, 
     setHint("");
   };
   return (
-    <footer className="composer">
+    <section className="composer" aria-label="Message box">
       <div className="composer-left composer-field">
         {/* The gray suggestion: a copy of the text (invisible) and the suggestion, under the text field. */}
         <div className="input-field composer-ghost" ref={ghost} aria-hidden="true">
           <span className="ghost-text">{text}</span><span className="ghost-hint">{hint}</span>
           {hint && <span className="ghost-key">Tab</span>}
         </div>
+        <span id="composer-help" className="sr-only">Enter sends. Shift+Enter is a new line.{busy ? " The agent is working. Your message waits until it is done. Escape stops the agent." : ""}{hint ? ` Suggestion: ${hint}. Tab accepts it, Escape hides it.` : ""}</span>
         <textarea className="input-field" ref={ref} value={text} autoFocus rows={Math.min(8, Math.max(3, (text + hint).split("\n").length))}
+          aria-label="Message to CatChat" aria-describedby="composer-help"
           placeholder={busy ? "The agent is working. Your message waits until it is done." : "Ask CatChat Desktop. Enter sends, Shift+Enter is a new line."}
           onChange={(e) => setText(e.target.value)}
           onScroll={(e) => { if (ghost.current) ghost.current.scrollTop = (e.target as HTMLElement).scrollTop; }}
           onSelect={(e) => { if (hint && (e.target as HTMLTextAreaElement).selectionStart !== text.length) setHint(""); }}
           onKeyDown={(e) => {
+            // Tab accepts a suggestion. With no suggestion, Tab and Shift+Tab move the focus.
             if (e.key === "Tab" && hint && !e.shiftKey) { e.preventDefault(); setText(text + hint); setHint(""); return; }
-            // Shift+Tab: the next thinking level, like in the terminal.
-            if (e.key === "Tab" && e.shiftKey && onCycleThinking) { e.preventDefault(); onCycleThinking(); return; }
             if (e.key === "Escape" && hint) { e.preventDefault(); setHint(""); return; }
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit(); }
             if (e.key === "Escape" && busy) onStop();
@@ -3638,11 +3953,11 @@ function Composer({ busy, onSend, onStop, editorText, clearEditorText, canUndo, 
         {busy
           ? <button className="btn danger send" onClick={onStop} title="The agent is working. Click or press Escape to stop it."><span className="spinner" aria-hidden="true" />Stop</button>
           : <button className="btn primary send" onClick={submit} disabled={!text.trim()}>Send</button>}
-        <button className="btn" onClick={onUndo} disabled={busy || !canUndo}
-          title={canUndo ? "Put back the files the agent changed in your last request" : "Nothing to undo yet"}>Undo</button>
+        <button className="btn" onClick={() => { if (!busy && canUndo) onUndo(); }} aria-disabled={busy || !canUndo}
+          title={busy ? "Wait until the agent is done" : canUndo ? "Put back the files the agent changed in your last request" : "Nothing to undo yet"}>Undo</button>
         <div className="below-send">{below}</div>
       </div>
-    </footer>
+    </section>
   );
 }
 
@@ -3650,11 +3965,12 @@ function Composer({ busy, onSend, onStop, editorText, clearEditorText, canUndo, 
 const Dots = () => <span className="dots" aria-hidden="true">...</span>;
 
 // A model error in plain words, with the full text under "Details". explainError (chat.ts) knows the CatChat errors.
-function ModelError({ text }: { text: string }) {
+function ModelError({ text, alert }: { text: string; alert?: boolean }) {
   const plainText = explainError(text);
-  if (!plainText) return <div className="notice error">{text}</div>;
+  const role = alert ? "alert" : undefined;
+  if (!plainText) return <div className="notice error" role={role}>{text}</div>;
   return (
-    <div className="notice error">
+    <div className="notice error" role={role}>
       <div>{plainText}</div>
       <details className="error-details"><summary>Details</summary><pre>{text}</pre></details>
     </div>
@@ -3672,19 +3988,33 @@ const clock = (ms: number) => { const s = Math.max(0, Math.round(ms / 1000)); re
 // The student can then use Stop, or Help > Diagnostics. A running tool sends no events, so then there is no warning.
 // After RETRY_MS with no data, "Stop and Retry" stops the request and asks the model to continue.
 const QUIET_MS = 20_000;
-const RETRY_MS = 120_000;
+// Before pi's 90 s idle timeout (bin/settings.js), so the student can act first.
+const RETRY_MS = 60_000;
 export const RETRY_PROMPT = "Continue. Your last answer stopped before it was complete.";
+// Stop the request, wait until pi stops (else pi queues the prompt), then ask the model to continue.
+async function sendContinue() {
+  await api.command({ type: "abort" });
+  for (let i = 0; i < 40 && (await api.command({ type: "get_state" })).data?.isStreaming; i++) await new Promise((ok) => setTimeout(ok, 250));
+  await api.command({ type: "prompt", message: RETRY_PROMPT });
+}
+
+// After a network error: ask the model to continue. The student does not type the message again.
+function TryAgainButton({ onDone }: { onDone?: () => void }) {
+  const [sending, setSending] = useState(false);
+  return <button className="btn small" disabled={sending} onClick={async () => { setSending(true); await sendContinue(); setSending(false); onDone?.(); }}>{sending ? "Sending..." : "Try Again"}</button>;
+}
+
 function Working({ toolRunning, compacting }: { toolRunning: boolean; compacting?: Compacting }) {
   useTick();
   const [retrying, setRetrying] = useState(false);
   const now = Date.now();
   const quiet = activity.last ? now - activity.last : 0;
+  // A screen reader does not see the stall text appear. Say it one time when "Stop and Retry" shows.
+  const stalled = quiet >= RETRY_MS && !toolRunning && !compacting;
+  useEffect(() => { if (stalled) announce("The model stopped sending. Use Stop and Retry."); }, [stalled]);
   const retry = async () => {
     setRetrying(true);
-    await api.command({ type: "abort" });
-    // Wait until pi stops, else pi queues the prompt.
-    for (let i = 0; i < 40 && (await api.command({ type: "get_state" })).data?.isStreaming; i++) await new Promise((ok) => setTimeout(ok, 250));
-    await api.command({ type: "prompt", message: RETRY_PROMPT });
+    await sendContinue();
     setRetrying(false);
   };
   // A compaction sends no events. It is not a stall, so no warning and no Stop and Retry.
@@ -3749,16 +4079,17 @@ function Diagnostics({ model, log, onClose }: { model: Model | undefined; log: s
     "== CatChat CLI stderr (last lines) ==", log.split("\n").slice(-40).join("\n"),
   ].join("\n");
   const copy = async () => { await navigator.clipboard.writeText(report()); setCopied(true); setTimeout(() => setCopied(false), 2000); };
+  const ref = useModal(onClose);
   return (
-    <div className="overlay" onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); onClose(); } }}>
-      <div className="window diagnostics" role="dialog" aria-modal="true" aria-label="Diagnostics">
+    <div className="overlay">
+      <div className="window diagnostics" role="dialog" aria-modal="true" aria-label="Diagnostics" ref={ref}>
         <div className="window-title"><img src={logo} alt="" /><span>Diagnostics</span></div>
-        <div className="diag-tabs" role="tablist">
+        <div className="diag-tabs" role="tablist" aria-label="Diagnostics" onKeyDown={tabKeys}>
           {[["requests", `Requests (${rows.length})`], ["errors", `Errors (${errors.length})`], ["network", "Network"], ["raw", "Raw stream"], ["stderr", "CatChat CLI output"]].map(([k, label]) => (
-            <button key={k} role="tab" aria-selected={tab === k} className={`btn small${tab === k ? " primary" : ""}`} onClick={() => setTab(k)}>{label}</button>
+            <button key={k} id={`diag-tab-${k}`} role="tab" aria-selected={tab === k} aria-controls="diag-panel" tabIndex={tab === k ? 0 : -1} className={`btn small${tab === k ? " primary" : ""}`} onClick={() => setTab(k)}>{label}</button>
           ))}
         </div>
-        <div className="window-body diag-body">
+        <div className="window-body diag-body" id="diag-panel" role="tabpanel" aria-labelledby={`diag-tab-${tab}`} tabIndex={0}>
           {tab === "requests" && (rows.length === 0 ? <p>No model requests yet. Send a message, then look again.</p> : (
             <table className="diag-table">
               <thead><tr><th>Start</th><th title="X-CatChat-Request-Id: give it to the CatChat staff to find the request">ID</th><th>Model</th><th>Status</th><th title="Time to the HTTP answer">Answer</th><th title="Time to the first chunk">First</th><th>Total</th><th title="The longest time with no chunk">Max gap</th><th>Chunks</th><th title="Thinking characters: from the server / on the screen">Thinking</th><th>Text</th><th>Max tokens</th><th>Result</th></tr></thead>
@@ -3768,7 +4099,7 @@ function Diagnostics({ model, log, onClose }: { model: Model | undefined; log: s
                     <td>{new Date(r.t).toLocaleTimeString()}</td><td className="diag-id">{r.id ?? ""}</td><td>{r.model}</td><td>{r.status ?? (r.live ? "..." : "")}</td>
                     <td>{ms(r.ttfbMs)}</td><td>{ms(r.firstChunkMs)}</td><td>{ms(r.durationMs)}</td><td>{ms(r.maxGapMs)}{r.live && (r.gapMs ?? 0) >= 5000 ? ` (now ${ms(r.gapMs)})` : ""}</td><td>{r.chunks}</td>
                     <td>{num(rawThinking(r))} / {num(r.uiThinkingChars)}</td><td>{num(r.fields?.content ?? 0)}</td><td>{num(r.maxTokens)}</td>
-                    <td className="diag-result">{r.live ? "Running" : r.error ? r.error.slice(0, 160) : `${r.stopReason ?? ""}${r.finish ? ` (${r.finish})` : ""}`}</td>
+                    <td className="diag-result">{requestFlag(r) && <strong>{requestFlag(r) === "bad" ? "Error: " : "Check: "}</strong>}{r.live ? "Running" : r.error ? r.error.slice(0, 160) : `${r.stopReason ?? ""}${r.finish ? ` (${r.finish})` : ""}`}</td>
                   </tr>
                 ))}
               </tbody>
@@ -3784,10 +4115,13 @@ function Diagnostics({ model, log, onClose }: { model: Model | undefined; log: s
             <div className="diag-net">
               <p>The test gets the model list 3 times, then asks {model?.id ?? "the model"} for a 1-token answer. The 1-token time includes the wait on the model server.</p>
               <div><button className="btn primary" onClick={test} disabled={testing}>{testing ? "Testing..." : "Test the connection"}</button></div>
-              {net?.error && <p className="error">{net.error}</p>}
+              <ErrorText text={net?.error} />
               {net?.results && (
                 <table className="diag-table"><tbody>
-                  {net.results.map((r, i) => <tr key={i} className={r.error || (r.status ?? 0) >= 400 ? "bad" : r.ms > 5000 ? "warn" : ""}><td>{r.label}</td><td>{ms(r.ms)}</td><td>{r.status ?? ""}</td><td className="diag-result">{r.error ?? r.note}</td></tr>)}
+                  {net.results.map((r, i) => {
+                    const flag = r.error || (r.status ?? 0) >= 400 ? "bad" : r.ms > 5000 ? "warn" : "";
+                    return <tr key={i} className={flag}><td>{r.label}</td><td>{ms(r.ms)}</td><td>{r.status ?? ""}</td><td className="diag-result">{flag && <strong>{flag === "bad" ? "Error: " : "Slow: "}</strong>}{r.error ?? r.note}</td></tr>;
+                  })}
                 </tbody></table>
               )}
               {net?.api && <p className="muted small">Server: {net.api}</p>}
@@ -3828,11 +4162,7 @@ function Dialog({ req, onAnswer }: { req: Rec; onAnswer: (resp: object) => void 
   const [value, setValue] = useState(req.prefill ?? "");
   const [always, setAlways] = useState(false);
   const cancel = () => onAnswer({ id: req.id, cancelled: true });
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && cancel();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [req.id]);
+  const ref = useModal(cancel);
 
   const lines = plain(req.title ?? "").split("\n");
   const question = lines[0];
@@ -3845,15 +4175,17 @@ function Dialog({ req, onAnswer }: { req: Rec; onAnswer: (resp: object) => void 
 
   return (
     <div className="overlay">
-      <div className="window dialog-window" role="dialog" aria-modal="true" aria-label={question}>
+      {/* The description has the command, the warning, and the message, so a screen reader says them with the question. */}
+      <div className="window dialog-window" role="dialog" aria-modal="true" aria-label={question} ref={ref}
+        aria-describedby={[detail && "dialog-detail", isCommand && "dialog-warning", req.message && "dialog-message"].filter(Boolean).join(" ") || undefined}>
         <div className="window-title">
           <img src={logo} alt="" />
           <span>{question}</span>
         </div>
         <div className="window-body">
-          {detail && <pre className="dialog-detail">{detail}</pre>}
-          {isCommand && <div className="what-note change">This command can change files on your computer. Allow it only if you trust it.</div>}
-          {req.message && <p>{plain(req.message)}</p>}
+          {detail && <pre id="dialog-detail" className="dialog-detail">{detail}</pre>}
+          {isCommand && <div id="dialog-warning" className="what-note change">This command can change files on your computer. Allow it only if you trust it.</div>}
+          {req.message && <p id="dialog-message">{plain(req.message)}</p>}
           {(req.method === "input" || req.method === "editor") && (
             <textarea className="input-field" autoFocus rows={req.method === "editor" ? 10 : 2} value={value} placeholder={req.placeholder}
               onChange={(e) => setValue(e.target.value)}

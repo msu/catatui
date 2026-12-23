@@ -1,8 +1,8 @@
 # Feature: Website
 
-The site is one static page in `docs/`, at https://catatui.cs.montana.edu. GitHub Pages publishes this folder from the master branch. The folder also holds the install scripts: `docs/install.sh` and `docs/install.ps1` for CatChat CLI, and `docs/catai/` for the hidden test installers of the desktop app (see [../infrastructure/catai-install.md](../infrastructure/catai-install.md)).
+The site is one static page in `docs/`, at https://catatui.cs.montana.edu. GitHub Pages publishes this folder from `fall-2026`, and then from `master` (`/docs`) after the switch (card-39). The folder also holds the install scripts: `docs/install.sh` and `docs/install.ps1` for catatui, `docs/catai/` for the hidden catai test installers (see [../infrastructure/catai-install.md](../infrastructure/catai-install.md)), and `docs/desktop/` for the hidden CatChat Desktop fast channel (see [../infrastructure/fast-channel.md](../infrastructure/fast-channel.md)).
 
-The page and the install scripts still use the old name catatui. The install scripts get the `fall-2026` branch of `msu/catatui`.
+The page and the catatui and catai scripts still use the old name catatui, and they get the `fall-2026` branch of `msu/catatui`. On `master` they stay the same as on `fall-2026`, so the switch does not change the live site.
 
 ## Decisions
 

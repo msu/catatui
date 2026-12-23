@@ -151,7 +151,7 @@ export function registerAdvising(pi: ExtensionAPI) {
     event.systemPromptOptions.sections = { ...event.systemPromptOptions.sections, "academic-advising": ADVISOR_PROMPT };
   });
 
-  // Send a plan to the advisor (MOCK). The student always approves first, also in yolo mode.
+  // Send a plan to the advisor (MOCK). The student always approves first, in all modes.
   // The mock saves the plan as Markdown in the advising folder, in "Submitted plans", and gives a confirmation number.
   pi.registerTool({
     name: "advising_submit_plan",

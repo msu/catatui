@@ -89,3 +89,82 @@ test("fetchModels reads /v2/model/info when /v1 has no limits", async () => {
     globalThis.fetch = orig;
   }
 });
+
+test("fetchModels (MindRouter): limits and features from /v1/models, aliases, no /model/info, embeddings hidden", async () => {
+  const { fetchModels } = await import("../src/catchat/models.ts");
+  const orig = globalThis.fetch;
+  const urls: string[] = [];
+  // The shape of the MindRouter docs (v2.9.117) and the test server's model catalog (2026-12-14).
+  const caps = (tools: boolean, thinking = false, embeddings = false) => ({ multimodal: false, embeddings, structured_output: true, thinking, tools });
+  const data = [
+    { id: "Qwen3.8-27B", context_length: 1000000, capabilities: { ...caps(true, true), multimodal: true } },
+    { id: "codegemma:7b", context_length: 8192, capabilities: caps(false) },
+    { id: "gpt-oss:120b", context_length: 32768, capabilities: caps(true, true) },
+    { id: "qwen3-embedding:8b", context_length: 32768, capabilities: caps(true, false, true) },
+    { id: "qwen-newest", context_length: 1000000, capabilities: caps(true, true), is_alias: true, alias_target: "Qwen3.8-27B" },
+  ];
+  globalThis.fetch = (async (url: string) => { urls.push(String(url)); return { ok: true, json: async () => ({ object: "list", data }) }; }) as unknown as typeof fetch;
+  try {
+    const models = await fetchModels("k", new AbortController().signal);
+    assert.deepEqual(urls.map((u) => new URL(u).pathname), ["/v1/models"]);
+    assert.deepEqual(models.map((m) => m.id), ["Qwen3.8-27B", "gpt-oss:120b", "qwen-newest", "codegemma:7b"]);
+    const [q, g, alias, cg] = models;
+    assert.equal(q.contextWindow, 80_000);
+    assert.equal(q.maxTokens, 32768);
+    assert.deepEqual(q.input, ["text", "image"]);
+    assert.equal(g.contextWindow, 32768);
+    assert.equal(g.maxTokens, 16384);
+    assert.equal(g.reasoning, true);
+    assert.match(alias.name ?? "", /^Now Qwen3\.8-27B\. Alibaba/);
+    assert.equal(cg.reasoning, false);
+    assert.match(cg.name ?? "", /No tools/);
+  } finally {
+    globalThis.fetch = orig;
+  }
+});
+
+test("pickModelId: the first choice that CatChat has, else the first choice", async () => {
+  const { pickModelId, MAIN_MODELS, FAST_MODELS } = await import("../src/catchat/config.ts");
+  assert.equal(pickModelId(["Qwen3.8-27B", "qwen-newest"], MAIN_MODELS), "qwen-newest");
+  assert.equal(pickModelId(["Qwen3.8-27B", "gemma4-31B-it"], MAIN_MODELS), "Qwen3.8-27B");
+  assert.equal(pickModelId(["Qwen3.8-27B", "gemma4-31B-it"], FAST_MODELS), "gemma4-31B-it");
+  assert.equal(pickModelId([], FAST_MODELS), "gemma-newest");
+});
+
+test("endText: a refused key (401, LiteLLM or MindRouter) tells the student to sign in again", async () => {
+  const { endText, KEY_TEXT } = await import("../src/catchat/answer-room.ts");
+  assert.equal(endText({ stopReason: "error", errorMessage: '401 {"detail":"Invalid API key"}' }), KEY_TEXT);
+  assert.equal(endText({ stopReason: "error", errorMessage: "401 Authentication Error, Invalid proxy server token passed." }), KEY_TEXT);
+  assert.equal(endText({ stopReason: "error", errorMessage: "503 No healthy backends available for this model" }), undefined);
+});
+
+test("endText: no connection after the retries says to check the network and the VPN; a 503 does not", async () => {
+  const { endText, NETWORK_TEXT } = await import("../src/catchat/answer-room.ts");
+  for (const e of ["Connection error.", "fetch failed", "getaddrinfo ENOTFOUND catchat-api.msu.montana.edu", "Request timed out.", "terminated", "Body Timeout Error"]) {
+    assert.equal(endText({ stopReason: "error", errorMessage: e }), NETWORK_TEXT, e);
+  }
+  assert.equal(endText({ stopReason: "error", errorMessage: "503 Service Unavailable" }), undefined);
+});
+
+test("agent_settled: a network error in RPC mode (Desktop) adds no notice and no editor text, so Try Again stays on the last item", async () => {
+  const { registerAnswerRoom, NETWORK_TEXT, NO_ANSWER_TEXT } = await import("../src/catchat/answer-room.ts");
+  const { fakeCtx, fakePi } = await import("./fake-pi.ts");
+  for (const mode of ["rpc", "tui"]) {
+    const { pi, fire } = fakePi();
+    registerAnswerRoom(pi);
+    const f = fakeCtx("/tmp", { mode });
+    let editor = "";
+    Object.assign(f.ctx.ui, { getEditorText: () => editor, setEditorText: (t: string) => { editor = t; } });
+    const settle = async (message: object) => {
+      await fire("agent_start", {}, f.ctx);
+      await fire("message_end", { message: { role: "assistant", ...message } }, f.ctx);
+      await fire("agent_settled", { aborted: false }, f.ctx);
+    };
+    await settle({ stopReason: "error", errorMessage: "Connection error." });
+    assert.deepEqual(f.notices.map((n) => n.text), mode === "rpc" ? [] : [NETWORK_TEXT], mode);
+    assert.equal(editor === "", mode === "rpc", mode);
+    // Other end texts still show in RPC mode.
+    await settle({ stopReason: "stop", content: [] });
+    assert.equal(f.notices.at(-1)?.text, NO_ANSWER_TEXT);
+  }
+});

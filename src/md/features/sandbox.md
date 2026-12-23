@@ -7,7 +7,9 @@ The agent can use only files in the folder where CatChat CLI started. There are 
 
 ## Behavior
 
-- The sandbox is on by default and applies in all modes, also in `yolo`.
+- The sandbox is on by default and applies in all modes.
+- CatChat CLI does not start in the home folder, a folder above it, or the top folder of a disk (`unsafeProject` in bin/os-sandbox.js). It tells the student to open a project folder. This also applies with `--no-sandbox` and in the desktop app. Reason: there the agent can change shell start files and login items (the human's decision, 2026-12-14).
+- The change-tool question (permissions.ts) reads each path like the tools do: no leading `@`, `~` and `$HOME` expanded, real paths (`projectRel` in sandbox.ts). So `~/.zshenv` or a link to a folder outside counts as outside the project, and auto and accept-edits mode ask.
 - To turn it off, use `/mode sandbox off`, the Sandbox item in the CatChat Desktop menu, or `catchat --no-sandbox`. The footer then shows "sandbox: off".
 - File tools (`read`, `write`, `edit`, `grep`, `find`, `ls`): CatChat CLI blocks a path outside the folder.
 - Shell tools (`bash`, `powershell`, and `server start`): CatChat CLI blocks a command that contains a path outside the folder (`shellOutside`):
@@ -15,7 +17,7 @@ The agent can use only files in the folder where CatChat CLI started. There are 
   - variables: `$NAME` and `${NAME}` get their value from the environment. `${NAME:-x}` and other forms with an operator, `$OLDPWD`, and `$CDPATH` count as outside;
   - `\/`, quotes, and one level of braces (`{/etc,x}`) are removed or expanded before the check;
   - a bare `cd`, `cd -`, and `popd` count as outside, because they go to the home folder or the last folder.
-- Commands that the text check cannot judge (`uncheckable`): `$(...)`, backticks, `eval`, `$IFS`, escape codes (`\057`, `\x2f`, `$'...'`), and inline interpreter code (`python -c`, `node -e`, `perl -e`, `ruby -e`, `osascript -e`, `deno eval`, and others). CatChat CLI asks the student before each of these, in all modes, also in `yolo` (permissions.ts). The question starts with "The sandbox cannot check this command".
+- Commands that the text check cannot judge (`uncheckable`): `$(...)`, backticks, `eval`, `$IFS`, escape codes (`\057`, `\x2f`, `$'...'`), and inline interpreter code (`python -c`, `node -e`, `perl -e`, `ruby -e`, `osascript -e`, `deno eval`, and others). CatChat CLI asks the student before each of these, in all modes (permissions.ts). The question starts with "The sandbox cannot check this command".
 - File change tools (`move`, `copy`, `delete`, `mkdir`): CatChat CLI checks each path (`toolPaths` in config.ts), for example both `from` and `to`.
 - `run`: CatChat CLI checks the program and each argument that looks like a path, also after `=`. There is no shell, so this check is exact for the arguments. A program can still open other files itself.
 - git tools: CatChat CLI checks `path`, `paths`, and `folder`. gittools.ts also refuses a repository that starts outside the folder.

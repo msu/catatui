@@ -29,7 +29,7 @@ const shown = (e: SuggestEditor) => stripTerminalSequences(e.render(60).join("\n
 
 test("wantsSuggestion: 3 or more characters, not /commands or !shell", () => {
   assert.equal(wantsSuggestion("ab"), false);
-  assert.equal(wantsSuggestion("/mode yolo"), false);
+  assert.equal(wantsSuggestion("/mode accept-edits"), false);
   assert.equal(wantsSuggestion("!ls -la"), false);
   assert.equal(wantsSuggestion("run"), true);
 });

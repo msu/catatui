@@ -5,11 +5,11 @@
 //   variables, .. anywhere in a path, C:\). This check reads the command text only. It is a best-effort filter,
 //   not an OS sandbox, so a command can get around it. An OS sandbox for macOS is planned.
 // - uncheckable(): a command that the text check cannot judge (command substitution, eval, escape codes, inline
-//   interpreter code). permissions.ts asks the student before it runs, in all modes, also in yolo.
+//   interpreter code). permissions.ts asks the student before it runs, in all modes.
 // - run (run.ts): the same check on the program and each argument. There is no shell, so it is more exact.
 // - git tools (gittools.ts): block a path outside the project folder. gittools.ts also refuses a repository
 //   that starts outside the project folder.
-// The sandbox applies in all modes, also in yolo.
+// The sandbox applies in all modes.
 
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { existsSync, realpathSync } from "node:fs";
@@ -31,6 +31,11 @@ const UNKNOWN_VARS = ["OLDPWD", "CDPATH", "DIRSTACK"];
 // Interpreters that run inline code from an argument (python -c, node -e). The code can build any path.
 const INLINE_CODE = /^(python[0-9.]*|py|pypy[0-9.]*|node|nodejs|deno|bun|ruby|perl|php|osascript|lua|Rscript)(\.exe)?$/i;
 const INLINE_FLAGS = /^(-[a-zA-Z]*[cep]|--eval|--print|eval|run-script)$/;
+
+// An interpreter can read code from standard input even without an inline-code flag.
+export function uncheckableRunInput(program: string): string | undefined {
+  return INLINE_CODE.test(program) ? `it can run ${program} code from standard input` : undefined;
+}
 
 // A command that the text check cannot judge, with the reason, or undefined. The reason is for the student.
 export function uncheckable(command: string): string | undefined {
@@ -111,10 +116,15 @@ function real(path: string): string {
   return up === path ? path : join(real(up), basename(path));
 }
 
+// The path relative to the project folder, as the tools use it: without a leading "@", with ~ and $HOME expanded,
+// and with real paths. permissions.ts uses it too, so the question and the tool agree on the folder.
+export function projectRel(root: string, path: string): string {
+  return relative(real(root), real(resolve(root, expand(path))));
+}
+
 export function inside(root: string, path: string): boolean {
-  const full = resolve(root, expand(path));
-  if (ALLOWED.includes(full)) return true;
-  const rel = relative(real(root), real(full));
+  if (ALLOWED.includes(resolve(root, expand(path)))) return true;
+  const rel = projectRel(root, path);
   return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
 }
 

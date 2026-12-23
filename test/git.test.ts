@@ -1,13 +1,13 @@
 // git.ts (the dugite git with the safety settings), gittools.ts, and github.ts. No network: GitHub is a local server.
 import assert from "node:assert/strict";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, utimesSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { git, GitRefused, gitSync, repoRisk } from "../src/catchat/git.ts";
 import { clearGitHub, readGitHub, signInGitHub } from "../src/catchat/github.ts";
-import { commitPreview, registerGitTools } from "../src/catchat/gittools.ts";
+import { commitPreview, registerGitTools, show } from "../src/catchat/gittools.ts";
 import { fakeCtx, fakePi } from "./fake-pi.ts";
 
 const tmp = (name: string) => realpathSync(mkdtempSync(join(tmpdir(), `catchat-${name}-`)));
@@ -46,6 +46,65 @@ test("risky local settings: refused, and gitSync returns undefined", async () =>
   assert.equal(repoRisk(dir).length, 6);
   await assert.rejects(git(dir, ["status"]), GitRefused);
   assert.equal(gitSync(dir, ["status"]), undefined);
+});
+
+// A clean filter that writes a marker file, and a tracked file that git must check again (old time stamp).
+async function filterRepo(dir: string, marker: string) {
+  writeFileSync(join(dir, "a.txt"), "a\n");
+  writeFileSync(join(dir, ".gitattributes"), "* filter=x\n");
+  await git(dir, ["add", "."]);
+  await git(dir, ["commit", "-q", "-m", "a"]);
+  utimesSync(join(dir, "a.txt"), new Date(2020, 0, 1), new Date(2020, 0, 1));
+  return `[filter "x"]\n\tclean = touch '${marker}'; cat\n`;
+}
+
+test("risky settings in .git/config.worktree: refused, and the filter does not run", async () => {
+  const dir = await repo();
+  const marker = join(dir, "..", `${Date.now()}-wt-ran`);
+  const filter = await filterRepo(dir, marker);
+  appendFileSync(join(dir, ".git", "config"), "[core]\n\trepositoryformatversion = 1\n[extensions]\n\tworktreeConfig = true\n");
+  writeFileSync(join(dir, ".git", "config.worktree"), filter);
+  assert.deepEqual(repoRisk(dir), ["filter.x.clean"]);
+  assert.equal(gitSync(dir, ["status", "--porcelain"]), undefined);
+  assert.equal(existsSync(marker), false);
+});
+
+test("a nested repository with a risky setting: refused, and its filter does not run", async () => {
+  const dir = await repo();
+  const sub = join(dir, "sub");
+  mkdirSync(sub);
+  await git(sub, ["init", "-q", "-b", "main"]);
+  await git(sub, ["-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "s"]);
+  const marker = join(dir, "..", `${Date.now()}-sub-ran`);
+  const filter = await filterRepo(sub, marker);
+  await git(dir, ["add", "sub"]);
+  assert.deepEqual(repoRisk(dir), []);
+  appendFileSync(join(sub, ".git", "config"), filter);
+  assert.deepEqual(repoRisk(dir), ["sub: filter.x.clean"]);
+  await assert.rejects(git(dir, ["add", "--all"]), GitRefused);
+  assert.equal(gitSync(dir, ["status", "--porcelain"]), undefined);
+  assert.equal(existsSync(marker), false);
+});
+
+test("core.worktree is risky: git can read files outside the project", async () => {
+  const dir = await repo();
+  await git(dir, ["config", "core.worktree", tmp("outside")]);
+  assert.deepEqual(repoRisk(dir), ["core.worktree"]);
+});
+
+test("repoRisk fails closed: a config over 1 MB, or a broken config", async () => {
+  const dir = await repo();
+  appendFileSync(join(dir, ".git", "config"), `[pad]\n${"\tk = v\n".repeat(200_000)}`);
+  assert.equal(repoRisk(dir).length, 0, "20 MB is the limit, so 1.4 MB is read");
+  appendFileSync(join(dir, ".git", "config"), "[broken\n");
+  assert.deepEqual(repoRisk(dir), ["(git could not read the settings)"]);
+  assert.equal(gitSync(dir, ["status"]), undefined);
+});
+
+test("repoRisk: no repository, or the .git folder, is no risk", async () => {
+  assert.deepEqual(repoRisk(tmp("none")), []);
+  const dir = await repo();
+  assert.deepEqual(repoRisk(join(dir, ".git")), []);
 });
 
 test("GitHub SSH addresses become HTTPS; other SSH is not allowed", async () => {
@@ -177,4 +236,10 @@ test("commitPreview: the files and the diff that git_commit will commit, new fil
   assert.match(await commitPreview(dir) ?? "", /more lines\. To see all, choose No and ask for git_diff/);
   // No repository.
   assert.equal(await commitPreview(tmp("none")), undefined);
+});
+
+test("git errors: no connection adds the network and VPN hint; other errors do not", () => {
+  const r = (stderr: string) => show({ code: 128, stdout: "", stderr } as never);
+  assert.match(r("fatal: unable to access 'https://github.com/a/b/': Could not resolve host: github.com"), /check the network and the MSU VPN/);
+  assert.doesNotMatch(r("fatal: not a git repository"), /MSU VPN/);
 });
