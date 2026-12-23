@@ -1,4 +1,6 @@
-// The sign-in screen: MSU SSO in the system sign-in sheet, or a pasted key. See src/md/features/mobile.md.
+// The sign-in screen: the MSU sign-in (device_link.dart) in the system sign-in sheet, or a pasted key. See src/md/features/mobile.md.
+
+import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -7,16 +9,25 @@ import 'package:flutter/services.dart';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter_web_auth_2/flutter_web_auth_2.dart';
-import 'package:url_launcher/url_launcher.dart';
 
+import 'answer_link.dart';
 import 'app_state.dart';
 import 'auth.dart';
 import 'feedback.dart';
 import 'config.dart';
+import 'device_link.dart';
 import 'settings_screen.dart';
 import 'sign_in_keep_alive.dart';
 
-const networkNote = 'The sign-in pages work only on the MSU network. If a page does not load, connect to the MSU VPN.';
+const networkNote = 'If the sign-in page does not load, connect to the MSU VPN.';
+
+// Opens the sign-in page in the system sheet, and ends when the sheet closes. The tests set it.
+@visibleForTesting
+Future<void> Function(Uri url) openSignInPage = (url) => FlutterWebAuth2.authenticate(
+  url: url.toString(),
+  callbackUrlScheme: 'catai',
+  options: FlutterWebAuth2Options(preferEphemeral: defaultTargetPlatform != TargetPlatform.android),
+);
 
 class SignInScreen extends StatefulWidget {
   const SignInScreen({super.key, required this.app, this.renewing = false});
@@ -44,8 +55,8 @@ class _SignInScreenState extends State<SignInScreen> {
     try {
       final c = await signIn();
       if (c != null) {
-        await widget.app.signIn(c);
-        if (widget.renewing && mounted) Navigator.of(context).pop();
+        final done = await widget.app.signIn(c, confirmRemove: _confirmRemove);
+        if (done && widget.renewing && mounted) Navigator.of(context).pop();
       }
     } on SignInError catch (e) {
       _error = e.message;
@@ -58,35 +69,58 @@ class _SignInScreenState extends State<SignInScreen> {
     }
   }
 
+  // The app cannot tell if the chats on the phone are of this student.
+  Future<bool> _confirmRemove(bool ownerKnown) async {
+    if (!mounted) return false;
+    final yes = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Remove the saved chats?'),
+        content: Text(
+          'catai cannot tell if the chats on this phone are yours. To keep them private, this sign-in removes the saved chats and reports. '
+          'You cannot undo this.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.of(context).pop(true), child: const Text('Remove and Sign In')),
+        ],
+      ),
+    );
+    return yes ?? false;
+  }
+
   // The system sheet is Safari (or Chrome), so Paste, password AutoFill and the MSU MFA prompts work as in the
   // browser. iOS: preferEphemeral keeps no cookies, so a different student can sign in on the same phone, and iOS
-  // does not ask "catai wants to use ... to sign in". Android: the private Chrome tab lost the catchat-access
-  // cookie during the Microsoft and Duo steps ("Invalid state parameter", or the Key Manager page instead of
-  // "Create key"), so Android uses a normal tab.
+  // does not ask "catai wants to use ... to sign in". Android: the private Chrome tab lost the cookie of the sign-in
+  // page during the Microsoft and Duo steps, so Android uses a normal tab.
+  // The page has no address that closes the sheet: the student closes it after "Approve". The app gets the key as soon
+  // as the approval is there, and a closed page with no approval is a cancel.
   Future<Credential?> _sso() async {
-    final problem = await signInPageProblem(widget.app.client);
-    if (problem != null) throw SignInError('$problem $networkNote');
-    final request = SsoRequest();
-    final forwarder = await LoopbackForwarder.start();
-    // The student may leave the app during the sign-in (the Authenticator app, a password app).
-    final lifecycle = AppLifecycleListener(onResume: () => forwarder.ensureListening());
-    final String result;
+    final link = await DeviceLink.request(widget.app.client);
+    await signInKeepAlive(true);
     try {
-      await signInKeepAlive(true);
-      result = await FlutterWebAuth2.authenticate(
-        url: request.url.toString(),
-        callbackUrlScheme: appCallbackScheme,
-        options: FlutterWebAuth2Options(preferEphemeral: defaultTargetPlatform != TargetPlatform.android),
+      unawaited(
+        openSignInPage(link.url).then(
+          (_) => link.pageClosed(),
+          onError: (Object e) => link.pageClosed(
+            e is PlatformException && e.code == 'CANCELED' ? null : SignInError('The sign-in page did not open. Try again, or tap "Paste a key".'),
+          ),
+        ),
       );
-    } on PlatformException catch (e) {
-      if (e.code == 'CANCELED') return null;
-      throw SignInError('The sign-in page did not open (${e.message ?? e.code}). Try again.');
+      return await link.key();
     } finally {
-      lifecycle.dispose();
-      await forwarder.close();
       await signInKeepAlive(false);
     }
-    return request.exchange(widget.app.client, request.codeFrom(Uri.parse(result)));
+  }
+
+  // Opens the page of the VPN app in the App Store or Google Play.
+  Future<void> _getVpn() async {
+    final address = Uri.parse(defaultTargetPlatform == TargetPlatform.android ? vpnAppAndroid : vpnAppIos);
+    var opened = false;
+    try {
+      opened = await openOutside(address);
+    } catch (_) {}
+    if (!opened && mounted) setState(() => _error = 'The store did not open. Search for "Cisco Secure Client" in the store of your phone.');
   }
 
   Future<Credential?> _paste() async {
@@ -142,10 +176,21 @@ class _SignInScreenState extends State<SignInScreen> {
                     ),
                   const SizedBox(height: 16),
                   Text(networkNote, textAlign: TextAlign.center, style: theme.textTheme.bodySmall),
+                  Center(
+                    child: TextButton.icon(
+                      onPressed: _getVpn,
+                      icon: const Icon(Icons.vpn_lock),
+                      label: const Text('Get the VPN App (Cisco Secure Client)', textAlign: TextAlign.center),
+                    ),
+                  ),
+                  Text('In the VPN app, connect to $vpnAddress.', textAlign: TextAlign.center, style: theme.textTheme.bodySmall),
                   const SizedBox(height: 8),
                   // The reasons that reviews and the IT help pages of universities name most for a sign-in page
                   // that stays empty or goes in a circle.
+                  // internalAddSemanticForOnTap: the row is a button for a screen reader. Without it VoiceOver read it as
+                  // text, and a student who cannot see the arrow did not know that it opens. Flutter plans this default.
                   const ExpansionTile(
+                    internalAddSemanticForOnTap: true,
                     title: Text('The sign-in page does not load?'),
                     tilePadding: EdgeInsets.zero,
                     childrenPadding: EdgeInsets.only(bottom: 8),
@@ -208,15 +253,12 @@ class _PasteKeyDialogState extends State<PasteKeyDialog> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const Text(
-              '1. Open catchat access.\n'
-              '2. Tap "API Keys" and then "+ Free Key".\n'
-              '3. Give the key a unique name and select "Student" as your Team.\n'
-              '4. Tap "Create Key", copy the key, and paste it here.',
+              '1. Open the CatChat key page and tap "Login with Montana State University".\n'
+              '2. Tap "Dashboard" at the top, then "+ Create New Key".\n'
+              '3. Follow the steps, copy the key, and paste it here.\n\n'
+              'A key from before December 21, 2026 does not work any more.',
             ),
-            TextButton(
-              onPressed: () => launchUrl(Uri.parse(catchatAccess), mode: LaunchMode.externalApplication),
-              child: const Text('Open catchat access'),
-            ),
+            TextButton(onPressed: () => openOutside(Uri.parse(keyPage)), child: const Text('Open the CatChat key page')),
             TextField(
               controller: _key,
               autocorrect: false,

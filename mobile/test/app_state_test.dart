@@ -5,7 +5,6 @@ import 'dart:io';
 import 'package:catai/app_state.dart';
 import 'package:catai/auth.dart';
 import 'package:catai/chats.dart';
-import 'package:catai/demo_tools.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -335,7 +334,9 @@ void main() {
   });
 
   test('a key that stops working gives the reason for the sign-in screen, and the chats stay', () async {
-    final app = await signedIn();
+    final app = newApp();
+    await app.load();
+    await app.signIn(Credential(key: 'sk-a', expires: DateTime.now().add(const Duration(days: 100)), user: 'n12a345_catai-mobile'));
     app.send('Hi');
     await idle(app);
     chatStatus = 401;
@@ -344,7 +345,7 @@ void main() {
     expect(app.credential, isNull);
     expect(app.notice, AppState.keyStopped);
     expect(app.chats.length, 1);
-    await app.signIn(Credential(key: 'sk-b', expires: DateTime.now().add(const Duration(days: 100))));
+    await app.signIn(Credential(key: 'sk-b', expires: DateTime.now().add(const Duration(days: 100)), user: 'n12a345_catai-mobile'));
     expect(app.notice, isNull);
     expect(app.chats.length, 1);
   });
@@ -462,15 +463,13 @@ void main() {
     expect([copy.id, copy.messages.single.text], [chat.id, chat.messages.single.text]);
   });
 
-  group('demo mode', () {
+  group('the request and the start of an answer', () {
     // The replies of CatChat, one for each request. The test reads the requests from chatRequests.
     late List<String> replies;
 
-    AppState demoApp({bool demo = true}) => AppState(
+    AppState newApp() => AppState(
       secrets: secrets,
       store: ChatStore(dir),
-      demo: demo,
-      assets: (path) => File(path).readAsString(),
       client: MockClient.streaming((req, body) async {
         if (req.url.path == '/v1/models') {
           return http.StreamedResponse(
@@ -508,152 +507,28 @@ void main() {
           ],
         })}\ndata: [DONE]\n';
 
-    Future<AppState> start({bool demo = true}) async {
-      final app = demoApp(demo: demo);
+    Future<AppState> start() async {
+      final app = newApp();
       await app.load();
       await app.signIn(Credential(key: 'sk-a', expires: DateTime.now().add(const Duration(days: 100))));
       return app;
     }
 
-    test('the model calls a mock tool, the app runs it, and the answer comes', () async {
-      replies = [
-        toolCall('catalog_search', {'term': 'Spring 2027', 'subject': 'CSCI'}),
-        '${delta('Six classes.')}data: [DONE]\n',
-      ];
-      final app = await start();
-      app.send('What classes in computer science are offered next spring?');
-      await idle(app);
-
-      final answer = app.chat.messages.last;
-      expect(answer.text, 'Six classes.');
-      expect(answer.lookups, ['class catalog (Spring 2027, CSCI)']);
-      expect(app.error, isNull);
-
-      // The first request has the tools and the demo prompt.
-      expect((chatRequests.first['tools'] as List).length, DemoTools.specs.length);
-      expect(chatRequests.first['messages'][0]['content'], contains('DEMO MODE'));
-      // The second request has the tool call and the tool result with the mock data.
-      final second = chatRequests[1]['messages'] as List;
-      expect([for (final m in second) m['role']], ['system', 'user', 'assistant', 'tool']);
-      expect(second[2]['tool_calls'][0]['function']['name'], 'catalog_search');
-      expect(second[3]['tool_call_id'], 'call_1');
-      expect(second[3]['content'], startsWith('MOCK DATA'));
-      expect(second[3]['content'], contains('CSCI 468'));
-
-      // The lookup rows are saved with the chat. The tool results are not.
-      // The save at the end of the answer is not awaited by the app: wait for it, then read the file.
-      await app.saveNow();
-      final saved = (await ChatStore(dir).list()).single;
-      expect(saved.messages.last.lookups, ['class catalog (Spring 2027, CSCI)']);
-      expect(saved.messages.length, 2);
-    });
-
-    test('empty lines before a tool call and at the start of the answer go away', () async {
-      replies = ['${delta('\n\n')}${toolCall('campus_activities', {})}', '${delta('\n')}${delta('  \nWednesday: trivia.')}data: [DONE]\n'];
+    test('empty lines at the start of the answer go away', () async {
+      replies = ['${delta('\n\n')}${delta('\n')}${delta('  \nWednesday: trivia.')}data: [DONE]\n'];
       final app = await start();
       app.send('Activities?');
       await idle(app);
       expect(app.chat.messages.last.text, 'Wednesday: trivia.');
     });
 
-    test('text before a tool call stays, and two rounds of tools work', () async {
-      replies = [
-        '${delta('Let me check.')}${toolCall('campus_activities', {'category': 'Arts'})}',
-        toolCall('formal_verification_paths', {}),
-        '${delta('Here it is.')}data: [DONE]\n',
-      ];
-      final app = await start();
-      app.send('Activities and verification?');
-      await idle(app);
-      expect(app.chat.messages.last.text, 'Let me check.\n\nHere it is.');
-      expect(app.chat.messages.last.lookups, ['campus activities (Arts)', 'formal verification classes and labs']);
-      expect(chatRequests.length, 3);
-      expect(chatRequests[1]['messages'][2]['content'], 'Let me check.');
-    });
-
-    test('the app stops after too many rounds of tool calls', () async {
-      replies = List.filled(10, toolCall('campus_activities', {}), growable: true);
-      final app = await start();
-      app.send('Activities?');
-      await idle(app);
-      expect(chatRequests.length, AppState.maxToolRounds);
-      expect(app.error, contains('too many times'));
-      expect(app.busy, isFalse);
-    });
-
-    test('a normal build sends no tools and does not run tool calls', () async {
+    test('the app sends no tools, and a tool call in an answer does nothing', () async {
       replies = ['${delta('Hello')}${toolCall('campus_activities', {})}'];
-      final app = await start(demo: false);
+      final app = await start();
       app.send('Hi');
       await idle(app);
       expect(chatRequests.single.containsKey('tools'), isFalse);
-      expect(chatRequests.single['messages'][0]['content'], isNot(contains('DEMO')));
-      expect(app.chat.messages.last.lookups, isEmpty);
-      expect(app.demoTools, isNull);
-    });
-
-    final planCall = {
-      'terms': [
-        {
-          'term': 'Spring 2027',
-          'courses': ['CSCI 460', 'CSCI 468'],
-        },
-      ],
-    };
-
-    Future<void> untilWaiting(AppState app) async {
-      for (var i = 0; i < 200 && !app.waitingForPlan; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 5));
-      }
-    }
-
-    test('submit_plan waits for the student, then sends the plan', () async {
-      replies = [toolCall('submit_plan', planCall), '${delta('The plan is with your advisor.')}data: [DONE]\n'];
-      final app = await start();
-      app.send('Send it.');
-      await untilWaiting(app);
-      expect(app.waitingForPlan, isTrue);
-      expect(app.busy, isTrue);
-      expect(app.chat.messages.last.plan!['status'], 'pending');
-      expect(chatRequests.length, 1);
-
-      app.answerPlan(true);
-      await idle(app);
-      final answer = app.chat.messages.last;
-      expect(answer.plan!['status'], 'sent');
-      expect(answer.text, 'The plan is with your advisor.');
-      expect(answer.lookups, ['plan for the advisor (sent)']);
-      final tool = (chatRequests[1]['messages'] as List).last;
-      expect(tool['content'], contains('"submitted":true'));
-      // The card is saved with the chat.
-      // The save at the end of the answer is not awaited by the app: wait for it, then read the file.
-      await app.saveNow();
-      final saved = (await ChatStore(dir).list()).single.messages.last.plan!;
-      expect([saved['status'], saved['confirmation']], ['sent', answer.plan!['confirmation']]);
-    });
-
-    test('"Not now" on the plan card tells the model that the plan was not sent', () async {
-      replies = [toolCall('submit_plan', planCall), '${delta('What do you want to change?')}data: [DONE]\n'];
-      final app = await start();
-      app.send('Send it.');
-      await untilWaiting(app);
-      app.answerPlan(false);
-      await idle(app);
-      expect(app.chat.messages.last.plan!['status'], 'declined');
-      expect((chatRequests[1]['messages'] as List).last['content'], contains('chose not to send the plan yet'));
-    });
-
-    test('Stop while the plan card waits gives "Not sent", and the card stays', () async {
-      replies = [toolCall('submit_plan', planCall)];
-      final app = await start();
-      app.send('Send it.');
-      await untilWaiting(app);
-      app.stop();
-      await idle(app);
-      expect(app.waitingForPlan, isFalse);
-      expect(app.busy, isFalse);
-      expect(app.chat.messages.last.plan!['status'], 'declined');
-      expect(chatRequests.length, 1);
+      expect(app.chat.messages.last.text, 'Hello');
       expect(app.error, isNull);
     });
   });

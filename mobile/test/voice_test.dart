@@ -97,7 +97,6 @@ void main() {
     final app = AppState(
       secrets: MemorySecrets(),
       store: ChatStore(dir),
-      demo: false,
       newVoice: () => voice,
       client: MockClient.streaming((req, body) async {
         if (req.url.path == '/v1/models') {

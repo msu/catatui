@@ -34,7 +34,6 @@ void main() {
       ),
     ),
     problems: problems,
-    demo: false,
   );
 
   test('appVersion is the version in pubspec.yaml', () {
@@ -101,6 +100,9 @@ void main() {
     final app = newApp();
     await app.load();
     app.chat.messages.addAll([Message('user', 'Hi & bye'), Message('assistant', 'Hello')]);
+    // Not signed in: the person can be another student.
+    expect(problemReport(app: app, note: 'x', phone: 'p', withChat: true), isNot(contains('Hi & bye')));
+    app.credential = Credential(key: 'sk-a', expires: DateTime.now().add(const Duration(days: 100)));
     final report = problemReport(app: app, note: 'x', phone: 'p', withChat: true);
     expect(report, contains('The chat:\n# Hi & bye'));
     final mail = reportEmail(report);
@@ -111,7 +113,7 @@ void main() {
 
   group('the dialog', () {
     String? copied;
-    Future<AppState> open(WidgetTester tester, {Future<bool> Function(Uri)? openEmail, ProblemLog? problems}) async {
+    Future<AppState> open(WidgetTester tester, {Future<bool> Function(Uri)? openEmail, ProblemLog? problems, bool signedIn = true}) async {
       copied = null;
       tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
         if (call.method == 'Clipboard.setData') copied = (call.arguments as Map)['text'] as String;
@@ -121,6 +123,7 @@ void main() {
       final log = problems ?? ProblemLog();
       final app = newApp(problems: log);
       await tester.runAsync(app.load);
+      if (signedIn) app.credential = Credential(key: 'sk-a', expires: DateTime.now().add(const Duration(days: 100)));
       app.error = 'CatChat did not answer in time. Try again.';
       await tester.pumpWidget(
         MaterialApp(

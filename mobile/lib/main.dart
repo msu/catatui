@@ -3,6 +3,7 @@
 import 'dart:io';
 import 'dart:ui';
 
+import 'package:flutter/foundation.dart';
 // flutter_markdown_plus uses the old material library, so the app uses it too. See src/md/features/mobile.md.
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
@@ -17,19 +18,44 @@ import 'chats.dart';
 import 'diagnostics.dart';
 import 'feedback.dart';
 import 'markdown.dart' show androidSdk;
+import 'private_files.dart';
 import 'sign_in_screen.dart';
 import 'theme.dart';
 
-// The Keychain on iOS and the Keystore on Android.
+// The Keychain on iOS and the Keystore on Android. iOS: only on this phone. The default class of the package goes
+// with an encrypted backup to another phone, and CatChat accepts the key for up to 180 days.
 class PhoneSecrets implements Secrets {
-  static const _storage = FlutterSecureStorage();
+  static const _storage = FlutterSecureStorage(iOptions: IOSOptions(accessibility: KeychainAccessibility.unlocked_this_device));
+
+  // The names that this run of the app wrote, deleted, or moved to the class above.
+  final _done = <String>{};
 
   @override
-  Future<String?> read(String name) => _storage.read(key: name);
+  Future<String?> read(String name) async {
+    final value = await _storage.read(key: name);
+    // An item of a version before this one has the old class: a write gives it the new one. Not after a write or a
+    // delete in the time of the read: that would bring an old key back.
+    if (value != null && defaultTargetPlatform == TargetPlatform.iOS && _done.add(name)) {
+      try {
+        await _storage.write(key: name, value: value);
+      } catch (_) {
+        // The app has the value. The next start tries again.
+      }
+    }
+    return value;
+  }
+
   @override
-  Future<void> write(String name, String value) => _storage.write(key: name, value: value);
+  Future<void> write(String name, String value) {
+    _done.add(name);
+    return _storage.write(key: name, value: value);
+  }
+
   @override
-  Future<void> delete(String name) => _storage.delete(key: name);
+  Future<void> delete(String name) {
+    _done.add(name);
+    return _storage.delete(key: name);
+  }
 }
 
 Future<void> main() async {
@@ -43,13 +69,15 @@ Future<void> main() async {
     runApp(StartProblemApp(detail: '${e.runtimeType}', retry: main));
     return;
   }
+  final files = await PrivateFiles.open(documents);
   final app = AppState(
     secrets: PhoneSecrets(),
-    store: ChatStore(Directory('${documents.path}/chats')),
+    store: ChatStore(Directory(files.path('chats'))),
     client: http.Client(),
-    problems: ProblemLog(File('${documents.path}/problems.json')),
-    requests: RequestLog(File('${documents.path}/requests.json')),
+    problems: ProblemLog(File(files.path('problems.json'))),
+    requests: RequestLog(File(files.path('requests.json'))),
   );
+  if (!files.excluded) app.problems.noteError('The phone did not keep the chats out of its backup.', null);
   // An error that the code did not expect goes in the problem log, so that Report a Problem has it.
   // Only the kind of the error: its text can have words of a chat in it.
   final shown = FlutterError.onError;

@@ -11,8 +11,8 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 
-// Runs only while the MSU sign-in tab is open (see LoopbackForwarder in lib/auth.dart). Android freezes a cached app
-// while Chrome is in front, and a frozen app cannot answer the App Connect redirect to 127.0.0.1. A foreground
+// Runs only while the MSU sign-in tab is open (see lib/device_link.dart). Android freezes a cached app
+// while Chrome is in front, and a frozen app cannot get the key after the approval. A foreground
 // service is never frozen. The app stops it as soon as the tab closes.
 class SignInKeepAliveService : Service() {
     companion object {

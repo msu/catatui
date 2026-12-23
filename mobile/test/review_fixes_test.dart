@@ -51,7 +51,6 @@ void main() {
     store: ChatStore(Directory('${dir.path}/chats')),
     problems: ProblemLog(File('${dir.path}/problems.json')),
     requests: RequestLog(File('${dir.path}/requests.json')),
-    demo: false,
     newVoice: newVoice,
     client: MockClient.streaming((req, body) async {
       if (req.url.path == '/v1/models') {

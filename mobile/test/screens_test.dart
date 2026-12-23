@@ -1,15 +1,18 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:catai/answer_link.dart';
 import 'package:catai/app_state.dart';
 import 'package:catai/auth.dart';
 import 'package:catai/chat_screen.dart';
 import 'package:catai/chats.dart';
+import 'package:catai/config.dart';
 import 'package:catai/copy_text.dart';
-import 'package:catai/demo_tools.dart';
+import 'package:catai/diagnostics.dart';
 import 'package:catai/main.dart';
+import 'package:catai/sign_in_keep_alive.dart';
 import 'package:catai/sign_in_screen.dart';
-import 'package:catai/theme.dart';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
@@ -87,6 +90,9 @@ void main() {
   });
 
   Future<void> start(WidgetTester tester, {Brightness brightness = Brightness.light, bool signedIn = true}) async {
+    // No real name lookup from the Diagnostics screen.
+    Diagnostics.defaultLookup = (_) async => [InternetAddress.loopbackIPv4];
+    Diagnostics.defaultHasNetwork = () async => true;
     tester.view.physicalSize = const Size(1179, 2556);
     tester.view.devicePixelRatio = 3;
     tester.platformDispatcher.platformBrightnessTestValue = brightness;
@@ -128,13 +134,16 @@ void main() {
     // The spinner behind the dialog turns, so pumpAndSettle does not end.
     await tester.pump();
     await tester.pump(const Duration(seconds: 1));
-    expect(find.text('Open catchat access'), findsOneWidget);
+    // The key page and its steps after the move to MindRouter (2026-12-21).
+    expect(find.text('Open the CatChat key page'), findsOneWidget);
+    expect(find.textContaining('+ Create New Key'), findsOneWidget);
+    expect(keyPage, 'https://catchat-api.msu.montana.edu/dashboard');
     await shot(tester, 'paste-key');
   });
 
   testWidgets('a question gets an answer as markdown, and HTML shows as text', (tester) async {
     await start(tester);
-    expect(find.text('Qwen 3.8'), findsOneWidget);
+    expect(find.text('GPT-OSS 120B'), findsOneWidget);
     expect(find.text('Quiz me'), findsOneWidget);
     expect(find.text('Ask CatChat a question.'), findsOneWidget);
     await shot(tester, 'chat-empty');
@@ -275,26 +284,26 @@ void main() {
     app.notifyListeners();
     await tester.pump();
     expect(find.textContaining('gave no model list'), findsNothing);
-    expect(find.text('Qwen 3.8'), findsOneWidget);
+    expect(find.text('GPT-OSS 120B'), findsOneWidget);
   });
 
   testWidgets('the model menu selects a model', (tester) async {
     await start(tester);
-    await tester.tap(find.text('Qwen 3.8'));
-    await tester.pumpAndSettle();
-    expect(find.textContaining('Fastest'), findsOneWidget);
-    await shot(tester, 'models');
-    // The current model has a check mark. Each row has the name, the note, and the id.
-    expect(find.descendant(of: find.widgetWithText(ListTile, 'Qwen 3.8'), matching: find.byIcon(Icons.check_circle)), findsOneWidget);
-    expect(find.byIcon(Icons.check_circle), findsOneWidget);
-    // The menu has the name and the note of a model, not its technical id.
-    expect(find.text('GPT-OSS 120B'), findsOneWidget);
-    expect(find.textContaining('gpt-oss:120b'), findsNothing);
-    expect(find.textContaining('Good for coding. Fastest.'), findsOneWidget);
     await tester.tap(find.text('GPT-OSS 120B'));
     await tester.pumpAndSettle();
-    expect(app.model, 'gpt-oss:120b');
-    expect(find.text('GPT-OSS 120B'), findsOneWidget);
+    expect(find.textContaining('OpenAI open-weight'), findsOneWidget);
+    await shot(tester, 'models');
+    // The current model has a check mark. Each row has the name, the note, and the id.
+    expect(find.descendant(of: find.widgetWithText(ListTile, 'GPT-OSS 120B'), matching: find.byIcon(Icons.check_circle)), findsOneWidget);
+    expect(find.byIcon(Icons.check_circle), findsOneWidget);
+    // The menu has the name and the note of a model, not its technical id.
+    expect(find.text('Qwen 3.8'), findsOneWidget);
+    expect(find.textContaining('Qwen3.8-27B'), findsNothing);
+    expect(find.textContaining('can start with its thinking'), findsOneWidget);
+    await tester.tap(find.text('Qwen 3.8'));
+    await tester.pumpAndSettle();
+    expect(app.model, 'Qwen3.8-27B');
+    expect(find.text('Qwen 3.8'), findsOneWidget);
   });
 
   testWidgets('the drawer lists the saved chats, and sign-out asks first', (tester) async {
@@ -478,6 +487,7 @@ void main() {
     await tester.pumpAndSettle();
 
     await tester.pumpWidget(MaterialApp(home: SignInScreen(app: app)));
+    await tester.ensureVisible(find.text('Report a Problem'));
     await tester.tap(find.text('Report a Problem'));
     await tester.pumpAndSettle();
     expect(find.text('What went wrong?'), findsOneWidget);
@@ -680,7 +690,7 @@ void main() {
 
   testWidgets('a drag up on the handle makes the model sheet taller', (tester) async {
     await start(tester);
-    await tester.tap(find.text('Qwen 3.8'));
+    await tester.tap(find.text('GPT-OSS 120B'));
     await tester.pumpAndSettle();
     final handle = find.byKey(const ValueKey('sheet-handle'));
     final before = tester.getTopLeft(handle).dy;
@@ -694,134 +704,256 @@ void main() {
     expect(find.text('Model'), findsNothing);
   });
 
-  testWidgets('demo mode shows the DEMO badge and the mock data note; a normal build does not', (tester) async {
+  testWidgets('a new chat shows the logo and the starter prompts; the drawer has no demo screens', (tester) async {
     await start(tester);
-    expect(find.text('DEMO'), findsNothing);
-    expect(find.textContaining('mock data'), findsNothing);
-
-    app = AppState(secrets: MemorySecrets(), store: ChatStore(dir), client: app.client, demo: true);
-    await start(tester);
-    // The badge of the top bar, and the badge of the Today card.
-    expect(find.textContaining('Today · 1 class'), findsOneWidget);
-    expect(find.text('Hello, Alex'), findsNothing);
-    // The first screen has no logo with the Today card, and the starter prompts are one row.
-    expect(find.bySemanticsLabel('catai logo'), findsNothing);
-    // One badge, in the top bar. The closed Today line has none.
-    expect(find.text('DEMO'), findsOneWidget);
-    expect(find.text('Demo: the student data is mock data.'), findsOneWidget);
-    // The starter prompts are the demo questions. A tap puts the full question in the message box.
-    expect(find.byType(ActionChip), findsNWidgets(demoQuestions.length));
-    expect(find.text('Quiz me'), findsNothing);
-    await tester.ensureVisible(find.text('Spring CS classes'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Spring CS classes'));
+    expect(find.bySemanticsLabel('catai logo'), findsOneWidget);
+    expect(find.byType(ActionChip), findsNWidgets(4));
+    await tester.tap(find.text('Quiz me'));
     await tester.pump();
-    expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, 'What classes in computer science are offered next spring?');
-    expect(app.chat.messages, isEmpty);
-    await shot(tester, 'demo-empty');
+    expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, startsWith('Quiz me on this subject'));
     await tester.tap(find.byTooltip('Open navigation menu'));
     await tester.pumpAndSettle();
-    expect(find.text('DEMO'), findsNWidgets(2));
+    expect(find.text('New Chat'), findsWidgets);
+    for (final text in ['DEMO', 'Classes', 'Advising']) {
+      expect(find.text(text), findsNothing);
+    }
   });
 
-  testWidgets('an answer shows a row for each mock tool that the model called', (tester) async {
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: ListView(
-            children: [
-              MessageView(message: Message('assistant', 'Six classes.', lookups: ['class catalog (Spring 2027, CSCI)'])),
-              MessageView(message: Message('assistant', '', lookups: ['campus activities']), thinking: true),
-            ],
-          ),
-        ),
-      ),
-    );
-    expect(find.text('Looked up: class catalog (Spring 2027, CSCI)'), findsOneWidget);
-    expect(find.text('Looked up: campus activities'), findsOneWidget);
-    expect(find.text('Thinking...'), findsOneWidget);
+  // Flutter's checks of the WCAG and platform rules: tap targets (48x48 on Android, 44x44 on iOS), a label on each
+  // control, and text contrast (4.5:1, 3:1 for large text). See src/md/features/mobile.md, "Accessibility".
+  group('MSU sign-in', () {
+    // The app with a CatChat server that allows, or refuses, the app.
+    Future<(AppState, List<Uri>, Completer<void>)> open(WidgetTester tester, {int allowed = 200, String state = 'approved'}) async {
+      final pages = <Uri>[];
+      final page = Completer<void>();
+      final before = openSignInPage;
+      openSignInPage = (url) {
+        pages.add(url);
+        return page.future;
+      };
+      addTearDown(() => openSignInPage = before);
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(signInKeepAliveChannel, (_) async => null);
+      addTearDown(() => messenger.setMockMethodCallHandler(signInKeepAliveChannel, null));
+      final client = MockClient((req) async {
+        final path = req.url.path;
+        if (path.endsWith('/request')) {
+          return http.Response(
+            jsonEncode({'approval_url': '$catchatApi/link', 'approval_token': 't', 'device_code': 'd', 'expires_at': '2099-01-01T00:00:00Z'}),
+            allowed,
+          );
+        }
+        if (path.endsWith('/status')) return http.Response(jsonEncode({'status': state}), 200);
+        if (path.endsWith('/claim')) return http.Response(jsonEncode({'apikey': 'mr-key', 'expires_at': '2099-01-01T00:00:00Z'}), 200);
+        return http.Response(jsonEncode({'data': <Object>[]}), 200);
+      });
+      final dir = Directory.systemTemp.createTempSync('catai_sign_in');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final app = AppState(secrets: MemorySecrets(), store: ChatStore(dir), client: client);
+      await tester.pumpWidget(MaterialApp(home: SignInScreen(app: app)));
+      await tester.tap(find.text('Sign in with your MSU account'));
+      for (var i = 0; i < 20; i++) {
+        await tester.pump(const Duration(milliseconds: 5));
+      }
+      return (app, pages, page);
+    }
+
+    testWidgets('the approval signs the student in', (tester) async {
+      final (app, pages, _) = await open(tester);
+      expect(pages, [Uri.parse('$catchatApi/link')]);
+      await tester.runAsync(() async {
+        await tester.pump(const Duration(seconds: 4));
+        for (var i = 0; i < 40 && app.credential == null; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 25));
+          await tester.pump();
+        }
+      });
+      expect(app.credential?.key, 'mr-key');
+    });
+
+    testWidgets('a closed page is a cancel: no error, and the buttons work again', (tester) async {
+      final (app, _, page) = await open(tester, state: 'pending');
+      expect(tester.widget<FilledButton>(find.byType(FilledButton)).onPressed, isNull);
+      page.completeError(PlatformException(code: 'CANCELED'));
+      await tester.pumpAndSettle();
+      expect(app.credential, isNull);
+      expect(tester.widget<FilledButton>(find.byType(FilledButton)).onPressed, isNotNull);
+      expect(find.textContaining('did not'), findsNothing);
+    });
+
+    testWidgets('CatChat does not allow the app yet: no page opens, and the screen names Paste a key', (tester) async {
+      final (_, pages, _) = await open(tester, allowed: 403);
+      await tester.pumpAndSettle();
+      expect(pages, isEmpty);
+      expect(find.textContaining('does not allow the MSU sign-in from this app yet'), findsOneWidget);
+    });
   });
 
-  testWidgets('the plan card asks the student, then shows its status', (tester) async {
-    tester.view.physicalSize = const Size(1179, 2556);
-    tester.view.devicePixelRatio = 3;
-    addTearDown(tester.view.reset);
-    if (shots != null) await tester.runAsync(loadFonts);
-    final plan = <String, dynamic>{
-      'advisor': 'Dr. Sam Lee (mock)',
-      'terms': [
-        {
-          'term': 'Spring 2027',
-          'credits': 9,
-          'courses': [
-            {'course': 'CSCI 460', 'title': 'Operating Systems', 'credits': 3},
-            {'course': 'CSCI 468', 'title': 'Compilers', 'credits': 3},
-            {'course': 'CSCI 476', 'title': 'Computer Security', 'credits': 3},
-          ],
-        },
-      ],
-      'warnings': ['CSCI 476 is full in Spring 2027.'],
-      'message': 'I want an internship in the summer.',
-      'status': 'pending',
-    };
-    bool? answered;
-    Widget card({void Function(bool)? onPlan}) => MaterialApp(
-      theme: msuTheme(Brightness.light),
-      home: Scaffold(
-        body: ListView(
-          padding: const EdgeInsets.all(12),
-          children: [
-            MessageView(
-              message: Message('assistant', '', plan: plan),
-              complete: false,
-              onPlan: onPlan,
+  for (final (platform, address) in [(TargetPlatform.iOS, vpnAppIos), (TargetPlatform.android, vpnAppAndroid)]) {
+    testWidgets('the sign-in screen opens the VPN app in the store: ${platform.name}', (tester) async {
+      debugDefaultTargetPlatformOverride = platform;
+      final before = openOutside;
+      final opened = <String>[];
+      var works = true;
+      openOutside = (uri) async {
+        opened.add('$uri');
+        return works;
+      };
+      try {
+        await start(tester, signedIn: false);
+        final link = find.text('Get the VPN App (Cisco Secure Client)');
+        await tester.ensureVisible(link);
+        await tester.tap(link);
+        await tester.pumpAndSettle();
+        expect(opened, [address]);
+        expect(find.textContaining(vpnAddress), findsOneWidget);
+        expect(find.textContaining('The store did not open'), findsNothing);
+        // No store on the phone: the screen says what to search for.
+        works = false;
+        await tester.ensureVisible(link);
+        await tester.tap(link);
+        await tester.pumpAndSettle();
+        expect(find.textContaining('Search for "Cisco Secure Client"'), findsOneWidget);
+      } finally {
+        openOutside = before;
+        debugDefaultTargetPlatformOverride = null;
+      }
+    });
+  }
+
+  group('accessibility', () {
+    // Large text with the keyboard up, and a phone on its side: the message box takes fewer lines, and Send stays
+    // over the keyboard.
+    for (final (name, size, keyboard, scale) in [
+      ('iPhone SE at the largest text', const Size(375, 667), 260.0, 3.1),
+      ('iPhone at the largest text', const Size(393, 852), 336.0, 3.1),
+      ('small phone at 200%', const Size(320, 568), 253.0, 2.0),
+      ('Android at 200%', const Size(360, 640), 280.0, 2.0),
+      ('phone on its side', const Size(667, 375), 200.0, 1.0),
+    ]) {
+      testWidgets('Send stays on the screen with a long draft: $name', (tester) async {
+        await start(tester);
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = size;
+        tester.view.viewInsets = FakeViewPadding(bottom: keyboard);
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        addTearDown(tester.platformDispatcher.clearAllTestValues);
+        await tester.pumpAndSettle();
+        await tester.enterText(find.byType(TextField), 'How do I find the limit of this function as x goes to zero? ' * 7);
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        final send = tester.getRect(find.byTooltip('Send'));
+        expect(send.bottom, lessThanOrEqualTo(size.height - keyboard), reason: 'Send is under the keyboard');
+        expect(send.top, greaterThanOrEqualTo(0));
+      });
+    }
+
+    Future<void> check(WidgetTester tester, String screen) async {
+      final handle = tester.ensureSemantics();
+      final problems = <String>[];
+      for (final (name, guideline) in [
+        ('Android tap targets', androidTapTargetGuideline),
+        ('iOS tap targets', iOSTapTargetGuideline),
+        ('labels', labeledTapTargetGuideline),
+        ('text contrast', textContrastGuideline),
+      ]) {
+        try {
+          await expectLater(tester, meetsGuideline(guideline));
+        } on TestFailure catch (e) {
+          problems.add('$screen, $name:\n${e.message}');
+        }
+      }
+      handle.dispose();
+      if (problems.isNotEmpty) fail(problems.join('\n\n'));
+    }
+
+    for (final brightness in Brightness.values) {
+      group(brightness.name, () {
+        testWidgets('sign-in screen and Paste a key', (tester) async {
+          await start(tester, signedIn: false, brightness: brightness);
+          await check(tester, 'sign-in');
+          // A row that opens more text is a button for a screen reader, not plain text.
+          final handle = tester.ensureSemantics();
+          expect(
+            tester.getSemantics(find.text('The sign-in page does not load?')),
+            isSemantics(
+              isButton: true,
+              hasTapAction: true,
+              label: 'The sign-in page does not load?',
+              isEnabled: true,
+              hasEnabledState: true,
+              isFocusable: true,
             ),
-          ],
-        ),
-      ),
-    );
-    await tester.pumpWidget(card(onPlan: (send) => answered = send));
-    expect(find.text('Send this plan to Dr. Sam Lee (mock)?'), findsOneWidget);
-    expect(find.text('Spring 2027 (9 credits)'), findsOneWidget);
-    expect(find.text('Compilers'), findsOneWidget);
-    expect(find.text('CSCI 476 is full in Spring 2027.'), findsOneWidget);
-    await shot(tester, 'plan-card');
-    await tester.tap(find.text('Send to advisor'));
-    expect(answered, isTrue);
+          );
+          handle.dispose();
+          await tester.tap(find.text('Paste a key'));
+          await tester.pump();
+          await tester.pump(const Duration(seconds: 1));
+          await check(tester, 'paste key');
+        });
 
-    plan['status'] = 'sent';
-    plan['confirmation'] = 'PLAN-ABC';
-    await tester.pumpWidget(card());
-    expect(find.text('Sent to Dr. Sam Lee (mock). Confirmation PLAN-ABC.'), findsOneWidget);
-    expect(find.text('Send to advisor'), findsNothing);
+        testWidgets('new chat', (tester) async {
+          await start(tester, brightness: brightness);
+          await check(tester, 'new chat');
+        });
 
-    // A card that waited when the app closed: no buttons, "Not sent".
-    plan['status'] = 'pending';
-    await tester.pumpWidget(card());
-    expect(find.text('Not sent.'), findsOneWidget);
-  });
+        testWidgets('chat with an answer, and an error', (tester) async {
+          await start(tester, brightness: brightness);
+          await ask(tester, 'Who is the MSU mascot?');
+          await check(tester, 'answer');
+          failNext = true;
+          await ask(tester, 'And the colors?');
+          await check(tester, 'error');
+        });
 
-  testWidgets('demo mode: Advising in the drawer starts a plan question', (tester) async {
-    app = AppState(secrets: MemorySecrets(), store: ChatStore(dir), client: app.client, demo: true);
-    await start(tester);
-    await tester.tap(find.byTooltip('Open navigation menu'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Advising'));
-    await tester.pumpAndSettle();
-    expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, 'Help me plan my classes for Spring 2027.');
-  });
+        testWidgets('drawer, model menu, settings, diagnostics', (tester) async {
+          await start(tester, brightness: brightness);
+          await ask(tester, 'Who is the MSU mascot?');
+          await tester.tap(find.byTooltip('Open navigation menu'));
+          await tester.pumpAndSettle();
+          await check(tester, 'drawer');
+          await tester.tap(find.text('Settings'));
+          await tester.pumpAndSettle();
+          await check(tester, 'settings');
+          await tester.tap(find.text('See why CatChat does not answer'));
+          // To the end of the connection check: the rows have their results, and no button changes its colour.
+          await tester.pumpAndSettle();
+          await check(tester, 'diagnostics');
+          // The section titles are headings: VoiceOver and TalkBack can jump from one to the next.
+          final handle = tester.ensureSemantics();
+          for (final title in ['Connection check', 'Recent chats']) {
+            await tester.scrollUntilVisible(find.text(title), 200, scrollable: find.byType(Scrollable).last);
+            expect(tester.getSemantics(find.text(title)), isSemantics(isHeader: true, label: title), reason: title);
+          }
+          handle.dispose();
+          await tester.pageBack();
+          await tester.pumpAndSettle();
+          await tester.pageBack();
+          await tester.pumpAndSettle();
+          // The drawer can still be open here: the model button is the one with "Change model".
+          await tester.tap(find.byWidgetPredicate((w) => w is Text && w.semanticsLabel == 'Model: GPT-OSS 120B. Change model'));
+          await tester.pumpAndSettle();
+          await check(tester, 'model menu');
+        });
 
-  testWidgets('demo mode: Classes in the drawer opens the Classes screen, and a class starts a question', (tester) async {
-    app = AppState(secrets: MemorySecrets(), store: ChatStore(dir), client: app.client, demo: true, assets: (path) => File(path).readAsString());
-    await start(tester);
-    await tester.tap(find.byTooltip('Open navigation menu'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Classes'));
-    await tester.runAsync(() => app.demoTools!.file('classes'));
-    await tester.pumpAndSettle();
-    expect(find.text('My classes'), findsOneWidget);
-    await tester.tap(find.text('CSCI 305  Concepts of Programming Languages'));
-    await tester.pumpAndSettle();
-    expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, 'In CSCI 305: ');
+        testWidgets('Report a Problem and Select Text', (tester) async {
+          await start(tester, brightness: brightness);
+          await ask(tester, 'Who is the MSU mascot?');
+          await tester.tap(find.byTooltip('Open navigation menu'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Report a Problem'));
+          await tester.pumpAndSettle();
+          await check(tester, 'report a problem');
+          await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.byTooltip('More for this answer'));
+          await tester.pumpAndSettle();
+          await check(tester, 'answer menu');
+          await tester.tap(find.text('Select Text'));
+          await tester.pumpAndSettle();
+          await check(tester, 'select text');
+        });
+      });
+    }
   });
 }

@@ -1,4 +1,7 @@
 import 'package:catai/markdown.dart';
+// ignore: deprecated_member_use
+import 'package:flutter/material.dart';
+import 'package:flutter_math_fork/flutter_math.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:markdown/markdown.dart' as md;
 
@@ -59,5 +62,25 @@ void main() {
     expect(widestTable('| A | B |\n|---|---|\n| 1 | 2 |'), 2);
     expect(widestTable('A | B | C\n---|---|---\n1 | 2 | 3'), 3);
     expect(widestTable('| A | B |\n|---|---|\n| 1 | 2 |\n\ntext\n\n| A | B | C | D | E |\n|---|---|---|---|---|\n| 1 | 2 | 3 | 4 | 5 |'), 5);
+  });
+
+  testWidgets('a formula in a line grows with the text size one time, not two', (tester) async {
+    Future<double> height(double scale) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: MediaQuery(
+            data: MediaQueryData(size: const Size(800, 600), textScaler: TextScaler.linear(scale)),
+            child: Scaffold(
+              body: Center(child: inlineFormula('x^2', Math.tex('x^2', textStyle: const TextStyle(fontSize: 16)))),
+            ),
+          ),
+        ),
+      );
+      final box = tester.renderObject<RenderBox>(find.byType(Math));
+      return box.localToGlobal(box.size.bottomLeft(Offset.zero)).dy - box.localToGlobal(Offset.zero).dy;
+    }
+
+    final normal = await height(1);
+    expect(await height(2) / normal, closeTo(2, 0.1));
   });
 }
