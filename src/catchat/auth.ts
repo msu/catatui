@@ -124,42 +124,55 @@ export async function linkLogin(
   return { access: got.key, refresh: "", expires: got.expires, signInMethod: "link", expiryKnown: got.expiryKnown, ...(user ? { user } : {}) };
 }
 
-// The CLI: open the approval page and wait. The student can paste a key at the same time (the fallback).
+// The CLI sign-in, one step at a time (src/md/features/sign-in.md):
+// 1. The steps. Enter opens the browser. "p" goes to the paste step.
+// 2. pi's onAuth clears the dialog, shows the URL (with its own Cmd+click or Ctrl+click line), and opens the browser.
+//    The app waits for the approval. "p" stops the wait and goes to the paste step.
+// The VPN hint shows only if CatChat does not answer (device-link.ts). The key steps show only in the paste step.
+export const LINK_STEP = "Press Enter to open the browser. Sign in with your MSU account, then click Approve.";
+export const PASTE_CHOICE = "Type p, then Enter, to paste a key instead.";
+export const WAITING = "Waiting for the approval in the browser...";
+
+// The text that the student typed: "" (Enter), "p" (paste), else a key (pasted at once).
+const choice = (raw: string) => (raw.trim().toLowerCase() === "p" ? "p" : raw.trim());
+
 async function cliLinkLogin(cb: OAuthLoginCallbacks, api: string): Promise<OAuthCredentials> {
+  const first = choice(await cb.onPrompt({ message: `${LINK_STEP}\n\n${PASTE_CHOICE}`, allowEmpty: true }));
+  if (first === "p") return pasteStep(cb, api);
+  if (first) return pastedKey(first, api);
+
   const stop = new AbortController();
   const signal = cb.signal ? AbortSignal.any([cb.signal, stop.signal]) : stop.signal;
   let shown!: () => void;
   const urlShown = new Promise<void>((ok) => { shown = ok; });
   const link = linkLogin({
-    onUrl: (url) => {
-      cb.onAuth({ url, instructions: [
-        "Sign in with your MSU account in the browser, then click Approve.",
-        `To paste a key instead, make one on the dashboard. The steps are at ${KEY_HELP}`,
-        "If the page does not open, Cmd+click or Ctrl+click the URL above.",
-        "The page works only on the MSU network. If the page does not load, connect to the MSU VPN.",
-      ].join("\n") });
-      shown();
-    },
+    onUrl: (url) => { cb.onAuth({ url, instructions: WAITING }); shown(); },
     onProgress: cb.onProgress,
     signal,
   }, { api, app: DEVICE_LINK_APPS.cli, version: VERSION });
   // The prompt comes after the URL: pi's onAuth clears the dialog. An empty Enter asks again.
-  const paste = urlShown.then(async () => {
+  const typed = urlShown.then(async () => {
     for (;;) {
-      const raw = await cb.onPrompt({ message: `Waiting for the approval. Or paste a key from ${keyPageName()} here, then press <enter>:`, allowEmpty: true });
-      if (raw.trim()) return raw;
+      const raw = choice(await cb.onPrompt({ message: PASTE_CHOICE, allowEmpty: true }));
+      if (raw) return raw;
     }
   });
-  paste.catch(() => {});
+  typed.catch(() => {});
   try {
-    const first = await Promise.race([link.then((cred) => ({ cred })), paste.then((raw) => ({ raw }))]);
-    if ("cred" in first) return first.cred;
+    const next = await Promise.race([link.then((cred) => ({ cred })), typed.then((raw) => ({ raw }))]);
+    if ("cred" in next) return next.cred;
     stop.abort();
     link.catch(() => {});
-    return await pastedKey(first.raw, api);
+    return next.raw === "p" ? await pasteStep(cb, api) : await pastedKey(next.raw, api);
   } finally {
     stop.abort();
   }
+}
+
+// The paste step: open the key page, show the key steps and the MSU page with the steps, then wait for the key.
+async function pasteStep(cb: OAuthLoginCallbacks, api: string): Promise<OAuthCredentials> {
+  cb.onAuth({ url: keyPage(), instructions: [...keySteps(), "", `The steps are also at ${KEY_HELP}`].join("\n") });
+  return pastedKey(await cb.onPrompt({ message: "Paste your key, then press Enter:" }), api);
 }
 
 // ---- MSU SSO: CatChat App Connect ----

@@ -95,6 +95,8 @@ if (!process.env.PI_CODING_AGENT_DIR) {
 process.env.PI_CODING_AGENT_DIR ??= join(homedir(), ".catchat");
 // The macOS OS sandbox for the agent (bin/os-sandbox.js, bin/catchat.sb).
 const osSandbox = await import(pathToFileURL(join(ROOT, "bin", "os-sandbox.js")).href);
+// A CatChat key from before the MindRouter switch (bin/old-key.js).
+const oldKey = await import(pathToFileURL(join(ROOT, "bin", "old-key.js")).href);
 
 // Load the TypeScript sign-in code from the CLI.
 // jiti comes with pi, so npm can put it in different folders: in CatChat CLI, in pi, or next to CatChat CLI.
@@ -1186,6 +1188,9 @@ ipcMain.handle("info", (e) => {
   // A session to open after the start (a window opened for an old chat). Only once.
   const openSession = c?.openSession;
   if (c) c.openSession = undefined;
+  // A key from before the MindRouter switch does not work: remove it, so the app shows the sign-in with a notice.
+  let oldKeyText: string | undefined;
+  try { if (oldKey.removeOldSignIn(store.agentDir())) oldKeyText = oldKey.OLD_KEY_TEXT; } catch { /* The sign-in screen shows no notice. */ }
   const cred = store.readCredential();
   // resumeProject: the app last worked in this project (not in a chat). The chat start screen offers it.
   const st = readState();
@@ -1194,7 +1199,7 @@ ipcMain.handle("info", (e) => {
   const lastProject = lastFolder !== project ? lastFolder : undefined;
   const resumeProject = st.lastKind === "project" ? lastProject : undefined;
   return {
-    project, chat: isChat(project), kind: kindOf(project), resumeProject, lastProject, openSession, signedIn: !!cred, user: cred?.user, signInMethod: cred?.signInMethod, expiryDays: store.expiryDays(cred), keyExpiryDays: store.knownExpiryDays(cred),
+    project, chat: isChat(project), kind: kindOf(project), resumeProject, lastProject, openSession, signedIn: !!cred, oldKeyText, user: cred?.user, signInMethod: cred?.signInMethod, expiryDays: store.expiryDays(cred), keyExpiryDays: store.knownExpiryDays(cred),
     // The sign-in screen: the browser button for the device link (config.ts deviceLinkApi, from the MindRouter switch)
     // or the old SSO (CATCHAT_SSO=1, config.ts ssoOn), else only a pasted key from the key page.
     sso: !!deviceLinkApi() || ssoOn(), link: !!deviceLinkApi(), keyHelp: Date.now() >= MINDROUTER_SWITCH ? KEY_HELP : undefined, keyPage: keyPage(), keyPageName: auth.keyPageName(), keySteps: auth.keySteps(),

@@ -47,7 +47,7 @@ interface Profile {
 // info: the sign-in state and the folder of this window.
 interface AppInfo {
   project: string; chat?: boolean; kind?: string; resumeProject?: string; lastProject?: string; openSession?: string;
-  signedIn?: boolean; user?: string; signInMethod?: "link" | "paste"; expiryDays?: number; keyExpiryDays?: number; demo?: boolean; profile?: Profile;
+  signedIn?: boolean; oldKeyText?: string; user?: string; signInMethod?: "link" | "paste"; expiryDays?: number; keyExpiryDays?: number; demo?: boolean; profile?: Profile;
   // The sign-in screen (config.ts ssoOn and keyPage, auth.ts keySteps).
   sso?: boolean; link?: boolean; keyHelp?: string; keyPage?: string; keyPageName?: string; keySteps?: string[];
 }
@@ -3068,6 +3068,7 @@ function SignIn({ info, onDone }: { info: AppInfo; onDone: () => void }) {
         <img src={logo} alt="CatChat logo" />
         {step !== "done" && <h1>Sign in to CatChat</h1>}
         {info.signedIn && <p className="muted">Your key expires soon. Sign in to get a new key.</p>}
+        {info.oldKeyText && <p role="status">{info.oldKeyText}</p>}
 
         {step === "start" && (
           <>

@@ -16,7 +16,14 @@ The MindRouter device link is from UIT (Travis, 2026-12-17). The test server is 
 - The gate (`deviceLinkApi` in config.ts): the device link starts at `MINDROUTER_SWITCH`, at `CATCHAT_API`. Before it, the old sign-in stays. `CATCHAT_DEVICE_LINK=test` uses the test server for a test before the switch. The host is fixed in the code, so a key cannot go to a different server.
 - Limits: the link expires after 1 hour. The claim must come in 15 minutes after the approval. MindRouter refuses more than 10 requests in one minute from one address (429). The key uses the group expiry (45 days by default) and the group key limit.
 - No connection while the app polls: the app tells the student one time, then tries again, each time later (up to 30 seconds). The claim gets 5 tries.
-- The CLI shows the URL and a paste box at the same time. A pasted key stops the wait. The desktop app has "Paste a key instead".
+- The CLI sign-in has one step at a time (the human, 2026-12-23: the old screen showed the URL, the paste box, the VPN text, and the steps link at once):
+  1. "Press Enter to open the browser. Sign in with your MSU account, then click Approve." and "Type p, then Enter, to paste a key instead." No URL, no link request yet.
+  2. After Enter: the app asks for the link. pi's `onAuth` clears the dialog, shows the URL with its own "Cmd+click to open" line (Ctrl+click on Windows and Linux), and opens the browser. Under it: "Waiting for the approval in the browser..." and the "p" line. The URL shows only at this step, because the app calls `onAuth` only after Enter.
+  3. "p" (at step 1 or 2) stops the wait and shows the paste step: the dashboard URL, the key steps, the MSU page with the steps (`KEY_HELP`), and the paste box. Other text at a prompt counts as a pasted key.
+- The VPN text shows only if CatChat does not answer (the "No connection" notice, or the error of the link request).
+- pi draws the dialog title ("Login to MSU CatChat") and the "(escape/ctrl+c to cancel, enter to submit)" line. The app cannot change them, so the step text has no "Press Esc to cancel".
+- At the start, the CLI shows no "Sign in to CatChat to start" notice above the open sign-in. If the student closes the sign-in (Esc), `bin/catchat.js` shows it, and the editor has `/login catchat`.
+- The desktop app has "Paste a key instead".
 - Never log the approval token, the device code, or the key. The device code stays in the app.
 - 2026-12-17 test: the first version gave the key only in the browser. UIT then added the claim step.
 
@@ -26,7 +33,9 @@ The MindRouter device link is from UIT (Travis, 2026-12-17). The test server is 
 - The key page (`keyPage` in config.ts): catchat access before `MINDROUTER_SWITCH` (17:00 Mountain time), then `https://catchat-api.msu.montana.edu/dashboard`. Signed out, `/dashboard` goes to `/login` (2026-12-22). The key steps change at the same time (`keySteps`).
 - The key steps are from the MSU page `https://www.montana.edu/catchat/api-access.html` (`KEY_HELP`, Travis, 2026-12-22): click "Login" (top right), sign in, click "Dashboard" in the top bar, click "+ Create New Key". The CLI paste text and the desktop key screen link to this page.
 - MSU SSO (App Connect) is off (`ssoOn`). The device link replaced it. `CATCHAT_SSO=1` turns the old flow on (CLI menu with two options, desktop SSO button), but it does not work now: catchat-access went away.
-- A 401 from CatChat in a chat (an old key after the switch, or a revoked key): CatChat CLI says "Your CatChat key does not work. Sign in again" and types `/catchat login`. The desktop app shows the same text and a "Sign In" banner.
+- An old key (2026-12-23 test: an `auth.json` from 2026-11-03): after the switch, a CatChat sign-in with no `signInMethod` is old (`bin/old-key.js`). Each sign-in after the switch saves `signInMethod` (`link` or `paste`). The old sign-ins (catchat-access keys, App Connect) have none. At the start, CatChat CLI (`bin/catchat.js`, before pi loads) and CatChat Desktop (`info`) remove the CatChat entry of `auth.json`, the saved CatChat model list (`models-store.json`), and a CatChat default model. The entries of other providers stay. Then the CLI has no CatChat models and opens the new sign-in, and Desktop shows the sign-in screen. Both say once: "CatChat moved to a new server. Your old key does not work. Sign in again."
+- Without this, the old saved model list made the CLI look signed in ("model: Qwen3.8-27B ... of 983k"). The 983k was from a list saved before the context cap. A saved list now gets the cap too (`MAX_CONTEXT_WINDOW`, index.ts `refreshModels`).
+- A 401 from CatChat in a chat (a revoked or expired key): CatChat CLI says "Your CatChat key does not work. Sign in again: press Enter to open the sign-in." and types `/login catchat`, so one Enter opens the sign-in. The desktop app shows the same text and a "Sign In" banner. The new sign-in replaces only the CatChat entry.
 - Pasted keys also look up the username at `/v1/me/limits`. The saved sign-in method distinguishes a pasted key from a browser sign-in even if the identity lookup fails.
 - A device link key has its expiry from MindRouter (45 days by default). CatChat CLI still treats a pasted key as valid for 180 days, so the expiry warning can be wrong for a pasted MindRouter key.
 

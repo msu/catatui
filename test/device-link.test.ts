@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, afterEach, before, describe, test } from "node:test";
-import { keyCheck, linkLogin, login } from "../src/catchat/auth.ts";
+import { keyCheck, LINK_STEP, linkLogin, login, PASTE_CHOICE, WAITING } from "../src/catchat/auth.ts";
 import { DEVICE_LINK_APPS, deviceLinkApi, MINDROUTER_SWITCH, MINDROUTER_TEST } from "../src/catchat/config.ts";
 import { deviceLink, deviceLinkTiming, devicePlatform } from "../src/catchat/device-link.ts";
 
@@ -180,36 +180,87 @@ describe("device link", () => {
     return fn().finally(() => { globalThis.fetch = real; });
   }
 
-  test("CLI login: opens the approval page with the CLI app name; the approval signs in", async () => {
-    mindRouter(["pending", "approved"]);
+  // A stand-in for pi's login dialog. answers: what the student types at each prompt, in order. A missing answer waits.
+  function dialog(answers: (string | Error)[], signal?: AbortSignal) {
     const shown: { url: string; instructions?: string }[] = [];
     const prompts: string[] = [];
-    const cred = await viaFake(() => login({
+    const progress: string[] = [];
+    const cb = {
       onAuth: (a: { url: string; instructions?: string }) => shown.push(a),
-      onPrompt: (p: { message: string }) => { prompts.push(p.message); return new Promise(() => {}); },
-      onProgress: () => {},
+      onPrompt: (p: { message: string }) => {
+        prompts.push(p.message);
+        const a = answers.shift();
+        if (a instanceof Error) return Promise.reject(a);
+        return a === undefined ? new Promise(() => {}) : Promise.resolve(a);
+      },
+      onProgress: (m: string) => progress.push(m),
       onSelect: async () => assert.fail("no choice"),
-    } as never));
+      signal,
+    };
+    return { cb, shown, prompts, progress };
+  }
+  const all = (d: ReturnType<typeof dialog>) => [...d.prompts, ...d.shown.map((a) => `${a.url} ${a.instructions}`), ...d.progress].join("\n");
+
+  test("CLI step 1: the steps only, no link and no URL before Enter; Esc cancels", async () => {
+    mindRouter(["pending"]);
+    const d = dialog([new Error("Login cancelled")]);
+    await assert.rejects(viaFake(() => login(d.cb as never)), /cancelled/);
+    assert.equal(d.prompts[0], `${LINK_STEP}\n\n${PASTE_CHOICE}`);
+    assert.equal(d.shown.length, 0);
+    assert.equal(seen.length, 0);
+  });
+
+  test("CLI Enter, then approve: the URL shows at step 2 with the wait text; no VPN text or key steps", async () => {
+    mindRouter(["pending", "approved"]);
+    const d = dialog([""]);
+    const cred = await viaFake(() => login(d.cb as never));
     assert.equal(cred.access, "mr2-key");
     assert.equal(cred.user, "j_doe");
     assert.equal(cred.signInMethod, "link");
-    assert.equal(shown.length, 1);
-    assert.match(shown[0].instructions ?? "", /click Approve/);
-    assert.match(prompts[0], /Or paste a key/);
+    assert.deepEqual(d.shown, [{ url: `${api}/dashboard/device-link/x`, instructions: WAITING }]);
+    assert.equal(d.prompts[1], PASTE_CHOICE);
+    assert.doesNotMatch(all(d), /VPN|api-access/);
     assert.equal(JSON.parse(seen[0].body).app_slug, "catchat-cli");
   });
 
-  test("CLI login: a pasted key wins over the wait, and the wait stops", async () => {
+  test("CLI Enter, no connection while waiting: the VPN hint shows then", async () => {
+    mindRouter(["drop", "approved"]);
+    const d = dialog([""]);
+    await viaFake(() => login(d.cb as never));
+    assert.match(d.progress.join(" "), /MSU VPN/);
+  });
+
+  test("CLI Enter, then p: the wait stops; the paste step shows the key steps and the MSU page", async () => {
     mindRouter(["pending"]);
-    const answers = ["", " mr2-pasted "];
-    const cred = await viaFake(() => login({
-      onAuth: () => {},
-      onPrompt: async () => answers.shift() ?? "",
-      onProgress: () => {},
-    } as never));
+    const d = dialog(["", "P", " mr2-pasted "]);
+    const cred = await viaFake(() => login(d.cb as never));
     assert.equal(cred.access, "mr2-pasted");
-    assert.equal(cred.user, "j_doe");
     assert.equal(cred.signInMethod, "paste");
+    assert.equal(d.shown.length, 2);
+    assert.match(d.shown[1].instructions ?? "", /Create New Key[\s\S]*api-access\.html/);
+    assert.match(d.prompts[2], /Paste your key/);
+    const polls = seen.filter((s) => s.path.endsWith("/status")).length;
+    await new Promise((ok) => setTimeout(ok, 50));
+    assert.equal(seen.filter((s) => s.path.endsWith("/status")).length, polls);
+  });
+
+  test("CLI p at step 1: no link request, the paste step at once", async () => {
+    mindRouter(["pending"]);
+    const d = dialog(["p", "mr2-pasted"]);
+    const cred = await viaFake(() => login(d.cb as never));
+    assert.equal(cred.access, "mr2-pasted");
+    assert.equal(seen.filter((s) => s.path.startsWith("/api/v1/device-link")).length, 0);
+    assert.match(d.shown[0].instructions ?? "", /api-access\.html/);
+  });
+
+  test("CLI Esc while waiting: the wait stops", async () => {
+    mindRouter(["pending"]);
+    const stop = new AbortController();
+    const d = dialog([""], stop.signal);
+    const result = viaFake(() => login(d.cb as never));
+    while (!d.shown.length) await new Promise((ok) => setTimeout(ok, 5));
+    stop.abort();
+    await assert.rejects(result, /cancelled/);
     const polls = seen.filter((s) => s.path.endsWith("/status")).length;
     await new Promise((ok) => setTimeout(ok, 50));
     assert.equal(seen.filter((s) => s.path.endsWith("/status")).length, polls);

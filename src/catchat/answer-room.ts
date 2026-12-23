@@ -45,7 +45,7 @@ interface Last { stopReason?: string; errorMessage?: string; usage?: { output?: 
 
 // CatChat refused the key (HTTP 401): an old key after the move to MindRouter (2026-12-21), or a revoked key.
 // The OpenAI client puts the status first ("401 ..."). desktop/src/chat.ts has the same test.
-export const KEY_TEXT = "Your CatChat key does not work. Sign in again: press Enter to run /catchat login.";
+export const KEY_TEXT = "Your CatChat key does not work. Sign in again: press Enter to open the sign-in.";
 // No connection to CatChat after pi's retries (bin/settings.js: 5 tries, 90 s idle timeout). The same test as
 // networkFailed in desktop/src/chat.ts. See src/md/plans/network-hardening.md.
 export const NETWORK_TEXT = "Cannot connect to CatChat. Check your network and the MSU VPN, then press Enter to try again.";
@@ -84,7 +84,7 @@ export function registerAnswerRoom(pi: ExtensionAPI) {
     // A notice after the error hides them, because the app shows them only on the last item.
     if (ctx.mode === "rpc" && (text === KEY_TEXT || text === NETWORK_TEXT)) return;
     if (text) ctx.ui.notify(text, "error");
-    if (text === KEY_TEXT && ctx.hasUI) ctx.ui.setEditorText("/catchat login");
+    if (text === KEY_TEXT && ctx.hasUI) ctx.ui.setEditorText(`/login ${PROVIDER_ID}`);
     if (text === NETWORK_TEXT && ctx.hasUI && !ctx.ui.getEditorText().trim()) ctx.ui.setEditorText(CONTINUE_PROMPT);
   });
 }

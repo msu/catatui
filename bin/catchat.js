@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import { printVersion, update } from "./update.js";
 import { migrate } from "./migrate.js";
 import { catchatSettings } from "./settings.js";
+import { removeOldSignIn } from "./old-key.js";
 import { agentCommand, appFolder, osSandboxSupported, SANDBOX_EXEC, unsafeProject } from "./os-sandbox.js";
 
 const root = (p) => fileURLToPath(new URL(`../${p}`, import.meta.url));
@@ -105,12 +106,23 @@ if (typeof showWarning === "function") {
 }
 
 // If the student presses Escape in the sign-in dialog, pi shows "Failed to login to MSU CatChat: This operation was aborted".
-// The student closed the dialog on purpose, so hide this error.
+// The student closed the dialog on purpose, so hide this error and tell the next step (the editor has "/login catchat").
+const SIGN_IN_AGAIN = "Sign in to CatChat to start. To open the sign-in again, press Enter.";
 const showError = InteractiveMode?.prototype?.showError;
 if (typeof showError === "function") {
   InteractiveMode.prototype.showError = function (message) {
-    if (typeof message === "string" && message.startsWith("Failed to login to MSU CatChat") && message.endsWith("This operation was aborted")) return;
+    if (typeof message === "string" && message.startsWith("Failed to login to MSU CatChat") && /aborted|cancelled/i.test(message)) {
+      if (typeof this.showStatus === "function") this.showStatus(SIGN_IN_AGAIN);
+      return;
+    }
     return showError.call(this, message);
   };
+}
+// A CatChat key from before the MindRouter switch does not work. Remove it before pi loads, so pi has no CatChat models
+// and opens the new sign-in (above). The extension tells the student why (CATCHAT_OLD_KEY).
+try {
+  if (removeOldSignIn(process.env.PI_CODING_AGENT_DIR)) process.env.CATCHAT_OLD_KEY = "1";
+} catch (e) {
+  console.error(`CatChat CLI could not remove the old CatChat key: ${e.message}`);
 }
 await main([...extra, ...args]);

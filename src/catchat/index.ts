@@ -25,7 +25,8 @@ import { registerAgentsFile } from "./agentsfile.ts";
 import { registerViews } from "./views.ts";
 import { registerAdvising } from "./advising.ts";
 import { registerClasses } from "./classes.ts";
-import { CATCHAT_API, MAIN_MODELS, pickModelId, PREFERRED_MODELS, PROVIDER_ID } from "./config.ts";
+import { CATCHAT_API, MAIN_MODELS, MAX_CONTEXT_WINDOW, pickModelId, PREFERRED_MODELS, PROVIDER_ID } from "./config.ts";
+import { OLD_KEY_TEXT } from "../../bin/old-key.js";
 import { fetchModels, modelsOrSaved } from "./models.ts";
 import { setFooter } from "./footer.ts";
 import { clearSignIn, expiryDays, knownModelIds, readCredential, savedDefaultProvider } from "./store.ts";
@@ -130,7 +131,8 @@ export default async function (pi: ExtensionAPI) {
       getApiKey: (cred) => cred.access,
     },
     async refreshModels({ credential, stored, allowNetwork, signal, publish }) {
-      const cached = (stored?.models ?? []) as Model<Api>[];
+      // A list saved before the context cap (MAX_CONTEXT_WINDOW) can have a larger window, for example 983k for Qwen.
+      const cached = ((stored?.models ?? []) as Model<Api>[]).map((m) => (m.contextWindow > MAX_CONTEXT_WINDOW ? { ...m, contextWindow: MAX_CONTEXT_WINDOW } : m));
       if (!allowNetwork || credential?.type !== "oauth") return cached;
       const models = await modelsOrSaved(() => fetchModels(credential.access, signal), cached.length > 0, signal);
       if (!models) return cached;
@@ -155,6 +157,8 @@ export default async function (pi: ExtensionAPI) {
     if (!WRAPPED) return;
     ctx.ui.setTitle("CatChat CLI");
     setFooter(pi, ctx);
+    // bin/catchat.js removed a key from before the MindRouter switch (bin/old-key.js).
+    if (process.env.CATCHAT_OLD_KEY === "1") ctx.ui.notify(ctx.ui.theme.fg("warning", OLD_KEY_TEXT), "info");
     await pickDefaultModel(pi, ctx);
     warnExpiry(ctx);
   });
@@ -230,8 +234,7 @@ async function pickDefaultModel(pi: ExtensionAPI, ctx: ExtensionContext) {
   const models = ctx.modelRegistry.getAll().filter((m) => m.provider === PROVIDER_ID);
   if (models.length === 0) {
     // bin/catchat.js opens the sign-in at start. If the student closes it, Enter opens it again.
-    // An "info" notice is gray. The warning color makes it easy to see, with no "Warning:" prefix.
-    ctx.ui.notify(ctx.ui.theme.fg("warning", "Sign in to CatChat to start. To open the sign-in again, press Enter."), "info");
+    // No notice here: it showed above the open sign-in. bin/catchat.js shows it when the student closes the sign-in.
     ctx.ui.setEditorText(`/login ${PROVIDER_ID}`);
     return;
   }
