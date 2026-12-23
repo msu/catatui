@@ -7,7 +7,7 @@ import { homedir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { PROVIDER_ID } from "./config.ts";
 
-export interface StoredCredential { type: "oauth"; access: string; refresh: string; expires: number; user?: string }
+export interface StoredCredential { type: "oauth"; access: string; refresh: string; expires: number; user?: string; signInMethod?: "link" | "paste"; expiryKnown?: boolean }
 
 // The same folder as bin/catchat.js and pi's getAgentDir().
 export const agentDir = () => process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".catchat");
@@ -77,9 +77,11 @@ export function readCredential(): StoredCredential | undefined {
 }
 
 // Save the key in the same format as pi's /login. Only the student can read the file.
-export function saveCredential(cred: { access: string; refresh?: string; expires: number; user?: string }) {
+export function saveCredential(cred: Omit<StoredCredential, "type" | "refresh"> & { refresh?: string }) {
   const data = readAgentJson("auth.json") ?? {};
-  data[PROVIDER_ID] = { type: "oauth", access: cred.access, refresh: cred.refresh ?? "", expires: cred.expires, ...(cred.user ? { user: cred.user } : {}) };
+  data[PROVIDER_ID] = { type: "oauth", access: cred.access, refresh: cred.refresh ?? "", expires: cred.expires, ...(cred.user ? { user: cred.user } : {}),
+    ...(cred.signInMethod ? { signInMethod: cred.signInMethod } : {}),
+    ...(cred.expiryKnown !== undefined ? { expiryKnown: cred.expiryKnown } : {}) };
   writeAgentJson("auth.json", data);
 }
 
@@ -108,6 +110,12 @@ export function clearSignIn() {
     delete settings.defaultModel;
     writeAgentJson("settings.json", settings);
   }
+}
+
+// Exact expiry in days when the server supplied the date. Pasted keys and older credentials have no confirmed date.
+export function knownExpiryDays(cred = readCredential()): number | undefined {
+  if (cred?.expiryKnown !== true || !Number.isFinite(cred.expires)) return undefined;
+  return Math.ceil((cred.expires - Date.now()) / 86_400_000);
 }
 
 // Days until the key expires, or undefined if the warning is not necessary. 0 or less: the key expired.

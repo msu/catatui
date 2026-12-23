@@ -51,10 +51,33 @@ describe("auth", () => {
     const cred = await pastedKey("Bearer sk-good");
     assert.equal(cred.access, "sk-good");
     assert.equal(cred.refresh, "");
+    assert.equal(cred.signInMethod, "paste");
+    assert.equal(cred.expiryKnown, false);
+    assert.equal(cred.user, undefined);
     const days = (cred.expires - before) / 86_400_000;
     assert.ok(days > 179.9 && days < 180.1, `days: ${days}`);
     assert.equal(calls[0].url, `${CATCHAT_API}/v1/models`);
     assert.equal((calls[0].init?.headers as Record<string, string>).Authorization, "Bearer sk-good");
+  });
+
+  test("pastedKey saves the authenticated MindRouter username", async () => {
+    fakeCatChat((url) => new Response(JSON.stringify(url.endsWith("/v1/me/limits") ? { username: "j_doe", user_id: 42 } : { data: [] })));
+    const cred = await pastedKey("mr2-good");
+    assert.equal(cred.user, "j_doe");
+    assert.equal(calls[1].url, `${CATCHAT_API}/v1/me/limits`);
+    assert.equal((calls[1].init?.headers as Record<string, string>).Authorization, "Bearer mr2-good");
+    assert.equal(calls[1].init?.redirect, "error");
+  });
+
+  test("pastedKey succeeds when identity is unavailable or malformed", async () => {
+    for (const reply of [() => new Response("{}", { status: 404 }), () => new Response("not JSON"),
+      () => new Response(JSON.stringify({ username: 42 })), () => new Response(JSON.stringify({ username: "bad\nname" })),
+      () => { throw new TypeError("fetch failed"); }]) {
+      fakeCatChat((url) => url.endsWith("/v1/me/limits") ? reply() : new Response("{}"));
+      const cred = await pastedKey("mr2-good");
+      assert.equal(cred.user, undefined);
+      assert.equal(cred.signInMethod, "paste");
+    }
   });
 
   test("pastedKey: a key that CatChat refuses fails with a plain message", async () => {

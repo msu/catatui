@@ -35,6 +35,7 @@ function mindRouter(statuses: (number | string | "drop")[], claim: (res: ServerR
     }
     if (path.endsWith("/claim")) return claim(res);
     if (path === "/v1/models") return send(res, 200, { data: [] });
+    if (path === "/v1/me/limits") return send(res, 200, { username: "j_doe", user_id: 42 });
     send(res, 404, { detail: "not found" });
   };
 }
@@ -72,6 +73,7 @@ describe("device link", () => {
     const got = await result;
     assert.equal(got.key, "mr2-key");
     assert.equal(got.expires, Date.parse("2027-02-01T00:00:00Z"));
+    assert.equal(got.expiryKnown, true);
     assert.deepEqual(urls, [`${api}/dashboard/device-link/x`]);
     const req = JSON.parse(seen[0].body);
     assert.equal(req.app_slug, "catchat-cli");
@@ -88,6 +90,7 @@ describe("device link", () => {
     mindRouter(["approved"], (res) => send(res, 200, { api_key: "mr2-other" }));
     const got = await run().result;
     assert.equal(got.key, "mr2-other");
+    assert.equal(got.expiryKnown, false);
     assert.ok(Math.abs(got.expires - (Date.now() + 45 * 86_400_000)) < 60_000);
   });
 
@@ -150,8 +153,21 @@ describe("device link", () => {
     const cred = await linkLogin({ onUrl: () => {} }, { api, app: DEVICE_LINK_APPS.desktop, version: "1" });
     assert.equal(cred.access, "mr2-key");
     assert.equal(cred.refresh, "");
+    assert.equal(cred.user, "j_doe");
+    assert.equal(cred.signInMethod, "link");
+    assert.equal(cred.expiryKnown, true);
+    assert.ok(seen.some((s) => s.path === "/v1/me/limits"));
     assert.equal(JSON.parse(seen[0].body).app_slug, "catchat-desktop");
     assert.ok(seen.some((s) => s.path === "/v1/models"));
+  });
+
+  test("linkLogin succeeds without identity or a confirmed expiry", async () => {
+    mindRouter(["approved"], (res) => send(res, 200, { apikey: "mr2-key" }));
+    handler = ((h) => (req, b, res) => req.url === "/v1/me/limits" ? send(res, 404, {}) : h(req, b, res))(handler);
+    const cred = await linkLogin({ onUrl: () => {} }, { api, app: DEVICE_LINK_APPS.desktop, version: "1" });
+    assert.equal(cred.user, undefined);
+    assert.equal(cred.signInMethod, "link");
+    assert.equal(cred.expiryKnown, false);
   });
 
   // ---- the CLI (pi's /login): the device link at the test server, with the paste box at the same time ----
@@ -175,6 +191,8 @@ describe("device link", () => {
       onSelect: async () => assert.fail("no choice"),
     } as never));
     assert.equal(cred.access, "mr2-key");
+    assert.equal(cred.user, "j_doe");
+    assert.equal(cred.signInMethod, "link");
     assert.equal(shown.length, 1);
     assert.match(shown[0].instructions ?? "", /click Approve/);
     assert.match(prompts[0], /Or paste a key/);
@@ -190,6 +208,8 @@ describe("device link", () => {
       onProgress: () => {},
     } as never));
     assert.equal(cred.access, "mr2-pasted");
+    assert.equal(cred.user, "j_doe");
+    assert.equal(cred.signInMethod, "paste");
     const polls = seen.filter((s) => s.path.endsWith("/status")).length;
     await new Promise((ok) => setTimeout(ok, 50));
     assert.equal(seen.filter((s) => s.path.endsWith("/status")).length, polls);

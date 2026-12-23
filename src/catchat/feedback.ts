@@ -93,9 +93,9 @@ export function cleanTrace(text: string, home = homedir()): string {
   return Buffer.from(s).subarray(0, LIMITS.error - Buffer.byteLength(note) - 8).toString("utf8") + note;
 }
 
-// The NetID from the CatChat sign-in: the part of the key alias before the first "_". undefined: no sign-in, or not a NetID.
+// The NetID from MindRouter, or the prefix of a legacy key alias.
 export function netId(cred: StoredCredential | undefined = readCredential()): string | undefined {
-  const id = cred?.user?.split("_")[0];
+  const id = cred?.signInMethod ? cred.user : cred?.user?.split("_")[0];
   return id && id.length <= LIMITS.contact && NETID.test(id) ? id : undefined;
 }
 

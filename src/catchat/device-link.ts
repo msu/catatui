@@ -20,7 +20,7 @@ export interface DeviceLinkOptions {
   signal?: AbortSignal;
 }
 
-export interface DeviceLinkKey { key: string; expires: number }
+export interface DeviceLinkKey { key: string; expires: number; expiryKnown: boolean }
 
 // Tests set pollMs to a small value.
 export const deviceLinkTiming = { pollMs: 3000, maxBackoffMs: 30_000 };
@@ -114,7 +114,8 @@ export async function deviceLink(o: DeviceLinkOptions): Promise<DeviceLinkKey> {
       const got = (await r.json()) as { apikey?: string; api_key?: string; expires_at?: string };
       const key = got.apikey ?? got.api_key;
       if (!key) throw new Error(`CatChat approved the sign-in but sent no key. ${RESTART}`);
-      return { key, expires: Date.parse(got.expires_at ?? "") || Date.now() + DEFAULT_KEY_LIFETIME_MS };
+      const expires = Date.parse(got.expires_at ?? "");
+      return { key, expires: Number.isFinite(expires) ? expires : Date.now() + DEFAULT_KEY_LIFETIME_MS, expiryKnown: Number.isFinite(expires) };
     }
     if (r && r.status < 500) {
       const why = await detail(r);

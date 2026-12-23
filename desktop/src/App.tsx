@@ -47,7 +47,7 @@ interface Profile {
 // info: the sign-in state and the folder of this window.
 interface AppInfo {
   project: string; chat?: boolean; kind?: string; resumeProject?: string; lastProject?: string; openSession?: string;
-  signedIn?: boolean; user?: string; expiryDays?: number; demo?: boolean; profile?: Profile;
+  signedIn?: boolean; user?: string; signInMethod?: "link" | "paste"; expiryDays?: number; keyExpiryDays?: number; demo?: boolean; profile?: Profile;
   // The sign-in screen (config.ts ssoOn and keyPage, auth.ts keySteps).
   sso?: boolean; link?: boolean; keyHelp?: string; keyPage?: string; keyPageName?: string; keySteps?: string[];
 }
@@ -625,7 +625,7 @@ export function App() {
 
   async function signOut() {
     await api.signOut();
-    setInfo((i) => ({ ...i, signedIn: false, user: undefined, expiryDays: undefined }));
+    setInfo((i) => ({ ...i, signedIn: false, user: undefined, signInMethod: undefined, expiryDays: undefined, keyExpiryDays: undefined }));
     setPhase("signin");
   }
 
@@ -876,7 +876,7 @@ export function App() {
           <span className="status-chips" role="status">
             {Object.entries(state.status).filter(([k]) => !CONTROLLED.includes(k)).map(([k, v]) => <span key={k} className="chip">{plain(v)}</span>)}
           </span>
-          <AccountMenu user={info.user} expiryDays={info.expiryDays} profile={info.profile} onSignOut={signOut} />
+          <AccountMenu user={info.user} signInMethod={info.signInMethod} expiryDays={info.keyExpiryDays} profile={info.profile} onSignOut={signOut} />
         </div>
       </header>
 
@@ -3030,7 +3030,7 @@ function SignIn({ info, onDone }: { info: AppInfo; onDone: () => void }) {
     setProgress("");
     setStep("waiting");
     const r = await api.signInSso();
-    if (r.ok) return success(r.user);
+    if (r.ok) return success(r.user, r.signInMethod);
     // A cancel from "Paste a key instead" already moved to the key step.
     setStep((s) => (s === "key" ? s : "start"));
     if (!/cancelled/.test(r.error)) setError(r.error);
@@ -3045,10 +3045,11 @@ function SignIn({ info, onDone }: { info: AppInfo; onDone: () => void }) {
 
   // Show the "signed in" animation, then go on.
   const [who, setWho] = useState<string | undefined>(undefined);
-  function success(user?: string) {
-    setWho(netId(user) ?? "");
+  function success(user?: string, method?: AppInfo["signInMethod"]) {
+    const id = accountId(user, method);
+    setWho(id ?? "");
     setStep("done");
-    announce(`Signed in${netId(user) ? ` as ${netId(user)}` : ""}. Starting the agent.`);
+    announce(`Signed in${id ? ` as ${id}` : ""}. Starting the agent.`);
     setTimeout(onDone, 1800);
   }
 
@@ -3057,7 +3058,7 @@ function SignIn({ info, onDone }: { info: AppInfo; onDone: () => void }) {
     setChecking(true);
     const r = await api.signInKey(key);
     setChecking(false);
-    if (r.ok) return success(r.user);
+    if (r.ok) return success(r.user, r.signInMethod);
     setError(r.error);
   }
 
@@ -3149,9 +3150,8 @@ function ModelMenu({ model, busy, onPick }: { model?: Model; busy: boolean; onPi
   );
 }
 
-// The NetID from the key alias. CatChat names keys <NetID>_<name> (App Connect: <NetID>_catchat, -2, -3 ...).
-// CatChat has no real name for the student, only the NetID.
-const netId = (user?: string) => (user ? user.split("_")[0] : undefined);
+// MindRouter returns the username directly. Older credentials store a key alias with a NetID prefix.
+const accountId = (user?: string, method?: AppInfo["signInMethod"]) => method ? user : user?.split("_")[0];
 
 const money = (n: number) => n.toLocaleString("en-US", { style: "currency", currency: "USD" });
 
@@ -3201,9 +3201,10 @@ function ProfilePanel({ profile, children }: { profile: Profile; children: React
   );
 }
 
-function AccountMenu({ user, expiryDays, profile, onSignOut }: { user?: string; expiryDays?: number; profile?: Profile; onSignOut: () => void }) {
+function AccountMenu({ user, signInMethod, expiryDays, profile, onSignOut }: { user?: string; signInMethod?: AppInfo["signInMethod"]; expiryDays?: number; profile?: Profile; onSignOut: () => void }) {
   const [open, setOpen] = useState(false);
-  const id = netId(user);
+  const id = accountId(user, signInMethod);
+  const label = id ?? (signInMethod === "paste" ? "MSU account (pasted key)" : "MSU account");
   const keys = useMenuKeys(open, setOpen);
   // GitHub (github.ts): null when not signed in. undefined while it loads.
   const [gh, setGh] = useState<GitHubState | null | undefined>(undefined);
@@ -3211,8 +3212,8 @@ function AccountMenu({ user, expiryDays, profile, onSignOut }: { user?: string; 
   useEffect(() => { if (open) api.gitHubState().then(setGh); }, [open]);
   const signIns = <>
           <div className="menu-head">Signed in to CatChat</div>
-          <div className="account-id">{id ?? "MSU account (pasted key)"}</div>
-          {expiryDays !== undefined && <div className="menu-note pad-x">The key expires in {expiryDays} days.</div>}
+          <div className="account-id">{label}</div>
+          {expiryDays !== undefined && <div className="menu-note pad-x">{expiryDays <= 0 ? "The key expired." : `The key expires in ${expiryDays} day${expiryDays === 1 ? "" : "s"}.`}</div>}
           <button onClick={() => { setOpen(false); onSignOut(); }}>Sign out</button>
           <div className="menu-sep" />
           <div className="menu-head">GitHub</div>
@@ -3238,7 +3239,7 @@ function AccountMenu({ user, expiryDays, profile, onSignOut }: { user?: string; 
           {profile ? <ProfilePanel profile={profile}>
             <div className="profile-signin">
               <span className="signin-label">CatChat:</span>
-              <span className="signin-status"><b>{id ?? "pasted key"}</b></span>
+              <span className="signin-status"><b>{label}</b></span>
               <button className="btn small" onClick={() => { setOpen(false); onSignOut(); }}>Sign out</button>
               <span className="signin-label">GitHub:</span>
               <span className="signin-status">{gh ? <b>{gh.login}</b> : gh === null ? <span className="muted">Not signed in</span> : "..."}</span>

@@ -36,6 +36,7 @@ test("buildReport: version and os, opt-in fields only when given, and the limits
 test("netId: the part before the first _, or undefined", () => {
   assert.equal(netId(cred("a12b345_catchat_key")), "a12b345");
   assert.equal(netId(cred("a12b345")), "a12b345");
+  assert.equal(netId({ ...cred("j_doe"), signInMethod: "link" }), "j_doe");
   assert.equal(netId(cred(undefined)), undefined);
   assert.equal(netId(cred("_x")), undefined);
   assert.equal(netId(cred("bad name_x")), undefined);

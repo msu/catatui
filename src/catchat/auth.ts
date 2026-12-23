@@ -10,6 +10,7 @@ import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { CATCHAT_ACCESS, CATCHAT_API, CLIENT_NAME, DEVICE_LINK_APPS, deviceLinkApi, KEY_HELP, keyPage, MINDROUTER_SWITCH, ssoOn } from "./config.ts";
 import { deviceLink } from "./device-link.ts";
+import type { StoredCredential } from "./store.ts";
 
 const VERSION = (JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")) as { version: string }).version;
 
@@ -49,6 +50,23 @@ async function keyWorks(key: string, api = CATCHAT_API): Promise<boolean> {
   }
 }
 
+// MindRouter exposes the calling key's username in its limits response. Identity is optional:
+// a valid key still signs in if this endpoint is unavailable or returns no username.
+async function keyUser(key: string, api: string, signal?: AbortSignal): Promise<string | undefined> {
+  try {
+    const timeout = AbortSignal.timeout(5_000);
+    const res = await fetch(`${api}/v1/me/limits`, {
+      headers: { Authorization: `Bearer ${key}` }, signal: signal ? AbortSignal.any([signal, timeout]) : timeout, redirect: "error",
+    });
+    if (!res.ok) return undefined;
+    const username: unknown = (await res.json())?.username;
+    if (typeof username === "string" && /^[A-Za-z0-9._@+-]{1,254}$/.test(username)) return username;
+  } catch { /* Identity lookup is best effort. */ }
+  return undefined;
+}
+
+type SignInCredential = OAuthCredentials & Pick<StoredCredential, "user" | "signInMethod" | "expiryKnown">;
+
 // The key steps on the key page. Both login dialog steps show them, so the student can follow them (issue #1).
 // Before the switch: catchat access. After it: the MindRouter dashboard (the steps from KEY_HELP, 2026-12-22).
 export function keySteps(now = Date.now()): string[] {
@@ -84,11 +102,12 @@ async function pasteLogin(cb: OAuthLoginCallbacks): Promise<OAuthCredentials> {
 }
 
 // Clean a pasted key, test it with CatChat, and return the credential. The desktop app uses this too.
-export async function pastedKey(raw: string, api = CATCHAT_API): Promise<OAuthCredentials> {
+export async function pastedKey(raw: string, api = CATCHAT_API): Promise<SignInCredential> {
   const key = cleanKey(raw);
   if (!key) throw new Error(`The key is empty. Copy your key from ${keyPageName()}, then paste it again.`);
   if (!(await keyWorks(key, api))) throw new Error(`CatChat did not accept the key. Make a new key at ${keyPageName()}, then try again.`);
-  return { access: key, refresh: "", expires: Date.now() + PASTED_KEY_LIFETIME_MS };
+  const user = await keyUser(key, api);
+  return { access: key, refresh: "", expires: Date.now() + PASTED_KEY_LIFETIME_MS, signInMethod: "paste", expiryKnown: false, ...(user ? { user } : {}) };
 }
 
 // ---- MindRouter device link ----
@@ -97,10 +116,12 @@ export async function pastedKey(raw: string, api = CATCHAT_API): Promise<OAuthCr
 export async function linkLogin(
   cb: { onUrl: (url: string) => void; onProgress?: (m: string) => void; signal?: AbortSignal },
   opts: { api: string; app: string; version: string },
-): Promise<OAuthCredentials> {
+): Promise<SignInCredential> {
   const got = await deviceLink({ ...opts, ...cb });
   if (!(await keyWorks(got.key, opts.api))) throw new Error("CatChat did not accept the new key. Sign in again.");
-  return { access: got.key, refresh: "", expires: got.expires };
+  const user = await keyUser(got.key, opts.api, cb.signal);
+  if (cb.signal?.aborted) throw new Error("The sign-in was cancelled.");
+  return { access: got.key, refresh: "", expires: got.expires, signInMethod: "link", expiryKnown: got.expiryKnown, ...(user ? { user } : {}) };
 }
 
 // The CLI: open the approval page and wait. The student can paste a key at the same time (the fallback).

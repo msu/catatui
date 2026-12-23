@@ -1186,7 +1186,7 @@ ipcMain.handle("info", (e) => {
   const lastProject = st.lastProject && isFolder(st.lastProject) && st.lastProject !== project ? st.lastProject : undefined;
   const resumeProject = st.lastKind === "project" ? lastProject : undefined;
   return {
-    project, chat: isChat(project), kind: kindOf(project), resumeProject, lastProject, openSession, signedIn: !!cred, user: cred?.user, expiryDays: store.expiryDays(cred),
+    project, chat: isChat(project), kind: kindOf(project), resumeProject, lastProject, openSession, signedIn: !!cred, user: cred?.user, signInMethod: cred?.signInMethod, expiryDays: store.expiryDays(cred), keyExpiryDays: store.knownExpiryDays(cred),
     // The sign-in screen: the browser button for the device link (config.ts deviceLinkApi, from the MindRouter switch)
     // or the old SSO (CATCHAT_SSO=1, config.ts ssoOn), else only a pasted key from the key page.
     sso: !!deviceLinkApi() || ssoOn(), link: !!deviceLinkApi(), keyHelp: Date.now() >= MINDROUTER_SWITCH ? KEY_HELP : undefined, keyPage: keyPage(), keyPageName: auth.keyPageName(), keySteps: auth.keySteps(),
@@ -1253,7 +1253,7 @@ ipcMain.handle("sign-in-sso", async (e) => {
       win.focus();
     }
     app.focus({ steal: true });
-    return { ok: true, user: cred.user };
+    return { ok: true, user: cred.user, signInMethod: cred.signInMethod };
   } catch (e) {
     return { ok: false, error: (e as Error).message };
   } finally {
@@ -1267,17 +1267,8 @@ ipcMain.on("sign-in-cancel", () => signIn?.abort());
 ipcMain.handle("sign-in-key", async (_e, raw: unknown) => {
   try {
     const cred = await auth.pastedKey(String(raw ?? ""), deviceLinkApi() ?? CATCHAT_API);
-    // A pasted key has no name. LiteLLM knows the key alias (<NetID>_<name>) and the user id (the NetID).
-    // MindRouter (from 2026-12-21) has no key info for users, so the app shows "MSU account".
-    try {
-      const res = await fetch(`${CATCHAT_API}/key/info`, { headers: { Authorization: `Bearer ${cred.access}` }, signal: AbortSignal.timeout(10_000) });
-      const info = (await res.json())?.info;
-      cred.user = info?.key_alias ?? info?.user_id;
-    } catch {
-      // No name. The app shows "MSU account".
-    }
     store.saveCredential(cred);
-    return { ok: true, user: cred.user };
+    return { ok: true, user: cred.user, signInMethod: cred.signInMethod };
   } catch (e) {
     return { ok: false, error: (e as Error).message };
   }

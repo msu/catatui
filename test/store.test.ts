@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, test } from "node:test";
 import { PROVIDER_ID } from "../src/catchat/config.ts";
 import { readSettings, writeSetting } from "../src/catchat/settings.ts";
-import { clearSignIn, expiryDays, knownModelIds, readCredential, saveCredential, savedDefaultProvider } from "../src/catchat/store.ts";
+import { clearSignIn, expiryDays, knownExpiryDays, knownModelIds, readCredential, saveCredential, savedDefaultProvider } from "../src/catchat/store.ts";
 
 let dir = "";
 let old: string | undefined;
@@ -48,6 +48,22 @@ describe("store", () => {
     saveCredential({ access: "sk-1", expires: 1 });
     assert.equal("user" in read("auth.json")[PROVIDER_ID], false);
     assert.equal(read("auth.json")[PROVIDER_ID].refresh, "");
+  });
+
+  test("sign-in metadata survives saving and switching keys", () => {
+    const expires = Date.now() + 40 * 86_400_000 - 60_000;
+    saveCredential({ access: "mr2-link", expires, user: "j_doe", signInMethod: "link", expiryKnown: true });
+    assert.equal(readCredential()?.user, "j_doe");
+    assert.equal(readCredential()?.signInMethod, "link");
+    assert.equal(knownExpiryDays(), 40);
+    assert.equal(expiryDays(), undefined);
+    saveCredential({ access: "mr2-paste", expires, signInMethod: "paste", expiryKnown: false });
+    assert.equal(readCredential()?.user, undefined);
+    assert.equal(readCredential()?.signInMethod, "paste");
+    assert.equal(knownExpiryDays(), undefined);
+    saveCredential({ access: "legacy", expires });
+    assert.equal(readCredential()?.signInMethod, undefined);
+    assert.equal(knownExpiryDays(), undefined);
   });
 
   test("readCredential ignores an entry with no access key", () => {
