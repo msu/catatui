@@ -328,7 +328,11 @@ Widget inlineFormula(String tex, Widget math) => Text.rich(
             child: Builder(
               builder: (context) => ConstrainedBox(
                 constraints: BoxConstraints(maxWidth: (MediaQuery.sizeOf(context).width - 56).clamp(120, 2000).toDouble()),
-                child: SingleChildScrollView(scrollDirection: Axis.horizontal, child: math),
+                // The line of text makes its widgets larger with the text size of the phone. Without this the formula
+                // was made larger two times.
+                child: MediaQuery.withNoTextScaling(
+                  child: SingleChildScrollView(scrollDirection: Axis.horizontal, child: math),
+                ),
               ),
             ),
           ),

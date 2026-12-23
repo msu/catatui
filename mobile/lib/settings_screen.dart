@@ -34,7 +34,16 @@ class SettingsScreen extends StatelessWidget {
           children: [
             head('About'),
             ListTile(title: const Text('catai'), subtitle: Text('Version $appVersion')),
-            ListTile(title: const Text('Your CatChat key'), subtitle: Text(key == null ? 'Not signed in' : 'Expires ${key.expiresIn}')),
+            ListTile(
+              title: const Text('Your CatChat key'),
+              subtitle: Text(
+                key == null
+                    ? 'Not signed in'
+                    : key.expiryKnown
+                    ? 'Expires ${key.expiresIn}'
+                    : 'May expire ${key.expiresIn}. The CatChat key page has the exact date.',
+              ),
+            ),
             const ListTile(
               title: Text('Privacy'),
               subtitle: Text('Your chats are saved on this phone only. Your questions go to CatChat at MSU, and to no other company.'),

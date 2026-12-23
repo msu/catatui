@@ -254,13 +254,13 @@ class Diagnostics extends ChangeNotifier {
       final res = await app.client
           .get(Uri.parse('$catchatApi/v1/models'), headers: {'Authorization': 'Bearer ${key.key}'})
           .timeout(const Duration(seconds: 15));
-      final detail = 'GET /v1/models gave HTTP ${res.statusCode} in ${seconds(watch.elapsedMilliseconds)}. The key expires ${key.expiresIn}.';
+      final detail = 'GET /v1/models gave HTTP ${res.statusCode} in ${seconds(watch.elapsedMilliseconds)}. The key ${key.expiry}.';
       if (res.statusCode == 401) {
         signedIn.set(CheckState.fail, 'CatChat does not accept your key any more. Sign out, then sign in again.', detail);
       } else if (res.statusCode != 200) {
         signedIn.set(CheckState.warn, 'CatChat gave no model list. Try again later.', detail);
       } else if (key.daysLeft <= 3) {
-        signedIn.set(CheckState.warn, 'You are signed in, but your key expires ${key.expiresIn}. Get a new key on the chat screen.', detail);
+        signedIn.set(CheckState.warn, 'You are signed in, but your key ${key.expiry}. Get a new key on the chat screen.', detail);
       } else {
         signedIn.set(CheckState.ok, 'You are signed in.', detail);
       }

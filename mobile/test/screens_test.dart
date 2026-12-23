@@ -1,13 +1,17 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:catai/answer_link.dart';
 import 'package:catai/app_state.dart';
 import 'package:catai/auth.dart';
 import 'package:catai/chat_screen.dart';
 import 'package:catai/chats.dart';
+import 'package:catai/config.dart';
 import 'package:catai/copy_text.dart';
 import 'package:catai/diagnostics.dart';
 import 'package:catai/main.dart';
+import 'package:catai/sign_in_keep_alive.dart';
 import 'package:catai/sign_in_screen.dart';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
@@ -130,13 +134,16 @@ void main() {
     // The spinner behind the dialog turns, so pumpAndSettle does not end.
     await tester.pump();
     await tester.pump(const Duration(seconds: 1));
-    expect(find.text('Open catchat access'), findsOneWidget);
+    // The key page and its steps after the move to MindRouter (2026-12-21).
+    expect(find.text('Open the CatChat key page'), findsOneWidget);
+    expect(find.textContaining('+ Create New Key'), findsOneWidget);
+    expect(keyPage, 'https://catchat-api.msu.montana.edu/dashboard');
     await shot(tester, 'paste-key');
   });
 
   testWidgets('a question gets an answer as markdown, and HTML shows as text', (tester) async {
     await start(tester);
-    expect(find.text('Qwen 3.8'), findsOneWidget);
+    expect(find.text('GPT-OSS 120B'), findsOneWidget);
     expect(find.text('Quiz me'), findsOneWidget);
     expect(find.text('Ask CatChat a question.'), findsOneWidget);
     await shot(tester, 'chat-empty');
@@ -277,26 +284,26 @@ void main() {
     app.notifyListeners();
     await tester.pump();
     expect(find.textContaining('gave no model list'), findsNothing);
-    expect(find.text('Qwen 3.8'), findsOneWidget);
+    expect(find.text('GPT-OSS 120B'), findsOneWidget);
   });
 
   testWidgets('the model menu selects a model', (tester) async {
     await start(tester);
-    await tester.tap(find.text('Qwen 3.8'));
-    await tester.pumpAndSettle();
-    expect(find.textContaining('Fastest'), findsOneWidget);
-    await shot(tester, 'models');
-    // The current model has a check mark. Each row has the name, the note, and the id.
-    expect(find.descendant(of: find.widgetWithText(ListTile, 'Qwen 3.8'), matching: find.byIcon(Icons.check_circle)), findsOneWidget);
-    expect(find.byIcon(Icons.check_circle), findsOneWidget);
-    // The menu has the name and the note of a model, not its technical id.
-    expect(find.text('GPT-OSS 120B'), findsOneWidget);
-    expect(find.textContaining('gpt-oss:120b'), findsNothing);
-    expect(find.textContaining('Good for coding. Fastest.'), findsOneWidget);
     await tester.tap(find.text('GPT-OSS 120B'));
     await tester.pumpAndSettle();
-    expect(app.model, 'gpt-oss:120b');
-    expect(find.text('GPT-OSS 120B'), findsOneWidget);
+    expect(find.textContaining('OpenAI open-weight'), findsOneWidget);
+    await shot(tester, 'models');
+    // The current model has a check mark. Each row has the name, the note, and the id.
+    expect(find.descendant(of: find.widgetWithText(ListTile, 'GPT-OSS 120B'), matching: find.byIcon(Icons.check_circle)), findsOneWidget);
+    expect(find.byIcon(Icons.check_circle), findsOneWidget);
+    // The menu has the name and the note of a model, not its technical id.
+    expect(find.text('Qwen 3.8'), findsOneWidget);
+    expect(find.textContaining('Qwen3.8-27B'), findsNothing);
+    expect(find.textContaining('can start with its thinking'), findsOneWidget);
+    await tester.tap(find.text('Qwen 3.8'));
+    await tester.pumpAndSettle();
+    expect(app.model, 'Qwen3.8-27B');
+    expect(find.text('Qwen 3.8'), findsOneWidget);
   });
 
   testWidgets('the drawer lists the saved chats, and sign-out asks first', (tester) async {
@@ -480,6 +487,7 @@ void main() {
     await tester.pumpAndSettle();
 
     await tester.pumpWidget(MaterialApp(home: SignInScreen(app: app)));
+    await tester.ensureVisible(find.text('Report a Problem'));
     await tester.tap(find.text('Report a Problem'));
     await tester.pumpAndSettle();
     expect(find.text('What went wrong?'), findsOneWidget);
@@ -682,7 +690,7 @@ void main() {
 
   testWidgets('a drag up on the handle makes the model sheet taller', (tester) async {
     await start(tester);
-    await tester.tap(find.text('Qwen 3.8'));
+    await tester.tap(find.text('GPT-OSS 120B'));
     await tester.pumpAndSettle();
     final handle = find.byKey(const ValueKey('sheet-handle'));
     final before = tester.getTopLeft(handle).dy;
@@ -713,6 +721,106 @@ void main() {
 
   // Flutter's checks of the WCAG and platform rules: tap targets (48x48 on Android, 44x44 on iOS), a label on each
   // control, and text contrast (4.5:1, 3:1 for large text). See src/md/features/mobile.md, "Accessibility".
+  group('MSU sign-in', () {
+    // The app with a CatChat server that allows, or refuses, the app.
+    Future<(AppState, List<Uri>, Completer<void>)> open(WidgetTester tester, {int allowed = 200, String state = 'approved'}) async {
+      final pages = <Uri>[];
+      final page = Completer<void>();
+      final before = openSignInPage;
+      openSignInPage = (url) {
+        pages.add(url);
+        return page.future;
+      };
+      addTearDown(() => openSignInPage = before);
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(signInKeepAliveChannel, (_) async => null);
+      addTearDown(() => messenger.setMockMethodCallHandler(signInKeepAliveChannel, null));
+      final client = MockClient((req) async {
+        final path = req.url.path;
+        if (path.endsWith('/request')) {
+          return http.Response(
+            jsonEncode({'approval_url': '$catchatApi/link', 'approval_token': 't', 'device_code': 'd', 'expires_at': '2099-01-01T00:00:00Z'}),
+            allowed,
+          );
+        }
+        if (path.endsWith('/status')) return http.Response(jsonEncode({'status': state}), 200);
+        if (path.endsWith('/claim')) return http.Response(jsonEncode({'apikey': 'mr-key', 'expires_at': '2099-01-01T00:00:00Z'}), 200);
+        return http.Response(jsonEncode({'data': <Object>[]}), 200);
+      });
+      final dir = Directory.systemTemp.createTempSync('catai_sign_in');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final app = AppState(secrets: MemorySecrets(), store: ChatStore(dir), client: client);
+      await tester.pumpWidget(MaterialApp(home: SignInScreen(app: app)));
+      await tester.tap(find.text('Sign in with your MSU account'));
+      for (var i = 0; i < 20; i++) {
+        await tester.pump(const Duration(milliseconds: 5));
+      }
+      return (app, pages, page);
+    }
+
+    testWidgets('the approval signs the student in', (tester) async {
+      final (app, pages, _) = await open(tester);
+      expect(pages, [Uri.parse('$catchatApi/link')]);
+      await tester.runAsync(() async {
+        await tester.pump(const Duration(seconds: 4));
+        for (var i = 0; i < 40 && app.credential == null; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 25));
+          await tester.pump();
+        }
+      });
+      expect(app.credential?.key, 'mr-key');
+    });
+
+    testWidgets('a closed page is a cancel: no error, and the buttons work again', (tester) async {
+      final (app, _, page) = await open(tester, state: 'pending');
+      expect(tester.widget<FilledButton>(find.byType(FilledButton)).onPressed, isNull);
+      page.completeError(PlatformException(code: 'CANCELED'));
+      await tester.pumpAndSettle();
+      expect(app.credential, isNull);
+      expect(tester.widget<FilledButton>(find.byType(FilledButton)).onPressed, isNotNull);
+      expect(find.textContaining('did not'), findsNothing);
+    });
+
+    testWidgets('CatChat does not allow the app yet: no page opens, and the screen names Paste a key', (tester) async {
+      final (_, pages, _) = await open(tester, allowed: 403);
+      await tester.pumpAndSettle();
+      expect(pages, isEmpty);
+      expect(find.textContaining('does not allow the MSU sign-in from this app yet'), findsOneWidget);
+    });
+  });
+
+  for (final (platform, address) in [(TargetPlatform.iOS, vpnAppIos), (TargetPlatform.android, vpnAppAndroid)]) {
+    testWidgets('the sign-in screen opens the VPN app in the store: ${platform.name}', (tester) async {
+      debugDefaultTargetPlatformOverride = platform;
+      final before = openOutside;
+      final opened = <String>[];
+      var works = true;
+      openOutside = (uri) async {
+        opened.add('$uri');
+        return works;
+      };
+      try {
+        await start(tester, signedIn: false);
+        final link = find.text('Get the VPN App (Cisco Secure Client)');
+        await tester.ensureVisible(link);
+        await tester.tap(link);
+        await tester.pumpAndSettle();
+        expect(opened, [address]);
+        expect(find.textContaining(vpnAddress), findsOneWidget);
+        expect(find.textContaining('The store did not open'), findsNothing);
+        // No store on the phone: the screen says what to search for.
+        works = false;
+        await tester.ensureVisible(link);
+        await tester.tap(link);
+        await tester.pumpAndSettle();
+        expect(find.textContaining('Search for "Cisco Secure Client"'), findsOneWidget);
+      } finally {
+        openOutside = before;
+        debugDefaultTargetPlatformOverride = null;
+      }
+    });
+  }
+
   group('accessibility', () {
     // Large text with the keyboard up, and a phone on its side: the message box takes fewer lines, and Send stays
     // over the keyboard.
@@ -823,7 +931,7 @@ void main() {
           await tester.pageBack();
           await tester.pumpAndSettle();
           // The drawer can still be open here: the model button is the one with "Change model".
-          await tester.tap(find.byWidgetPredicate((w) => w is Text && w.semanticsLabel == 'Model: Qwen 3.8. Change model'));
+          await tester.tap(find.byWidgetPredicate((w) => w is Text && w.semanticsLabel == 'Model: GPT-OSS 120B. Change model'));
           await tester.pumpAndSettle();
           await check(tester, 'model menu');
         });

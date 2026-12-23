@@ -84,7 +84,7 @@ String problemReport({required AppState app, required String note, required Stri
     'App: $appVersion',
     'Phone: $phone',
     'Model: ${app.model ?? 'no model'} (${app.models.length} in the list)',
-    'Signed in: ${key == null ? 'no' : 'yes, the key expires ${key.expiresIn}'}',
+    'Signed in: ${key == null ? 'no' : 'yes, the key ${key.expiry}'}',
     'Chats on the phone: ${app.chats.length}',
     'Error on the screen: ${app.error ?? 'none'}',
     '',

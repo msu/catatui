@@ -7,7 +7,6 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 // Opens an address outside the app. The tests set it.
-@visibleForTesting
 Future<bool> Function(Uri uri) openOutside = (uri) => launchUrl(uri, mode: LaunchMode.externalApplication);
 
 // "example.com/page" with no scheme is a web address. Null: the app does not open this address.

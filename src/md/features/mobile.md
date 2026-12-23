@@ -10,11 +10,13 @@ A phone app for iOS and Android. The code is in `mobile/`. It is a Flutter proje
 - The app is named "catai", the same as the desktop app. The bundle id is `edu.montana.catai`.
 - The endpoints, the default model, the preferred models, the hidden models, and the model notes are a copy of `src/catchat/config.ts` in `mobile/lib/config.dart`. Change the two files together.
 - Sign-in has the same two options as catatui (see [sign-in.md](sign-in.md)):
-  1. MSU SSO with CatChat App Connect. The app opens the `/connect` page in the system sign-in sheet (`flutter_web_auth_2`: ASWebAuthenticationSession on iOS, a Custom Tab on Android). The sheet is Safari or Chrome, so Paste, password AutoFill, and the MFA prompts work as in the browser. The redirect address is `http://127.0.0.1:53682/callback`. The sheet can stop only at an app address, so while the sheet is open, the app listens at the redirect address (`LoopbackForwarder` in `auth.dart`) and sends the redirect on to `catai://callback`. That closes the sheet, and the app reads the code. Then the app sends the code and the PKCE S256 verifier to `POST /connect/token`. App Connect needs no change.
-  2. The student makes a key at catchat access and pastes it. `cleanKey` does the same clean-up as catatui.
+  1. MSU sign-in with the MindRouter device link (`lib/device_link.dart`, a copy of `src/catchat/device-link.ts` on `master`). The app asks CatChat for a link, and opens the approval page in the system sign-in sheet (`flutter_web_auth_2`: ASWebAuthenticationSession on iOS, a Custom Tab on Android). The sheet is Safari or Chrome, so Paste, password AutoFill, and the MFA prompts work as in the browser. The student signs in and taps Approve. The app asks for the state every 3 seconds, and claims the key one time. The page has no address that closes the sheet, so the student closes it. A page that closes with no approval is a cancel. The app opens only an https page of montana.edu.
+  2. The student makes a key on the CatChat key page (`keyPage`) and pastes it. `cleanKey` does the same clean-up as catatui.
 - The app sends the key to `/v1/models` before it saves the key.
 - The key is in the secure storage of the phone (Keychain on iOS, Keystore on Android), not in a file. On iOS it stays on this phone: it does not go to another phone with a backup.
-- The app sends the key name `catai-mobile` to App Connect, so the key is `<username>_catai-mobile`.
+- A pasted key has no end date in the app: CatChat does not say it. The app counts 45 days (`keyLifetime`, the default of MindRouter) and says "may expire", and Settings names the key page for the exact date. A key from the MSU sign-in has its real end date.
+- The model at the start is `gpt-latest` (`preferredModels` in `config.dart`), not Qwen. On 2026-12-23 CatChat sent the thinking of `Qwen3.8-27B` as a part of the answer (2 of 2 answers), with no `<think>` mark, so the app cannot remove it. MindRouter has `-latest` aliases (`gpt-latest`, `gemma-moe-latest`, `glimmer-latest`, `qwen-dense-latest`, `qwen-moe-latest`), not `-newest`.
+- The app name for the device link is `catchat-mobile` (`deviceLinkApp`). UIT must add it to the list of allowed apps: on 2026-12-23 the server answered 403, and the app then tells the student to paste a key. Not tested with the live server: the approval page, the claim, and the platform names `ios` and `android` (the CLI sends `mac`, `windows`, `linux`).
 - The chats are JSON files in the app documents folder (on iOS in its folder `private`, see Security), one file for each chat. The chat name is the start of the first message.
 - The answer shows as markdown. The app shows HTML in the answer as text.
 - Tables: a wide table scrolls to the side. Before the app shows an answer, `fixTables` (`mobile/lib/markdown.dart`) repairs tables that the markdown package refuses: a divider row with a different number of columns than the header, and empty lines between the rows. Models write such tables, and they showed as raw text with `|`.
@@ -46,15 +48,17 @@ The app has no demo. The demo with mock data (the mock tools, Classes, Advising,
 
 - The app removes empty lines at the start of an answer.
 - The app sends no `tools` to CatChat. `api.dart` can still send a `tools` list and read tool calls from the stream (arguments in parts or as one object, and a call with no id), for real MSU data later.
-- The catchat access pages work only on the MSU network or the MSU VPN. The sign-in screen says this.
-- The key expires after 180 days and has no refresh token. If CatChat answers 401, the app shows the sign-in screen again.
+- The sign-in screen says to connect to the MSU VPN when the sign-in page does not load.
+  - The sign-in screen has "Get the VPN App (Cisco Secure Client)": it opens the App Store or Google Play (`vpnAppIos`, `vpnAppAndroid` in config.dart), and shows the VPN address of MSU.
+- The move to MindRouter is complete (mail of UIT, 2026-12-21): all old keys stopped, and catchat access with App Connect is replaced. "Paste a key" has the new page and the steps of montana.edu/catchat/api-access.html. `/key/info` gives 404 and the claim is not known to give the NetID, so the app does not know the owner of a new key: it asks before it removes saved chats. "Get a New Key" while signed in keeps them. A NetID in the reply of the claim would let a student keep the chats after a key stopped.
+- The key expires (after 45 days by default) and has no refresh token. If CatChat answers 401, the app shows the sign-in screen again.
 - 14 days or less before the expiry, the chat screen shows a warning with a "Get a New Key" button. The button opens the sign-in screen on top of the chat. The old key stays until the new key is there, and the chats stay.
 - The chats belong to one student. The app keeps the NetID of the key (the start of the key name). A new key for the same NetID keeps the chats; a key for a different NetID removes them first. For a pasted key the app asks CatChat for the owner (`/key/info`). See Security.
 - A key that CatChat does not accept any more (HTTP 401) opens the sign-in screen with the reason. The chats stay.
 - A question that the app cannot send (no model list yet) stays in the message box.
 - When the chat is too long for the model (an error about the context length), the app says "This chat is too long for the model. Start a new chat to go on." and shows no Try Again.
 - A picture in an answer (`![..](address)`) shows as a link, not as a picture: the app talks only to CatChat, and a request to another server would tell that server about the phone.
-- Sign Out does not delete the key at CatChat: catchat access has no call for that yet. The key stays valid until its expiry.
+- Sign Out does not delete the key at CatChat: the app has no call for that yet. The key stays valid until its expiry.
 - Stop closes the HTTP connection at once. The app keeps the part of the answer that came. The stream is not an `async*` function, because such a stream stops only at its next `yield`.
 - Timeout: the chat stops with "CatChat did not answer in time. Try again." when CatChat sends nothing for 3 minutes (no start of the answer, or no next line). Each line of the stream starts the 3 minutes again, also a line with no text, so a model that thinks for a long time is not stopped. 3 minutes, not less: with a busy model, the start of an answer was seen to take 1 minute 40 seconds (2026-12-02).
 - Try Again: an error from a question shows a Try Again button next to it. It sends the same question again and replaces the part of the answer that came. Stop gives no button.
@@ -115,16 +119,13 @@ The app has no demo. The demo with mock data (the mock tools, Classes, Advising,
   - Each state is an icon, a word and a colour, and each row has one label for the screen reader. The result of the check is read aloud one time when it ends.
 - The app saves a chat after each complete answer, and after Stop.
 - On iOS the sign-in sheet is ephemeral (`preferEphemeral`): it keeps no cookies, so a different student can sign in on the same phone, and iOS does not ask "catai wants to use ... to sign in". Password AutoFill still works.
-- On Android the sign-in is a normal Chrome Custom Tab, not a private one. In a private tab, catchat-access lost its cookie during the Microsoft and Duo steps: it showed "Invalid state parameter", or its Key Manager page instead of "Create key". So MSU cookies stay in Chrome on an Android phone.
+- On Android the sign-in is a normal Chrome Custom Tab, not a private one. In a private tab, catchat-access (the sign-in before 2026-12-21) lost its cookie during the Microsoft and Duo steps: it showed "Invalid state parameter", or its Key Manager page instead of "Create key". So MSU cookies stay in Chrome on an Android phone.
 - On Android, a foreground service (`SignInKeepAliveService.kt`, started from `sign_in_keep_alive.dart`) runs while the sign-in tab is open, with the notification "Signing in to CatChat". Without it, Android freezes the app behind Chrome and closes its sockets within seconds, and the redirect to 127.0.0.1 fails with ERR_CONNECTION_REFUSED. The service stops when the tab closes. If it cannot start, the sign-in goes on without it.
 - iCloud Private Relay on the iPhone blocks the MSU sign-in page in the sheet. Turn it off for the sign-in.
 - Signed in on the Android emulator (Pixel 7, Android 16) with MSU SSO, Duo, and "Create key", 2026-12-01.
-- Before the sheet opens, the app sends one request to the catchat access page (`signInPageProblem` in `auth.dart`, 8 s limit). If the page does not answer, the app does not open the sheet, and the sign-in screen shows the error and the network note. Before, the sheet showed only the browser's own error page.
 - iCloud Private Relay can stop the MSU page in the sheet, also on the MSU network: the sheet is Safari, and Safari sends the page through the relay. The app's own check does not use the relay, so it cannot see this problem. If the sheet does not load the MSU page, turn off Private Relay (Settings > [name] > iCloud > Private Relay), or turn off "Limit IP Address Tracking" for the Wi-Fi network. Found on the human's iPhone, 2026-11-19.
-- iOS can close the app's listening socket while the app is in the background (Apple TN2277), for example while the student approves the sign-in in the Authenticator app. Each time the app is active again during a sign-in, it checks the listener at the redirect address, and starts it again if it is gone (`LoopbackForwarder.ensureListening`).
 - Each error in a sign-in shows under the buttons. Before, an error that was not a `SignInError` stopped the spinner with no message.
-- Close (or Cancel) in the sheet goes back to the sign-in screen with no error. The listener at the redirect address stops when the sheet closes.
-- If the redirect port is in use, the sign-in shows an error instead of a crash.
+- Close (or Cancel) in the sheet goes back to the sign-in screen with no error.
 - Before 2026-11-19 the sign-in was a web view in the app (card-9). A long press for Paste was hard to hit there, and password AutoFill did not show, so the app now uses the system sheet.
 - A start less than 10 minutes after the last change of a chat opens that chat (`reopenWithin`). Android Back on the chat screen closes the app, and the phone can end the app in the background: the student comes back to the same chat, and to Continue. A later start is a new chat.
 - The message box loses the focus before the drawer, the model menu, a dialog or Select Text opens. On Android the keyboard came back each time one of them closed.
@@ -282,7 +283,7 @@ On the human's iPhone, 2026-11-19: the full MSU sign-in in the sheet works with 
 - On the iPhone: sign-out and a new sign-in, the light theme, the side scroll of a wide table and a long code line, and a drag up on the model menu.
 - On Android: the sign-in and the chat with the real CatChat. There is no release build (it needs a signing key).
 - The pasted key sign-in with a real key.
-- The automatic tests use a stand-in for CatChat. The sign-in sheet and the secure storage work only on a phone or a simulator, so those tests do not cover them. `test/sso_forwarder_test.dart` covers the listener at the redirect address.
+- The automatic tests use a stand-in for CatChat. The sign-in sheet and the secure storage work only on a phone or a simulator, so those tests do not cover them. `test/device_link_test.dart` covers the device link with a stand-in for MindRouter. Before 2026-12-23 `test/sso_forwarder_test.dart` covered the listener at the redirect address.
 
 ## Run
 

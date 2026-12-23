@@ -1,16 +1,12 @@
 // CatChat endpoints and defaults. This is a copy of src/catchat/config.ts. Change the two files together.
 
 const catchatApi = 'https://catchat-api.msu.montana.edu';
-const catchatAccess = 'https://catchat-access.msu.montana.edu';
 
-// The key name for SSO sign-in. CatChat names the key <username>_catai-mobile.
-const clientName = 'catai-mobile';
-
-// The redirect address for App Connect. No server listens there: the web view stops at this address.
-const redirectUri = 'http://127.0.0.1:53682/callback';
-
-// A key is valid for 180 days (the catchat-access maximum).
-const keyLifetime = Duration(days: 180);
+// The name of this app on the list of apps that MindRouter allows for the device link (device_link.dart). The CLI and
+// Desktop have "catchat-cli" and "catchat-desktop". UIT must add this one: on 2026-12-23 the server answers 403.
+const deviceLinkApp = 'catchat-mobile';
+// The life of a key when CatChat does not say its end (a pasted key): the default of MindRouter.
+const keyLifetime = Duration(days: 45);
 // The chat screen shows a warning when the key expires in this time or less.
 const expiryWarning = Duration(days: 14);
 
@@ -24,51 +20,57 @@ const feedbackEmail = '';
 // False lets iOS and Android send the sound to Apple or Google when the phone has no speech model of its own.
 const voiceOnDeviceOnly = true;
 
-// On 2026-12-21 the CatChat API moves to MindRouter. It has the -newest aliases: UIT points each one at the newest model
-// of a family. The old ids are for the API before the move (LiteLLM). Remove them after the move.
-const defaultModel = 'qwen-newest';
-
-// The first match in this list becomes the model, if the student did not select one.
+// The CatChat API is MindRouter since 2026-12-21. UIT points each "-latest" alias at the newest model of a family. The
+// ids here are from the model list of CatChat on 2026-12-23.
+// The first match in this list becomes the model, if the student did not select one. Qwen is not first: on 2026-12-23
+// CatChat sent its thinking as a part of the answer, with no mark at its end, so the app cannot remove it.
 final preferredModels = [
-  RegExp(r'^qwen-newest$'),
-  RegExp(r'^gpt-newest$'),
-  RegExp(r'^gemma-newest$'),
-  RegExp(r'^qwen3\.\d+-27b$', caseSensitive: false),
+  RegExp(r'^gpt-latest$'),
   RegExp(r'^gpt-oss:120b$'),
-  RegExp(r'^gemma4-31b', caseSensitive: false),
+  RegExp(r'^gemma-moe-latest$'),
+  RegExp(r'^qwen3\.\d+-27b$', caseSensitive: false),
+  RegExp(r'^qwen-dense-latest$'),
 ];
 
 // Notes shown under the model id in the model menu. Keys are CatChat model ids.
 const modelNotes = <String, String>{
-  'Qwen3.8-27B': 'Alibaba. General and coding model, with thinking. Recommended.',
-  'gpt-oss:120b': 'OpenAI open-weight model, with thinking. Good for coding. Fastest.',
-  'gemma4-31B-it': 'Google. General model, long context. Good for coding.',
-  'muse-glimmer:30b': 'Unknown Model. Very slow.',
-  'nimble:9b': 'Unknown Model.',
+  'gpt-latest': 'OpenAI. General and coding model. Recommended.',
+  'gpt-oss:120b': 'OpenAI open-weight model, with thinking. Good for coding.',
+  'Qwen3.8-27B': 'Alibaba. General and coding model. Its answers can start with its thinking.',
+  'muse-glimmer-30b': 'Unknown Model. Very slow.',
   'mistral-small:24b': 'Mistral. General chat model.',
   'llama3.1:8b': 'Meta. Small general model.',
   'codegemma:7b': 'Google. Code completion model.',
   'medgemma:4b': 'Google. Medical model for text and images. Not for coding.',
-  'Goedel-Prover-V2': 'Theorem prover (Lean). Not for general use.',
+  'functiongemma:270m': 'Google. Very small model for tool calls. Not for general use.',
+  'Goedel-Prover-V2-8B-GGUF:F16': 'Theorem prover (Lean). Not for general use.',
 };
 
 // Names for students in the model menu. Keys are CatChat model ids. A model with no name shows its id.
 const modelNames = <String, String>{
-  'qwen-newest': 'Qwen (newest)',
-  'gpt-newest': 'GPT-OSS (newest)',
-  'gemma-newest': 'Gemma (newest)',
-  'mistral-newest': 'Mistral (newest)',
-  'meta-newest': 'Meta (newest)',
+  'gpt-latest': 'GPT (latest)',
+  'gemma-moe-latest': 'Gemma MoE (latest)',
+  'glimmer-latest': 'Glimmer (latest)',
+  'qwen-dense-latest': 'Qwen Dense (latest)',
+  'qwen-moe-latest': 'Qwen MoE (latest)',
   'Qwen3.8-27B': 'Qwen 3.8',
+  'qwen4-35b-a3b': 'Qwen 4 35B',
+  'qwen3-vl:32b': 'Qwen 3 VL 32B',
   'gpt-oss:120b': 'GPT-OSS 120B',
-  'gemma4-31B-it': 'Gemma 4',
-  'muse-glimmer:30b': 'Muse Glimmer',
+  'gpt-oss:20b': 'GPT-OSS 20B',
+  'gemma4-26b-a4b': 'Gemma 4 26B',
+  'granite4.2:8b': 'Granite 4.2 8B',
+  'granite4:3b': 'Granite 4 3B',
+  'muse-glimmer-30b': 'Muse Glimmer',
   'nimble:9b': 'Nimble',
   'mistral-small:24b': 'Mistral Small',
   'llama3.1:8b': 'Llama 3.1',
+  'llama3.3:70b': 'Llama 3.3 70B',
   'codegemma:7b': 'CodeGemma',
+  'functiongemma:270m': 'FunctionGemma',
   'medgemma:4b': 'MedGemma',
-  'Goedel-Prover-V2': 'Goedel Prover',
+  'Leanstral-2603-GGUF:Q4_K_M': 'Leanstral',
+  'Goedel-Prover-V2-8B-GGUF:F16': 'Goedel Prover',
 };
 
 // The name of a model in the app. A model with no name here (CatChat got a new model) shows its id without the
@@ -92,7 +94,13 @@ String? modelNote(String id) {
 }
 
 // Models for one special task. The model menu shows them last.
-final specialistModels = [RegExp('medgemma', caseSensitive: false), RegExp('goedel', caseSensitive: false), RegExp('codegemma', caseSensitive: false)];
+final specialistModels = [
+  RegExp('medgemma', caseSensitive: false),
+  RegExp('goedel', caseSensitive: false),
+  RegExp('codegemma', caseSensitive: false),
+  RegExp('functiongemma', caseSensitive: false),
+  RegExp('leanstral', caseSensitive: false),
+];
 
 // The order of the model menu: the preferred models, then the other models, then the specialist models.
 List<String> menuOrder(List<String> ids) {
@@ -133,6 +141,16 @@ String? pickModel(List<String> ids, String? saved) {
 // The line under the message box. The CatChat page of MSU says that CatChat is experimental and can be inaccurate.
 const canBeWrong = 'CatChat can be wrong. Check important facts.';
 
+// The page where a student makes a key, since the move of the CatChat API to MindRouter (2026-12-21). The steps are
+// from montana.edu/catchat/api-access.html. catchat access was the old page: its keys do not work any more.
+const keyPage = '$catchatApi/dashboard';
+
+// The VPN app of MSU (montana.edu/uit/computing/desktop/vpn), in the store of the phone, and the address that the
+// student types in it. All active students have access.
+const vpnAppIos = 'https://apps.apple.com/us/app/cisco-secure-client/id1135064690';
+const vpnAppAndroid = 'https://play.google.com/store/apps/details?id=com.cisco.anyconnect.vpn.android.avf';
+const vpnAddress = 'vpn.msu.montana.edu';
+
 // The help on the sign-in screen. Each line is a cause that was seen with this app or that IT help pages name.
 const signInHelp =
     '• iPhone: turn off iCloud Private Relay for the sign-in (Settings, your name, iCloud, Private Relay).\n'
@@ -145,4 +163,4 @@ const signInHelp =
 // The first words that a new student reads.
 const signInIntro =
     'Ask questions and get help with your classes from the AI models that MSU runs. '
-    'The sign-in opens the MSU page. At its end, tap "Create key": the key connects this phone to CatChat.';
+    'The sign-in opens the MSU page. At its end, tap "Approve", then close the page.';

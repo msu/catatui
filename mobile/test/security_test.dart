@@ -161,7 +161,7 @@ void main() {
         await tester.pump(const Duration(milliseconds: 100));
       }
       expect(find.text('Remove the saved chats?'), findsOneWidget);
-      expect(find.textContaining('sign in with your MSU account to keep them'), findsOneWidget);
+      expect(find.textContaining('You cannot undo this'), findsOneWidget);
       await tester.tap(find.text('Cancel'));
       // The wheel turns behind the dialog, so pumpAndSettle has no end here.
       for (var i = 0; i < 10; i++) {

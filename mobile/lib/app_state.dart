@@ -94,7 +94,7 @@ class AppState extends ChangeNotifier {
 
   // A message for the sign-in screen: why the app asks the student to sign in again.
   String? notice;
-  static const keyStopped = 'Your CatChat key does not work any more. Sign in again to get a new key. Sign in with the same MSU account to keep your chats.';
+  static const keyStopped = 'Your CatChat key does not work any more. Sign in again to get a new key.';
   static const chatTooLong = 'This chat is too long for the model. Start a new chat to go on.';
   static final _contextError = RegExp(r'context[ _](length|window|size)|maximum context|too many tokens|reduce the length', caseSensitive: false);
 
@@ -337,7 +337,7 @@ class AppState extends ChangeNotifier {
     final found = await keyOwner(client, c.key);
     // The student can sign out or get a new key while CatChat answers.
     if (found == null || !identical(c, credential)) return;
-    final named = Credential(key: c.key, expires: c.expires, user: found.name, netId: found.netId);
+    final named = Credential(key: c.key, expires: c.expires, expiryKnown: c.expiryKnown, user: found.name, netId: found.netId);
     credential = named;
     try {
       await secrets.write('owner', found.netId);

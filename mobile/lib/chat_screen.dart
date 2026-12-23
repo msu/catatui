@@ -299,7 +299,7 @@ class _ChatScreenState extends State<ChatScreen> {
               children: [
                 if (credential != null && credential.expiresSoon && errorRoom >= 200 * scale)
                   MaterialBanner(
-                    content: Text('Your CatChat key expires ${credential.expiresIn}.'),
+                    content: Text('Your CatChat key ${credential.expiry}.'),
                     actions: [
                       TextButton(
                         onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => SignInScreen(app: app, renewing: true))),
