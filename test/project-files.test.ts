@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { test } from "node:test";
-import { isWithin, previewFileResponse, readSessionFile, replaceSessionFile, sameDirectory } from "../desktop/project-files.ts";
+import { isWithin, previewFileResponse, readSessionFile, realFolder, replaceSessionFile, sameDirectory } from "../desktop/project-files.ts";
 
 test("static preview serves pages and their own project assets", async (t) => {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), "catchat-preview-")));
@@ -42,4 +42,24 @@ test("Commit All Changes requires the project folder itself to be the repository
   assert.equal(sameDirectory(root, root), true);
   assert.equal(sameDirectory(subfolder, root), false);
   assert.equal(sameDirectory(subfolder, ""), false);
+});
+
+// Use a directory junction on Windows so the test needs no symlink privilege.
+test("Desktop folder keys resolve aliases to the same existing directory", (t) => {
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), "catchat-folder-key-")));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const folder = join(root, "project");
+  const alias = join(root, "alias");
+  mkdirSync(folder);
+  symlinkSync(folder, alias, process.platform === "win32" ? "junction" : "dir");
+  writeFileSync(join(root, "file"), "text");
+  const keys = [folder, folder + sep, alias, alias + sep].map(realFolder);
+  assert.deepEqual(keys, [folder, folder, folder, folder]);
+  assert.equal(new Set(keys).size, 1);
+  assert.equal(realFolder(join(root, "file")), undefined);
+  assert.equal(realFolder(join(root, "missing")), undefined);
+  assert.equal(realFolder(undefined), undefined);
+  assert.equal(realFolder(""), undefined);
+  rmSync(folder, { recursive: true });
+  assert.equal(realFolder(alias), undefined);
 });

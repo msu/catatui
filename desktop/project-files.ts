@@ -1,11 +1,20 @@
 import { randomUUID } from "node:crypto";
-import { closeSync, constants, createReadStream, fstatSync, lstatSync, openSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, constants, createReadStream, fstatSync, lstatSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { Readable } from "node:stream";
 
 export function isWithin(root: string, path: string) {
   const rel = relative(root, path);
   return rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
+}
+
+// Existing folders have one path for window and process keys, even when opened through a symlink.
+export function realFolder(path: string | undefined): string | undefined {
+  if (typeof path !== "string" || !path) return undefined;
+  try {
+    const real = realpathSync.native(path);
+    return statSync(real).isDirectory() ? real : undefined;
+  } catch { return undefined; }
 }
 
 export function sameDirectory(first: string, second: string) {

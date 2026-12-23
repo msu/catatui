@@ -891,7 +891,7 @@ export function App() {
       {desktopUpdate && (desktopUpdate.id ?? desktopUpdate.version) !== updateDismissed && (
         <div className="banner">
           <span role="status">
-            {desktopUpdate.channel === "fast" ? `Update ready · ${desktopUpdate.version}` : `CatChat Desktop ${desktopUpdate.version} is available.`}
+            {desktopUpdate.channel === "fast" ? `Update ready - ${desktopUpdate.version}` : `CatChat Desktop ${desktopUpdate.version} is available.`}
             {desktopUpdate.channel === "fast" && (state.busy || state.queued.length > 0) && " You can update when the answer finishes."}
           </span>
           <button disabled={desktopUpdate.channel === "fast" && (state.busy || state.queued.length > 0)} onClick={async () => {
@@ -1809,7 +1809,7 @@ function changesSince(diff?: FileDiff) {
 // The note for a file that the pane cannot show as text, with the name of the button that opens it.
 function notTextNote(f: FileData) {
   const reason = f.big ? "This file is too large to show." : "This file is not text.";
-  return <p className="muted pad">{reason} Choose “Show in Folder” to find it.</p>;
+  return <p className="muted pad">{reason} Choose "Show in Folder" to find it.</p>;
 }
 
 // The note above the changes. A diff that the editor cannot show inline gets a Roll back button.
@@ -1924,7 +1924,7 @@ function ExcelGrid({ sheets }: { sheets: Sheet[] }) {
   const uncalculated = sheet.cells.some((r) => r.some((c) => c?.f && c.v === ""));
   return (
     <div className="xl">
-      <div className={`xl-readonly ${note ? "show" : ""}`} role="status" aria-live="polite">{note ? <>Read-only view. Choose “Show in Folder” to find the spreadsheet.</> : ""}</div>
+      <div className={`xl-readonly ${note ? "show" : ""}`} role="status" aria-live="polite">{note ? <>Read-only view. Choose "Show in Folder" to find the spreadsheet.</> : ""}</div>
       {sheets.length > 1 && (
         <div className="xl-tabs" role="tablist" aria-label="Sheets" onKeyDown={tabKeys}>
           {sheets.map((s, i) => <button key={s.name} id={`xl-tab-${i}`} role="tab" aria-selected={i === tab} aria-controls="xl-sheet" tabIndex={i === tab ? 0 : -1} className={i === tab ? "on" : ""} onClick={() => setTab(i)}>{s.name}</button>)}
@@ -4202,7 +4202,7 @@ function Dialog({ req, onAnswer }: { req: Rec; onAnswer: (resp: object) => void 
             </label>
           )}
           <span className="spacer" />
-          <span className="key-hint">Enter: {buttons[0] ?? "OK"} · Esc: Cancel</span>
+          <span className="key-hint">Enter: {buttons[0] ?? "OK"} | Esc: Cancel</span>
           {/* The default button (the first option) is on the right. */}
           {req.method === "select" && buttons.map((o, i) => ({ o, i })).reverse().map(({ o, i }) => (
             <button key={o} className={`btn ${i === 0 ? "primary default" : ""}`} autoFocus={i === 0} onClick={() => pick(o)}>{o}</button>

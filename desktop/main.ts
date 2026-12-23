@@ -12,7 +12,7 @@ import { homedir, userInfo } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { setTimeout as sleep } from "node:timers/promises";
-import { isWithin, previewFileResponse, readSessionFile, replaceSessionFile, sameDirectory } from "./project-files.ts";
+import { isWithin, previewFileResponse, readSessionFile, realFolder, replaceSessionFile, sameDirectory } from "./project-files.ts";
 import { REMOVED, redactSession, type RedactTarget } from "./redact.ts";
 import { detectWebApp, isLocalUrl } from "./webapp.ts";
 
@@ -127,21 +127,20 @@ const isFolder = (p: string) => { try { return statSync(p).isDirectory(); } catc
 
 // Chats: each chat has its own folder under Documents/CatChat/Chats. The student does not see these folders.
 // A chat is a project in a hidden folder: the same tools, but the app shows no file tree.
-const CHATS_ROOT = join(homedir(), "Documents", "CatChat", "Chats");
+const canonicalHome = realFolder(homedir()) ?? homedir();
+const CHATS_ROOT = join(canonicalHome, "Documents", "CatChat", "Chats");
 function inside(root: string, path: string) {
   if (!path || resolve(path) !== path || !isWithin(root, path)) return false;
   try {
-    const canonicalRoot = join(realpathSync.native(homedir()), relative(homedir(), root));
-    const canonicalPath = join(canonicalRoot, relative(root, path));
-    return realpathSync.native(path) === canonicalPath;
+    return realpathSync.native(path) === path;
   } catch { return false; }
 }
 const isPlainChat = (p: string) => inside(CHATS_ROOT, p);
 // Advising: one folder for all advising sessions. CatChat CLI starts there with the advisor prompt and tools (advising.ts).
-const ADVISING_ROOT = join(homedir(), "Documents", "CatChat", "Advising");
+const ADVISING_ROOT = join(canonicalHome, "Documents", "CatChat", "Advising");
 const isAdvising = (p: string) => inside(ADVISING_ROOT, p);
 // Classes: the overview session is the Classes folder. Each class chat is a folder in it, for example "CSCI 305".
-const CLASSES_ROOT = join(homedir(), "Documents", "CatChat", "Classes");
+const CLASSES_ROOT = join(canonicalHome, "Documents", "CatChat", "Classes");
 const isClasses = (p: string) => inside(CLASSES_ROOT, p);
 // A chat, an advising session, and a class session have no file tree and no path row. Projects are all other folders.
 const isChat = (p: string) => isPlainChat(p) || isAdvising(p) || isClasses(p);
@@ -165,8 +164,9 @@ async function newChatFolder(): Promise<string> {
   mkdirSync(CHATS_ROOT, { recursive: true });
   const folders = readdirSync(CHATS_ROOT, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name).sort();
   const newest = folders.at(-1);
-  if (newest && !windowFor(join(CHATS_ROOT, newest))) {
-    const path = join(CHATS_ROOT, newest);
+  const newestFolder = newest && realFolder(join(CHATS_ROOT, newest));
+  if (newestFolder && !windowFor(newestFolder)) {
+    const path = newestFolder;
     const { SessionManager } = await pi();
     if (readdirSync(path).length === 0 && ((await SessionManager.list(path)) as SessionInfo[]).length === 0) return path;
   }
@@ -176,7 +176,7 @@ async function newChatFolder(): Promise<string> {
   while (existsSync(join(CHATS_ROOT, name))) name += "+";
   const path = join(CHATS_ROOT, name);
   mkdirSync(path);
-  return path;
+  return realpathSync.native(path);
 }
 
 // ---- windows ----
@@ -289,7 +289,7 @@ async function showDesktopUpdate() {
   const available = desktopUpdateOffer();
   const options: Electron.MessageBoxOptions = {
     type: "info",
-    message: available ? (fastChannel ? `Update ready · ${available.version}` : `CatChat Desktop ${available.version} is available.`)
+    message: available ? (fastChannel ? `Update ready - ${available.version}` : `CatChat Desktop ${available.version} is available.`)
       : ok ? "CatChat Desktop is up to date." : "CatChat Desktop could not verify an update. Try again later.",
     buttons: available ? [available.label, "Later"] : ["OK"],
     cancelId: available ? 1 : 0,
@@ -627,7 +627,7 @@ ipcMain.handle("git-commit", async (e, message: string) => {
   const project = c.project;
   const top = await gitAsync(project, ["rev-parse", "--show-toplevel"]);
   if (top.code !== 0 || !sameDirectory(project, top.stdout.trimEnd())) {
-    return { error: "Open the Git repository’s top folder as the project before committing all changes." };
+    return { error: "Open the Git repository's top folder as the project before committing all changes." };
   }
   if (c.project !== project) return { error: "Open the project again before committing changes." };
   const identity = commitIdentity(c);
@@ -886,7 +886,7 @@ function agentCommand(folder: string): [string, string[], Record<string, string>
 function spawnEntry(folder: string): PoolEntry {
   if (osSandbox.unsafeProject(folder)) throw new Error(UNSAFE_PROJECT);
   if (resolve(folder) !== folder || !isFolder(folder) || realpathSync.native(folder) !== folder) {
-    throw new Error("Open the project’s original folder before starting CatChat.");
+    throw new Error("Open the project's original folder before starting CatChat.");
   }
   const [program, args, sandboxEnv] = agentCommand(folder);
   const proc = spawn(program, args, {
@@ -1003,12 +1003,19 @@ function warmOther(c: WindowCtx) {
     const project = c.project;
     let folder: string | undefined;
     if (isChat(project)) {
-      folder = readState().lastProject;
+      folder = realFolder(readState().lastProject);
     } else {
       const { SessionManager } = await pi();
-      folder = ((await SessionManager.listAll()) as SessionInfo[]).sort((a, b) => new Date(b.modified).getTime() - new Date(a.modified).getTime()).find((s) => isChat(s.cwd) && (DEMO || !isDemoArea(s.cwd)) && isFolder(s.cwd))?.cwd;
+      const sessions = ((await SessionManager.listAll()) as SessionInfo[]).sort((a, b) => new Date(b.modified).getTime() - new Date(a.modified).getTime());
+      for (const session of sessions) {
+        const path = realFolder(session.cwd);
+        if (path && isChat(path) && (DEMO || !isDemoArea(path))) {
+          folder = path;
+          break;
+        }
+      }
     }
-    if (!folder || folder === project || pool.has(folder) || !isFolder(folder)) return;
+    if (!folder || folder === project || c.project !== project || pool.has(folder) || osSandbox.unsafeProject(folder)) return;
     try { spawnEntry(folder).used = Date.now() - 1; } catch (err) { console.error(err); }
   }, 2000);
 }
@@ -1183,7 +1190,8 @@ ipcMain.handle("info", (e) => {
   // resumeProject: the app last worked in this project (not in a chat). The chat start screen offers it.
   const st = readState();
   // lastProject: the Project button opens it with one click from a chat.
-  const lastProject = st.lastProject && isFolder(st.lastProject) && st.lastProject !== project ? st.lastProject : undefined;
+  const lastFolder = realFolder(st.lastProject);
+  const lastProject = lastFolder !== project ? lastFolder : undefined;
   const resumeProject = st.lastKind === "project" ? lastProject : undefined;
   return {
     project, chat: isChat(project), kind: kindOf(project), resumeProject, lastProject, openSession, signedIn: !!cred, user: cred?.user, signInMethod: cred?.signInMethod, expiryDays: store.expiryDays(cred), keyExpiryDays: store.knownExpiryDays(cred),
@@ -1340,14 +1348,15 @@ async function listProjects(): Promise<RecentProject[]> {
   const { SessionManager } = await pi();
   const byCwd = new Map<string, RecentProject>();
   for (const s of (await SessionManager.listAll()) as SessionInfo[]) {
-    if (!s.cwd || isChat(s.cwd)) continue;
+    const cwd = realFolder(s.cwd);
+    if (!cwd || isChat(cwd)) continue;
     // "display" is the path with ~ for the home folder, so the list is shorter.
-    const home = homedir();
-    const display = s.cwd === home ? "~" : s.cwd.startsWith(`${home}/`) ? `~${s.cwd.slice(home.length)}` : s.cwd;
-    const p = byCwd.get(s.cwd) ?? { path: s.cwd, display, name: basename(s.cwd), modified: 0, sessions: 0 };
+    const home = canonicalHome;
+    const display = cwd === home ? "~" : cwd.startsWith(`${home}/`) ? `~${cwd.slice(home.length)}` : cwd;
+    const p = byCwd.get(cwd) ?? { path: cwd, display, name: basename(cwd), modified: 0, sessions: 0 };
     p.sessions += 1;
     p.modified = Math.max(p.modified, new Date(s.modified).getTime());
-    byCwd.set(s.cwd, p);
+    byCwd.set(cwd, p);
   }
   return [...byCwd.values()].filter((p) => isFolder(p.path)).sort((a, b) => b.modified - a.modified);
 }
@@ -1356,8 +1365,9 @@ async function listProjects(): Promise<RecentProject[]> {
 ipcMain.handle("list-sessions", async (e) => {
   const project = ctxOf(e)?.project;
   const { SessionManager } = await pi();
-  const home = homedir();
+  const home = canonicalHome;
   return ((await SessionManager.listAll()) as SessionInfo[])
+    .map((s) => ({ ...s, cwd: realFolder(s.cwd) ?? s.cwd }))
     .filter((s) => s.messageCount > 0 && s.cwd && (DEMO || !isDemoArea(s.cwd)))
     .sort((a, b) => new Date(b.modified).getTime() - new Date(a.modified).getTime())
     .slice(0, 100)
@@ -1412,7 +1422,11 @@ ipcMain.handle("set-setting", (_e, key: string, value: unknown) => {
 async function sessionOf(c: WindowCtx | undefined, path: unknown): Promise<SessionInfo | undefined> {
   if (!c?.project || typeof path !== "string") return undefined;
   const { SessionManager } = await pi();
-  return ((await SessionManager.list(c.project)) as SessionInfo[]).find((x) => x.path === path);
+  const project = c.project;
+  const direct = ((await SessionManager.list(project)) as SessionInfo[]).find((x) => x.path === path);
+  if (direct) return direct;
+  // Older sessions may live in the session directory for an alias of this project.
+  return ((await SessionManager.listAll()) as SessionInfo[]).find((x) => x.path === path && realFolder(x.cwd) === project);
 }
 
 // ---- remove sensitive information from a conversation ----
@@ -1576,8 +1590,7 @@ async function titleForOpenChat(c: WindowCtx) {
   const st = await command(c, { type: "get_state" });
   const file = st.data?.sessionFile;
   if (!file || readTitles()[file] || !c.project) return;
-  const { SessionManager } = await pi();
-  const s = ((await SessionManager.list(c.project)) as SessionInfo[]).find((x) => x.path === file);
+  const s = await sessionOf(c, file);
   if (s) queueTitles([s]);
 }
 
@@ -1670,13 +1683,15 @@ const UNSAFE_PROJECT = "Open a project folder, not your home folder, a folder ab
 // Change the project of a window. The renderer then calls "start", which starts CatChat CLI in the new folder.
 // sessionPath: an old chat to open there.
 ipcMain.handle("open-project", async (e, path: string, sessionPath: string | undefined) => {
-  if (!isFolder(path)) return { ok: false, error: `The folder ${path} does not exist.` };
   return moveTo(ctxOf(e), path, sessionPath);
 });
 
 // Move a window to a folder. If another window has the folder, bring that window to the front (and open the
 // session there). The renderer gets { moved: true } and does nothing.
 function moveTo(c: WindowCtx | undefined, path: string, sessionPath?: string) {
+  const folder = realFolder(path);
+  if (!folder) return { ok: false, error: `The folder ${path} does not exist.` };
+  path = folder;
   if (osSandbox.unsafeProject(path)) return { ok: false, error: UNSAFE_PROJECT };
   const other = windowFor(path);
   if (other && other !== c) {
@@ -1703,7 +1718,9 @@ function focusWindow(c: WindowCtx) {
 // Open a folder in a new window (or bring its window to the front). No folder: a new chat.
 // sessionPath: an old chat to open in the window.
 ipcMain.handle("open-in-window", async (_e, path: string | undefined, sessionPath: string | undefined) => {
-  if (path && !isFolder(path)) return { ok: false, error: `The folder ${path} does not exist.` };
+  const folder = realFolder(path);
+  if (path && !folder) return { ok: false, error: `The folder ${path} does not exist.` };
+  path = folder;
   if (path && osSandbox.unsafeProject(path)) {
     dialog.showErrorBox("CatChat Desktop", UNSAFE_PROJECT);
     return { ok: false, error: UNSAFE_PROJECT };
@@ -1735,17 +1752,23 @@ function saveState(data: AppState) {
 // The windows at start. A folder on the command line opens as a project, in one window.
 // Without one, the windows from the last run open again (each folder must still exist). Else a new chat.
 async function startWindows() {
+  const state = readState();
+  const lastProject = realFolder(state.lastProject);
+  if (lastProject && lastProject !== state.lastProject) saveState({ lastProject });
   const arg = process.argv.slice(app.isPackaged ? 1 : 2).find((a) => !a.startsWith("-") && a !== ".");
-  if (arg && isFolder(arg)) {
-    if (!osSandbox.unsafeProject(arg)) return [{ project: resolve(arg), bounds: SNAPSHOT ? undefined : fitBounds(readState().window) }];
+  const folder = realFolder(arg);
+  if (folder) {
+    if (!osSandbox.unsafeProject(folder)) return [{ project: folder, bounds: SNAPSHOT ? undefined : fitBounds(state.window) }];
     dialog.showErrorBox("CatChat Desktop", UNSAFE_PROJECT);
   }
   if (!SNAPSHOT) {
     const seen = new Set<string>();
-    const saved = (readState().windows ?? []).filter((w): w is SavedWindow & { project: string } => !!(w?.project && isFolder(w.project) && !osSandbox.unsafeProject(w.project) && (DEMO || !isDemoArea(w.project)) && !seen.has(w.project) && seen.add(w.project)));
+    const saved = (state.windows ?? [])
+      .map((w) => ({ ...w, project: realFolder(w?.project) }))
+      .filter((w): w is SavedWindow & { project: string } => !!(w.project && !osSandbox.unsafeProject(w.project) && (DEMO || !isDemoArea(w.project)) && !seen.has(w.project) && seen.add(w.project)));
     if (saved.length) return saved.map((w) => ({ project: w.project, bounds: fitBounds(w) }));
   }
-  return [{ project: await newChatFolder(), bounds: SNAPSHOT ? undefined : fitBounds(readState().window) }];
+  return [{ project: await newChatFolder(), bounds: SNAPSHOT ? undefined : fitBounds(state.window) }];
 }
 
 // ---- application menu ----
@@ -1876,7 +1899,7 @@ async function buildMenu() {
         { label: "What CatChat Desktop Can Do", click: act("help") },
         { label: "Send Feedback...", click: act("feedback") },
         { label: "Diagnostics", click: act("diagnostics") },
-        ...(checkUpdates ? [{ label: "Check for Updates…", click: () => void showDesktopUpdate() }] : []),
+        ...(checkUpdates ? [{ label: "Check for Updates...", click: () => void showDesktopUpdate() }] : []),
         ...(fastChannel ? [{
           label: "Show Update Logs",
           click: () => {
